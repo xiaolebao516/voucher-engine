@@ -5,8 +5,14 @@
 // Python 的 QPS，说明瓶颈在 Python 客户端；若两者接近，瓶颈才在服务端。
 //
 // 用法：
-//   node bench/load.js <并发> <总请求数> [seckill|detail]
+//   node bench/load.js <并发> <总请求数> [seckill|detail] [--users=unique|random|same-bucket] [--bucket=N]
 //   node bench/load.js <并发> <秒数> [seckill|detail] --duration
+//
+// --users 决定 userId 的生成方式（库存桶按 userId % 桶数 选首选桶）：
+//   unique      每请求一个连续递增的新用户，桶分布均匀
+//   random      每请求一个随机 userId（宽区间），模拟真实用户
+//   same-bucket 所有用户都满足 userId % 16 == --bucket，集中打同一个库存桶，
+//               用于验证桶热点下的换桶/行锁开销
 //
 // 为什么需要 --duration 模式：
 //   固定请求数会让高并发档位的测试窗口过短。实测同一个 c=500：
@@ -20,8 +26,24 @@ const CONC = parseInt(process.argv[2] || '500', 10);
 const AMOUNT = parseInt(process.argv[3] || '5000', 10);
 const MODE = process.argv[4] || 'seckill';
 const BY_DURATION = process.argv.includes('--duration');
+const USERS = (process.argv.find((a) => a.startsWith('--users=')) || '--users=unique').split('=')[1];
+const BUCKET = parseInt(
+  (process.argv.find((a) => a.startsWith('--bucket=')) || '--bucket=0').split('=')[1], 10);
 const PORT = 8081;
 const agent = new http.Agent({ keepAlive: true, maxSockets: CONC });
+
+function userIdFor(offset, i) {
+  if (USERS === 'same-bucket') {
+    // 保证 userId % 16 == BUCKET。用全局唯一的 next 序号构造，
+    // 避免多个 lane 的局部序号重叠导致同一用户被「一人一单」拦下。
+    return (70_000_000_000 + i) * 16 + BUCKET;
+  }
+  if (USERS === 'random') {
+    // 1e15 区间内随机，实际撞号概率可忽略
+    return 200_000_000_000_000 + Math.floor(Math.random() * 1_000_000_000_000_000);
+  }
+  return 50_000_000 + offset * 1_000_000 + i;
+}
 
 function one(userId, method = 'POST', path = `/api/voucher/1/seckill?userId=${userId}`) {
   return new Promise((resolve) => {
@@ -56,6 +78,7 @@ function one(userId, method = 'POST', path = `/api/voucher/1/seckill?userId=${us
 
   let next = 0;
   const lats = [];
+  const latsByCat = {};
   const cats = {};
   const perSec = [];
   const t0 = process.hrtime.bigint();
@@ -71,11 +94,12 @@ function one(userId, method = 'POST', path = `/api/voucher/1/seckill?userId=${us
     while (true) {
       if (BY_DURATION ? Date.now() >= deadline : next >= AMOUNT) return;
       const i = next++;
-      const uid = 50_000_000 + offset * 1_000_000 + i;
+      const uid = userIdFor(offset, i);
       const r = MODE === 'detail'
         ? await one(uid, 'GET', '/api/voucher/1')
         : await one(uid);
       lats.push(r.ms);
+      (latsByCat[r.cat] = latsByCat[r.cat] || []).push(r.ms);
       cats[r.cat] = (cats[r.cat] || 0) + 1;
     }
   }
@@ -84,12 +108,23 @@ function one(userId, method = 'POST', path = `/api/voucher/1/seckill?userId=${us
   clearInterval(tick);
 
   const elapsed = Number(process.hrtime.bigint() - t0) / 1e9;
-  lats.sort((a, b) => a - b);
-  const pct = (p) => lats[Math.min(Math.floor(lats.length * p / 100), lats.length - 1)];
+  const pctOf = (arr, p) => {
+    if (!arr || !arr.length) return null;
+    const s = [...arr].sort((a, b) => a - b);
+    return +s[Math.min(Math.floor(s.length * p / 100), s.length - 1)].toFixed(1);
+  };
+  const pct = (p) => pctOf(lats, p);
+  // 按类别分别算分位数：「成功请求 P99」必须只统计 200+抢券成功的样本，
+  // 把 429 的极低延迟混进来会把 P99 拉得好看很多。
+  const byCat = {};
+  for (const [k, arr] of Object.entries(latsByCat)) {
+    byCat[k] = { n: arr.length, p50: pctOf(arr, 50), p95: pctOf(arr, 95), p99: pctOf(arr, 99) };
+  }
   console.log(JSON.stringify({
     concurrency: CONC, total: lats.length, elapsed: +elapsed.toFixed(2),
     qps: +(lats.length / elapsed).toFixed(1),
     p50: +pct(50).toFixed(1), p99: +pct(99).toFixed(1),
+    by_cat: byCat,
     // 稳态 QPS：丢掉前 2 秒的 ramp-up，取剩余区间的平均
     steady_qps: perSec.length > 4
       ? +(perSec.slice(2).reduce((a, b) => a + b, 0) / (perSec.length - 2)).toFixed(1)

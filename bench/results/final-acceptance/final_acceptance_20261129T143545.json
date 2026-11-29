@@ -1,0 +1,837 @@
+{
+  "config": {
+    "buckets": 16,
+    "consumers": 8,
+    "pool": 10,
+    "global_capacity": 200,
+    "global_rate": 180
+  },
+  "stock": 20000,
+  "concurrency": 600,
+  "reports": [
+    {
+      "scenario": "unique",
+      "users_mode": "unique",
+      "timestamp": "2026-11-29T14:27:05",
+      "seconds_requested": 70,
+      "inject_sec": 70.78,
+      "drain_sec": 0.12,
+      "concurrency": 600,
+      "buckets": 16,
+      "stock_initial": 20000,
+      "http": {
+        "total": 160620,
+        "success_200": 12792,
+        "biz_rejected_200": 0,
+        "rate_limited_429": 147828,
+        "error_or_503": 0,
+        "success_qps": 180.74,
+        "accepted_qps": 180.74,
+        "offered_qps": 2269.4,
+        "rate_limited_pct": 92.04
+      },
+      "latency_by_cat": {
+        "success": {
+          "n": 12792,
+          "p50": 241.8,
+          "p95": 831.6,
+          "p99": 2244.4
+        },
+        "rate_limited": {
+          "n": 147828,
+          "p50": 202.3,
+          "p95": 528.5,
+          "p99": 763.4
+        }
+      },
+      "orders_persisted": 12792,
+      "persisted_tps": 180.42,
+      "drained_orders": 0,
+      "drain_only_tps": 0.0,
+      "mq": {
+        "samples": 73,
+        "samples_inject": 63,
+        "ready_max": 0,
+        "ready_max_inject": 0,
+        "unacked_max": 1008,
+        "ready_mean_first_half_inject": 0,
+        "ready_mean_second_half_inject": 0,
+        "ready_slope_inject_per_sec": 0.0
+      },
+      "row_lock": {
+        "waits_delta": 1576,
+        "time_ms_delta": 12196
+      },
+      "pool": {
+        "size": "application.yml(10)",
+        "borrow_n": 13006,
+        "borrow_ms": 117524.04,
+        "borrow_max_ms": 135.0,
+        "borrow_p50_ms": 6.67,
+        "error": null
+      },
+      "tx": {
+        "count": 38432,
+        "avg_ms": 11.227,
+        "max_ms": 186.4
+      },
+      "stmt_stats": {
+        "deduct_stock": {
+          "count": 0,
+          "avg_ms": null,
+          "lock_ms": 0.0
+        },
+        "deduct_bucket": {
+          "count": 12718,
+          "avg_ms": 1.47,
+          "lock_ms": 12212.5
+        },
+        "insert_order": {
+          "count": 0,
+          "avg_ms": null,
+          "lock_ms": 0.0
+        },
+        "insert_order_bucket": {
+          "count": 12709,
+          "avg_ms": 0.517,
+          "lock_ms": 37.7
+        },
+        "insert_consume_log": {
+          "count": 12714,
+          "avg_ms": 0.528,
+          "lock_ms": 44.2
+        },
+        "insert_local_msg": {
+          "count": 12705,
+          "avg_ms": 0.649,
+          "lock_ms": 35.3
+        }
+      },
+      "mysql_cpu_ms": 95014.3,
+      "mysql_io_write_mb": 397.68,
+      "mysql_io_write_ops": 72586,
+      "deadlocks_delta": 0,
+      "fallback_orders": 0,
+      "bucket_dist": [
+        {
+          "bucket": 0,
+          "remaining": 440,
+          "orders": 810
+        },
+        {
+          "bucket": 1,
+          "remaining": 493,
+          "orders": 757
+        },
+        {
+          "bucket": 2,
+          "remaining": 443,
+          "orders": 807
+        },
+        {
+          "bucket": 3,
+          "remaining": 473,
+          "orders": 777
+        },
+        {
+          "bucket": 4,
+          "remaining": 464,
+          "orders": 786
+        },
+        {
+          "bucket": 5,
+          "remaining": 504,
+          "orders": 746
+        },
+        {
+          "bucket": 6,
+          "remaining": 471,
+          "orders": 779
+        },
+        {
+          "bucket": 7,
+          "remaining": 436,
+          "orders": 814
+        },
+        {
+          "bucket": 8,
+          "remaining": 417,
+          "orders": 833
+        },
+        {
+          "bucket": 9,
+          "remaining": 450,
+          "orders": 800
+        },
+        {
+          "bucket": 10,
+          "remaining": 429,
+          "orders": 821
+        },
+        {
+          "bucket": 11,
+          "remaining": 392,
+          "orders": 858
+        },
+        {
+          "bucket": 12,
+          "remaining": 482,
+          "orders": 768
+        },
+        {
+          "bucket": 13,
+          "remaining": 466,
+          "orders": 784
+        },
+        {
+          "bucket": 14,
+          "remaining": 423,
+          "orders": 827
+        },
+        {
+          "bucket": 15,
+          "remaining": 425,
+          "orders": 825
+        }
+      ],
+      "check": {
+        "db_stock": 7208,
+        "redis_stock": 7208,
+        "expected_stock": 7208,
+        "bucket_rows": 16,
+        "negative_buckets": 0,
+        "invalid_bucket_orders": 0,
+        "duplicate_pairs": 0,
+        "distinct_users": 12792,
+        "http_success": 12792,
+        "no_oversell": true,
+        "redis_db_consistent": true,
+        "no_duplicate_orders": true,
+        "no_lost_orders": true,
+        "bucket_integrity": true,
+        "no_http_error": true,
+        "no_deadlock": true,
+        "backlog_not_growing": true
+      },
+      "backlog_slope_inject_per_sec": 0.0
+    },
+    {
+      "scenario": "random",
+      "users_mode": "random",
+      "timestamp": "2026-11-29T14:28:54",
+      "seconds_requested": 70,
+      "inject_sec": 70.79,
+      "drain_sec": 0.13,
+      "concurrency": 600,
+      "buckets": 16,
+      "stock_initial": 20000,
+      "http": {
+        "total": 212732,
+        "success_200": 12793,
+        "biz_rejected_200": 0,
+        "rate_limited_429": 199939,
+        "error_or_503": 0,
+        "success_qps": 180.71,
+        "accepted_qps": 180.71,
+        "offered_qps": 3005.07,
+        "rate_limited_pct": 93.99
+      },
+      "latency_by_cat": {
+        "success": {
+          "n": 12793,
+          "p50": 193.7,
+          "p95": 339.3,
+          "p99": 984.7
+        },
+        "rate_limited": {
+          "n": 199939,
+          "p50": 185,
+          "p95": 254.7,
+          "p99": 393.1
+        }
+      },
+      "orders_persisted": 12793,
+      "persisted_tps": 180.38,
+      "drained_orders": 0,
+      "drain_only_tps": 0.0,
+      "mq": {
+        "samples": 76,
+        "samples_inject": 65,
+        "ready_max": 0,
+        "ready_max_inject": 0,
+        "unacked_max": 5,
+        "ready_mean_first_half_inject": 0,
+        "ready_mean_second_half_inject": 0,
+        "ready_slope_inject_per_sec": 0.0
+      },
+      "row_lock": {
+        "waits_delta": 982,
+        "time_ms_delta": 4111
+      },
+      "pool": {
+        "size": "application.yml(10)",
+        "borrow_n": 1647,
+        "borrow_ms": 10692.22,
+        "borrow_max_ms": 45.0,
+        "borrow_p50_ms": 5.38,
+        "error": null
+      },
+      "tx": {
+        "count": 38476,
+        "avg_ms": 7.643,
+        "max_ms": 73.5
+      },
+      "stmt_stats": {
+        "deduct_stock": {
+          "count": 0,
+          "avg_ms": null,
+          "lock_ms": 0.0
+        },
+        "deduct_bucket": {
+          "count": 12774,
+          "avg_ms": 0.704,
+          "lock_ms": 4075.3
+        },
+        "insert_order": {
+          "count": 0,
+          "avg_ms": null,
+          "lock_ms": 0.0
+        },
+        "insert_order_bucket": {
+          "count": 12753,
+          "avg_ms": 0.376,
+          "lock_ms": 33.9
+        },
+        "insert_consume_log": {
+          "count": 12763,
+          "avg_ms": 0.36,
+          "lock_ms": 41.7
+        },
+        "insert_local_msg": {
+          "count": 12770,
+          "avg_ms": 0.45,
+          "lock_ms": 30.3
+        }
+      },
+      "mysql_cpu_ms": 80280.9,
+      "mysql_io_write_mb": 439.99,
+      "mysql_io_write_ops": 94322,
+      "deadlocks_delta": 0,
+      "fallback_orders": 0,
+      "bucket_dist": [
+        {
+          "bucket": 0,
+          "remaining": 410,
+          "orders": 840
+        },
+        {
+          "bucket": 1,
+          "remaining": 471,
+          "orders": 779
+        },
+        {
+          "bucket": 2,
+          "remaining": 477,
+          "orders": 773
+        },
+        {
+          "bucket": 3,
+          "remaining": 423,
+          "orders": 827
+        },
+        {
+          "bucket": 4,
+          "remaining": 497,
+          "orders": 753
+        },
+        {
+          "bucket": 5,
+          "remaining": 448,
+          "orders": 802
+        },
+        {
+          "bucket": 6,
+          "remaining": 446,
+          "orders": 804
+        },
+        {
+          "bucket": 7,
+          "remaining": 486,
+          "orders": 764
+        },
+        {
+          "bucket": 8,
+          "remaining": 415,
+          "orders": 835
+        },
+        {
+          "bucket": 9,
+          "remaining": 456,
+          "orders": 794
+        },
+        {
+          "bucket": 10,
+          "remaining": 456,
+          "orders": 794
+        },
+        {
+          "bucket": 11,
+          "remaining": 484,
+          "orders": 766
+        },
+        {
+          "bucket": 12,
+          "remaining": 422,
+          "orders": 828
+        },
+        {
+          "bucket": 13,
+          "remaining": 427,
+          "orders": 823
+        },
+        {
+          "bucket": 14,
+          "remaining": 436,
+          "orders": 814
+        },
+        {
+          "bucket": 15,
+          "remaining": 453,
+          "orders": 797
+        }
+      ],
+      "check": {
+        "db_stock": 7207,
+        "redis_stock": 7207,
+        "expected_stock": 7207,
+        "bucket_rows": 16,
+        "negative_buckets": 0,
+        "invalid_bucket_orders": 0,
+        "duplicate_pairs": 0,
+        "distinct_users": 12793,
+        "http_success": 12793,
+        "no_oversell": true,
+        "redis_db_consistent": true,
+        "no_duplicate_orders": true,
+        "no_lost_orders": true,
+        "bucket_integrity": true,
+        "no_http_error": true,
+        "no_deadlock": true,
+        "backlog_not_growing": true
+      },
+      "backlog_slope_inject_per_sec": 0.0
+    },
+    {
+      "scenario": "hot-bucket",
+      "users_mode": "same-bucket",
+      "timestamp": "2026-11-29T14:31:04",
+      "seconds_requested": 70,
+      "inject_sec": 71.07,
+      "drain_sec": 19.61,
+      "concurrency": 600,
+      "buckets": 16,
+      "stock_initial": 20000,
+      "http": {
+        "total": 236491,
+        "success_200": 12794,
+        "biz_rejected_200": 0,
+        "rate_limited_429": 223697,
+        "error_or_503": 0,
+        "success_qps": 180.03,
+        "accepted_qps": 180.03,
+        "offered_qps": 3327.69,
+        "rate_limited_pct": 94.59
+      },
+      "latency_by_cat": {
+        "success": {
+          "n": 12794,
+          "p50": 174.4,
+          "p95": 255.7,
+          "p99": 537.7
+        },
+        "rate_limited": {
+          "n": 223697,
+          "p50": 167.4,
+          "p95": 217.4,
+          "p99": 376.1
+        }
+      },
+      "orders_persisted": 12794,
+      "persisted_tps": 141.09,
+      "drained_orders": 3584,
+      "drain_only_tps": 182.72,
+      "mq": {
+        "samples": 95,
+        "samples_inject": 66,
+        "ready_max": 1730,
+        "ready_max_inject": 1500,
+        "unacked_max": 2000,
+        "ready_mean_first_half_inject": 0,
+        "ready_mean_second_half_inject": 603.06,
+        "ready_slope_inject_per_sec": 46.886
+      },
+      "row_lock": {
+        "waits_delta": 12804,
+        "time_ms_delta": 511869
+      },
+      "pool": {
+        "size": "application.yml(10)",
+        "borrow_n": 81,
+        "borrow_ms": 602.34,
+        "borrow_max_ms": 21.8,
+        "borrow_p50_ms": 5.77,
+        "error": null
+      },
+      "tx": {
+        "count": 38470,
+        "avg_ms": 19.333,
+        "max_ms": 92.6
+      },
+      "stmt_stats": {
+        "deduct_stock": {
+          "count": 0,
+          "avg_ms": null,
+          "lock_ms": 0.0
+        },
+        "deduct_bucket": {
+          "count": 12794,
+          "avg_ms": 40.43,
+          "lock_ms": 511874.9
+        },
+        "insert_order": {
+          "count": 0,
+          "avg_ms": null,
+          "lock_ms": 0.0
+        },
+        "insert_order_bucket": {
+          "count": 12790,
+          "avg_ms": 0.306,
+          "lock_ms": 27.8
+        },
+        "insert_consume_log": {
+          "count": 12793,
+          "avg_ms": 0.365,
+          "lock_ms": 41.9
+        },
+        "insert_local_msg": {
+          "count": 12791,
+          "avg_ms": 0.373,
+          "lock_ms": 28.9
+        }
+      },
+      "mysql_cpu_ms": 81891.2,
+      "mysql_io_write_mb": 523.92,
+      "mysql_io_write_ops": 121691,
+      "deadlocks_delta": 0,
+      "fallback_orders": 0,
+      "bucket_dist": [
+        {
+          "bucket": 0,
+          "remaining": 3206,
+          "orders": 12794
+        },
+        {
+          "bucket": 1,
+          "remaining": 267,
+          "orders": 0
+        },
+        {
+          "bucket": 2,
+          "remaining": 267,
+          "orders": 0
+        },
+        {
+          "bucket": 3,
+          "remaining": 267,
+          "orders": 0
+        },
+        {
+          "bucket": 4,
+          "remaining": 267,
+          "orders": 0
+        },
+        {
+          "bucket": 5,
+          "remaining": 267,
+          "orders": 0
+        },
+        {
+          "bucket": 6,
+          "remaining": 267,
+          "orders": 0
+        },
+        {
+          "bucket": 7,
+          "remaining": 267,
+          "orders": 0
+        },
+        {
+          "bucket": 8,
+          "remaining": 267,
+          "orders": 0
+        },
+        {
+          "bucket": 9,
+          "remaining": 267,
+          "orders": 0
+        },
+        {
+          "bucket": 10,
+          "remaining": 267,
+          "orders": 0
+        },
+        {
+          "bucket": 11,
+          "remaining": 266,
+          "orders": 0
+        },
+        {
+          "bucket": 12,
+          "remaining": 266,
+          "orders": 0
+        },
+        {
+          "bucket": 13,
+          "remaining": 266,
+          "orders": 0
+        },
+        {
+          "bucket": 14,
+          "remaining": 266,
+          "orders": 0
+        },
+        {
+          "bucket": 15,
+          "remaining": 266,
+          "orders": 0
+        }
+      ],
+      "check": {
+        "db_stock": 7206,
+        "redis_stock": 7206,
+        "expected_stock": 7206,
+        "bucket_rows": 16,
+        "negative_buckets": 0,
+        "invalid_bucket_orders": 0,
+        "duplicate_pairs": 0,
+        "distinct_users": 12794,
+        "http_success": 12794,
+        "no_oversell": true,
+        "redis_db_consistent": true,
+        "no_duplicate_orders": true,
+        "no_lost_orders": true,
+        "bucket_integrity": true,
+        "no_http_error": true,
+        "no_deadlock": true,
+        "backlog_not_growing": false
+      },
+      "backlog_slope_inject_per_sec": 46.886
+    },
+    {
+      "scenario": "fallback",
+      "users_mode": "same-bucket",
+      "timestamp": "2026-11-29T14:35:45",
+      "seconds_requested": 70,
+      "inject_sec": 70.92,
+      "drain_sec": 170.64,
+      "concurrency": 600,
+      "buckets": 16,
+      "stock_initial": 20000,
+      "http": {
+        "total": 228512,
+        "success_200": 12795,
+        "biz_rejected_200": 0,
+        "rate_limited_429": 215717,
+        "error_or_503": 0,
+        "success_qps": 180.42,
+        "accepted_qps": 180.42,
+        "offered_qps": 3222.28,
+        "rate_limited_pct": 94.4
+      },
+      "latency_by_cat": {
+        "success": {
+          "n": 12795,
+          "p50": 180.4,
+          "p95": 324,
+          "p99": 582.1
+        },
+        "rate_limited": {
+          "n": 215717,
+          "p50": 168.7,
+          "p95": 260.9,
+          "p99": 447.7
+        }
+      },
+      "orders_persisted": 12795,
+      "persisted_tps": 52.97,
+      "drained_orders": 7937,
+      "drain_only_tps": 46.51,
+      "mq": {
+        "samples": 236,
+        "samples_inject": 65,
+        "ready_max": 5969,
+        "ready_max_inject": 5298,
+        "unacked_max": 2000,
+        "ready_mean_first_half_inject": 11.59,
+        "ready_mean_second_half_inject": 2683.12,
+        "ready_slope_inject_per_sec": 141.932
+      },
+      "row_lock": {
+        "waits_delta": 12523,
+        "time_ms_delta": 475442
+      },
+      "pool": {
+        "size": "application.yml(10)",
+        "borrow_n": 99,
+        "borrow_ms": 574.12,
+        "borrow_max_ms": 21.6,
+        "borrow_p50_ms": 4.2,
+        "error": null
+      },
+      "tx": {
+        "count": 106563,
+        "avg_ms": 18.06,
+        "max_ms": 753.6
+      },
+      "stmt_stats": {
+        "deduct_stock": {
+          "count": 0,
+          "avg_ms": null,
+          "lock_ms": 0.0
+        },
+        "deduct_bucket": {
+          "count": 79801,
+          "avg_ms": 6.181,
+          "lock_ms": 475160.1
+        },
+        "insert_order": {
+          "count": 0,
+          "avg_ms": null,
+          "lock_ms": 0.0
+        },
+        "insert_order_bucket": {
+          "count": 79169,
+          "avg_ms": 0.224,
+          "lock_ms": 138.3
+        },
+        "insert_consume_log": {
+          "count": 78777,
+          "avg_ms": 0.296,
+          "lock_ms": 159.4
+        },
+        "insert_local_msg": {
+          "count": 79363,
+          "avg_ms": 0.321,
+          "lock_ms": 139.6
+        }
+      },
+      "mysql_cpu_ms": 236600.6,
+      "mysql_io_write_mb": 1002.8,
+      "mysql_io_write_ops": 129510,
+      "deadlocks_delta": 0,
+      "fallback_orders": 12795,
+      "bucket_dist": [
+        {
+          "bucket": 0,
+          "remaining": 0,
+          "orders": 0
+        },
+        {
+          "bucket": 1,
+          "remaining": 0,
+          "orders": 1334
+        },
+        {
+          "bucket": 2,
+          "remaining": 0,
+          "orders": 1334
+        },
+        {
+          "bucket": 3,
+          "remaining": 0,
+          "orders": 1334
+        },
+        {
+          "bucket": 4,
+          "remaining": 0,
+          "orders": 1334
+        },
+        {
+          "bucket": 5,
+          "remaining": 0,
+          "orders": 1334
+        },
+        {
+          "bucket": 6,
+          "remaining": 0,
+          "orders": 1333
+        },
+        {
+          "bucket": 7,
+          "remaining": 0,
+          "orders": 1333
+        },
+        {
+          "bucket": 8,
+          "remaining": 0,
+          "orders": 1333
+        },
+        {
+          "bucket": 9,
+          "remaining": 0,
+          "orders": 1333
+        },
+        {
+          "bucket": 10,
+          "remaining": 540,
+          "orders": 793
+        },
+        {
+          "bucket": 11,
+          "remaining": 1333,
+          "orders": 0
+        },
+        {
+          "bucket": 12,
+          "remaining": 1333,
+          "orders": 0
+        },
+        {
+          "bucket": 13,
+          "remaining": 1333,
+          "orders": 0
+        },
+        {
+          "bucket": 14,
+          "remaining": 1333,
+          "orders": 0
+        },
+        {
+          "bucket": 15,
+          "remaining": 1333,
+          "orders": 0
+        }
+      ],
+      "check": {
+        "db_stock": 7205,
+        "redis_stock": 7205,
+        "expected_stock": 7205,
+        "bucket_rows": 16,
+        "negative_buckets": 0,
+        "invalid_bucket_orders": 0,
+        "duplicate_pairs": 0,
+        "distinct_users": 12795,
+        "http_success": 12795,
+        "no_oversell": true,
+        "redis_db_consistent": true,
+        "no_duplicate_orders": true,
+        "no_lost_orders": true,
+        "bucket_integrity": true,
+        "no_http_error": true,
+        "no_deadlock": true,
+        "backlog_not_growing": false
+      },
+      "backlog_slope_inject_per_sec": 141.932
+    }
+  ]
+}

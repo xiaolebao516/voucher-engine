@@ -37,10 +37,13 @@ class SeckillByDbTest {
     void setUp() {
         // seckillByDb 要求 status=1 且在活动时间内，这里显式铺好，
         // 不依赖开发库里被手工改过的行（曾被下架成 status=0）。
+        // 同时强制回到旧单库存行模式：压测可能把券 1 配成 16 桶，那样扣的是
+        // tb_voucher_stock_bucket 而不是 tb_voucher.stock，本用例的断言会失真。
         jdbcTemplate.update(
-                "UPDATE tb_voucher SET stock = 0, status = 1, version = 0, "
+                "UPDATE tb_voucher SET stock = 0, stock_bucket_count = 0, status = 1, version = 0, "
                         + "begin_time = '2020-01-01 00:00:00', end_time = '2099-12-31 23:59:59' "
                         + "WHERE id = ?", VOUCHER_ID);
+        jdbcTemplate.update("DELETE FROM tb_voucher_stock_bucket WHERE voucher_id = ?", VOUCHER_ID);
         jdbcTemplate.execute("TRUNCATE TABLE tb_voucher_order");
         stringRedisTemplate.delete("seckill:order:" + VOUCHER_ID);
     }
@@ -73,6 +76,53 @@ class SeckillByDbTest {
                 "SELECT stock FROM tb_voucher WHERE id = ?", Integer.class, VOUCHER_ID);
         Assertions.assertEquals(1, orders);
         Assertions.assertEquals(2, stock, "成功路径库存应恰好减 1");
+    }
+
+    @Test
+    @DisplayName("同一用户并发同步下单：只落一单，其余返回重复文案，不得抛异常（否则是 HTTP 500）")
+    void testSameUserConcurrentSyncReturnsBusinessText() throws Exception {
+        jdbcTemplate.update("UPDATE tb_voucher SET stock = 10 WHERE id = ?", VOUCHER_ID);
+
+        long userId = 8200L;
+        int threads = 32;
+        java.util.concurrent.ExecutorService pool =
+                java.util.concurrent.Executors.newFixedThreadPool(threads);
+        java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+        java.util.List<java.util.concurrent.Future<String>> futures = new java.util.ArrayList<>();
+
+        for (int i = 0; i < threads; i++) {
+            futures.add(pool.submit(() -> {
+                start.await();
+                return voucherOrderService.seckillByDb(VOUCHER_ID, userId);
+            }));
+        }
+        start.countDown();
+
+        int success = 0;
+        int duplicate = 0;
+        for (java.util.concurrent.Future<String> future : futures) {
+            // 这里故意直接 get()：DuplicateKeyException 若被抛出会变成 ExecutionException，
+            // 用例立刻失败——正是「重复下单不许返回 500」这条验收要求。
+            String res = future.get(30, java.util.concurrent.TimeUnit.SECONDS);
+            if (res.contains("抢券成功")) {
+                success++;
+            } else if (res.contains("每人限领一张")) {
+                duplicate++;
+            } else {
+                Assertions.fail("非预期返回: " + res);
+            }
+        }
+        pool.shutdown();
+
+        Assertions.assertEquals(1, success, "同一用户只能成功一次");
+        Assertions.assertEquals(threads - 1, duplicate, "其余请求应返回重复下单文案");
+        Integer orders = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM tb_voucher_order WHERE voucher_id = ? AND user_id = ?",
+                Integer.class, VOUCHER_ID, userId);
+        Assertions.assertEquals(1, orders, "同一用户只能有一条订单");
+        Integer stock = jdbcTemplate.queryForObject(
+                "SELECT stock FROM tb_voucher WHERE id = ?", Integer.class, VOUCHER_ID);
+        Assertions.assertEquals(9, stock, "只扣一张库存，重复请求不能重复扣减");
     }
 
     @Test

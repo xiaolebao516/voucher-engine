@@ -7,6 +7,11 @@ spring:
     username: root
     password: root
     driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      # 最终定稿 10：8 个消费者 + 发布确认回调里的 markSent 各自借连接，
+      # 实测 16 消费者时池 10 已饱和、池 20 又把瓶颈推到库存桶行锁（见 spec 实验记录）。
+      # 显式写出，避免依赖框架默认值漂移。
+      maximum-pool-size: 10
   data:
     redis:
       host: 127.0.0.1
@@ -39,17 +44,19 @@ mybatis-plus:
 
 seckill:
   order-consumer:
-    # 固定消费者数，默认保持原单消费者基线；压测可覆盖为 2 或 4。
-    concurrency: 1
+    # 最终定稿 8：固定 16 桶下纯排空 TPS 最优且最稳（231 TPS）；
+    # 16 消费者需同时扩大连接池才不降速，且会把瓶颈转移到桶行锁。
+    concurrency: 8
   rate-limit:
     # 压测开关：关闭后限流直接放行，用于「开启/关闭限流」两轮对照压测
     enabled: true
     # 用户级：容量 5，每秒补 2 个令牌（单个用户最多连抢 5 次，之后每 0.5s 一次）
     user-capacity: 5
     user-rate: 2
-    # 全局级：容量 1000，每秒补 400 个令牌（系统总闸门）
-    global-capacity: 1000
-    global-rate: 400
+    # 全局级：容量 200，每秒补 180 个令牌。放行速率与 8 消费者约 200~260 TPS
+    # 的排空能力匹配，超出的流量在入口就以 429 拒绝，不灌进 MQ 形成积压。
+    global-capacity: 200
+    global-rate: 180
 
 logging:
   pattern:

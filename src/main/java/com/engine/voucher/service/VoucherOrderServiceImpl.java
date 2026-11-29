@@ -79,8 +79,15 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                     save(order);
                 }
                 catch (DuplicateKeyException e) {
-                    throw new RuntimeException("每人限领一张，请勿重复抢购");
-                 }
+                    // 只有业务唯一键 uk_user_voucher(user_id, voucher_id) 冲突才是「重复下单」。
+                    // 主键等其它冲突说明雪花 ID 或数据本身异常，必须原样抛出，不能被业务文案掩盖。
+                    if (!isDuplicateOrder(e)) {
+                        throw e;
+                    }
+                    // 事务里已执行的语句要回滚；正常返回文案，不能抛异常（否则变成 HTTP 500）。
+                    status.setRollbackOnly();
+                    return "每人限领一张，请勿重复抢购";
+                }
                 // 与异步路径保持订单唯一键 -> 库存行的加锁顺序。
                 stockBucketService.deduct(voucherId, bucketId);
                 return "抢券成功";
@@ -88,6 +95,17 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         } catch (StockBucketService.StockExhaustedException e) {
             return "手慢了，优惠券已抢光";
         }
+    }
+
+    /**
+     * 判断唯一键冲突是否来自业务唯一键 uk_user_voucher。
+     * MySQL 错误信息形如 "Duplicate entry '999999-1' for key 'tb_voucher_order.uk_user_voucher'"，
+     * 主键冲突则是 "... for key 'tb_voucher_order.PRIMARY'"。按 key 名判断比解析值更稳，
+     * 也避免把真正的系统异常当成重复下单吞掉。
+     */
+    static boolean isDuplicateOrder(DuplicateKeyException e) {
+        String message = e.getMostSpecificCause().getMessage();
+        return message != null && message.contains("uk_user_voucher");
     }
 
     @Override
