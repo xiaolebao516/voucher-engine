@@ -1,5 +1,6 @@
 package com.engine.voucher.mq;
 
+import com.engine.voucher.config.LuaScripts;
 import com.engine.voucher.config.RabbitMqConfig;
 import com.engine.voucher.constant.TraceConstant;
 import com.engine.voucher.entity.VoucherOrder;
@@ -12,7 +13,6 @@ import org.slf4j.MDC;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
-import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
@@ -31,9 +31,7 @@ public class OrderTimeoutConsumer {
     private static final String RETRY_COUNT_HEADER = "x-retry-count";
 
     static {
-        SECKILL_SCRIPT_ROLLBACK = new DefaultRedisScript<>();
-        SECKILL_SCRIPT_ROLLBACK.setLocation(new ClassPathResource("lua/seckill_rollback.lua"));
-        SECKILL_SCRIPT_ROLLBACK.setResultType(Long.class);
+        SECKILL_SCRIPT_ROLLBACK = LuaScripts.loadLong("lua/seckill_rollback.lua");
     }
 
     private final VoucherOrderMapper voucherOrderMapper;

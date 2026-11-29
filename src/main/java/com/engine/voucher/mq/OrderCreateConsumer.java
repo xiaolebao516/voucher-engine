@@ -2,6 +2,7 @@ package com.engine.voucher.mq;
 
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
+import com.engine.voucher.config.LuaScripts;
 import com.engine.voucher.config.RabbitMqConfig;
 import com.engine.voucher.constant.TraceConstant;
 import com.engine.voucher.entity.MqConsumeLog;
@@ -17,7 +18,6 @@ import org.slf4j.MDC;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
-import org.springframework.core.io.ClassPathResource;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
@@ -48,9 +48,7 @@ public class OrderCreateConsumer {
     private static final DefaultRedisScript<Long> COMPENSATE_STOCK_SCRIPT;
 
     static {
-        COMPENSATE_STOCK_SCRIPT = new DefaultRedisScript<>();
-        COMPENSATE_STOCK_SCRIPT.setLocation(new ClassPathResource("lua/seckill_compensate_stock.lua"));
-        COMPENSATE_STOCK_SCRIPT.setResultType(Long.class);
+        COMPENSATE_STOCK_SCRIPT = LuaScripts.loadLong("lua/seckill_compensate_stock.lua");
     }
 
     private enum TxResult {

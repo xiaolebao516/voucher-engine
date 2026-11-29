@@ -3,6 +3,7 @@ package com.engine.voucher.service;
 import cn.hutool.core.util.IdUtil;
 import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.engine.voucher.config.LuaScripts;
 import com.engine.voucher.config.RabbitMqConfig;
 import com.engine.voucher.constant.TraceConstant;
 import com.engine.voucher.entity.Voucher;
@@ -15,7 +16,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
 import org.springframework.amqp.rabbit.connection.CorrelationData;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
-import org.springframework.core.io.ClassPathResource;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
@@ -36,13 +36,8 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     private static final DefaultRedisScript<Long> SECKILL_SCRIPT_ROLLBACK;
 
     static {
-        SECKILL_SCRIPT = new DefaultRedisScript<>();
-        SECKILL_SCRIPT.setLocation(new ClassPathResource("lua/seckill.lua"));
-        SECKILL_SCRIPT.setResultType(Long.class);
-
-        SECKILL_SCRIPT_ROLLBACK = new DefaultRedisScript<>();
-        SECKILL_SCRIPT_ROLLBACK.setLocation(new ClassPathResource("lua/seckill_rollback.lua"));
-        SECKILL_SCRIPT_ROLLBACK.setResultType(Long.class);
+        SECKILL_SCRIPT = LuaScripts.loadLong("lua/seckill.lua");
+        SECKILL_SCRIPT_ROLLBACK = LuaScripts.loadLong("lua/seckill_rollback.lua");
     }
 
     private final StringRedisTemplate stringRedisTemplate;

@@ -6,7 +6,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 
@@ -22,9 +21,7 @@ public class RabbitConfirmConfig {
     private static final DefaultRedisScript<Long> SECKILL_ROLLBACK_SCRIPT;
 
     static {
-        SECKILL_ROLLBACK_SCRIPT = new DefaultRedisScript<>();
-        SECKILL_ROLLBACK_SCRIPT.setLocation(new ClassPathResource("lua/seckill_rollback.lua"));
-        SECKILL_ROLLBACK_SCRIPT.setResultType(Long.class);
+        SECKILL_ROLLBACK_SCRIPT = LuaScripts.loadLong("lua/seckill_rollback.lua");
     }
 
     private final RabbitTemplate rabbitTemplate;

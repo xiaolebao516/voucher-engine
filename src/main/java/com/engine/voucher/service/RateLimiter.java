@@ -1,7 +1,7 @@
 package com.engine.voucher.service;
 
+import com.engine.voucher.config.LuaScripts;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
@@ -30,9 +30,9 @@ public class RateLimiter {
     private static final DefaultRedisScript<Long> SCRIPT_TOKEN_BUCKET;
 
     static {
-        SCRIPT_TOKEN_BUCKET = new DefaultRedisScript<>();
-        SCRIPT_TOKEN_BUCKET.setLocation(new ClassPathResource("lua/token_bucket.lua"));
-        SCRIPT_TOKEN_BUCKET.setResultType(Long.class);
+        // 脚本文本在类初始化时一次读入内存。不能用 setLocation：
+        // 那样每次执行都会在全局锁里 stat 一次嵌套 jar，见 LuaScripts 的说明。
+        SCRIPT_TOKEN_BUCKET = LuaScripts.loadLong("lua/token_bucket.lua");
     }
 
     private final StringRedisTemplate stringRedisTemplate;
