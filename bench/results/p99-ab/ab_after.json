@@ -1,0 +1,1810 @@
+{
+  "jar": "target/voucher-engine-1.0.0.jar",
+  "tag": "after",
+  "procs": 8,
+  "lanes": 100,
+  "seconds": 30,
+  "reps": 3,
+  "timestamp": "2026-11-29T20:50:24",
+  "rates_split": {
+    "150": [
+      19,
+      19,
+      19,
+      19,
+      19,
+      19,
+      18,
+      18
+    ],
+    "180": [
+      23,
+      23,
+      23,
+      23,
+      22,
+      22,
+      22,
+      22
+    ],
+    "1000": [
+      125,
+      125,
+      125,
+      125,
+      125,
+      125,
+      125,
+      125
+    ],
+    "2000": [
+      250,
+      250,
+      250,
+      250,
+      250,
+      250,
+      250,
+      250
+    ],
+    "4000": [
+      500,
+      500,
+      500,
+      500,
+      500,
+      500,
+      500,
+      500
+    ]
+  },
+  "open": {
+    "150": [
+      {
+        "qps": 150.0,
+        "target_rate": 150,
+        "cats": {
+          "success": 4500
+        },
+        "sent_total": 4500,
+        "user_spans": [
+          [
+            0,
+            50000000,
+            50000569
+          ],
+          [
+            1,
+            1050000000,
+            1050000569
+          ],
+          [
+            2,
+            2050000000,
+            2050000569
+          ],
+          [
+            3,
+            3050000000,
+            3050000569
+          ],
+          [
+            4,
+            4050000000,
+            4050000569
+          ],
+          [
+            5,
+            5050000000,
+            5050000569
+          ],
+          [
+            6,
+            6050000000,
+            6050000539
+          ],
+          [
+            7,
+            7050000000,
+            7050000539
+          ]
+        ],
+        "elapsed": 29.96,
+        "success": {
+          "n": 4500,
+          "total": {
+            "p50": 11.9,
+            "p95": 19.1,
+            "p99": 21.8
+          },
+          "ttfb": {
+            "p50": 3.1,
+            "p95": 5.3,
+            "p99": 7.9
+          },
+          "client_delay": {
+            "p50": 7.8,
+            "p95": 14.8,
+            "p99": 15.7
+          }
+        },
+        "user_overlap": [],
+        "consistency": {
+          "orders": 4500,
+          "distinct_users": 4500,
+          "dup_pairs": 0,
+          "redis_stock": 195500,
+          "db_stock": 195500,
+          "neg_buckets": 0,
+          "bad_bucket_orders": 0,
+          "local_msg_not_sent": 0,
+          "local_msg_total": 4500,
+          "msg_by_status": "1:4500",
+          "mq_ready": 0,
+          "expected_stock": 195500,
+          "stock_ok": true
+        },
+        "raw_procs": [
+          "ab_after_150_r0_0.json",
+          "ab_after_150_r0_1.json",
+          "ab_after_150_r0_2.json",
+          "ab_after_150_r0_3.json",
+          "ab_after_150_r0_4.json",
+          "ab_after_150_r0_5.json",
+          "ab_after_150_r0_6.json",
+          "ab_after_150_r0_7.json"
+        ]
+      },
+      {
+        "qps": 150.0,
+        "target_rate": 150,
+        "cats": {
+          "success": 4500
+        },
+        "sent_total": 4500,
+        "user_spans": [
+          [
+            0,
+            50000000,
+            50000569
+          ],
+          [
+            1,
+            1050000000,
+            1050000569
+          ],
+          [
+            2,
+            2050000000,
+            2050000569
+          ],
+          [
+            3,
+            3050000000,
+            3050000569
+          ],
+          [
+            4,
+            4050000000,
+            4050000569
+          ],
+          [
+            5,
+            5050000000,
+            5050000569
+          ],
+          [
+            6,
+            6050000000,
+            6050000539
+          ],
+          [
+            7,
+            7050000000,
+            7050000539
+          ]
+        ],
+        "elapsed": 29.97,
+        "success": {
+          "n": 4500,
+          "total": {
+            "p50": 11.2,
+            "p95": 18.4,
+            "p99": 19.7
+          },
+          "ttfb": {
+            "p50": 2.6,
+            "p95": 3.8,
+            "p99": 5.8
+          },
+          "client_delay": {
+            "p50": 7.8,
+            "p95": 14.8,
+            "p99": 15.5
+          }
+        },
+        "user_overlap": [],
+        "consistency": {
+          "orders": 4500,
+          "distinct_users": 4500,
+          "dup_pairs": 0,
+          "redis_stock": 195500,
+          "db_stock": 195500,
+          "neg_buckets": 0,
+          "bad_bucket_orders": 0,
+          "local_msg_not_sent": 0,
+          "local_msg_total": 4500,
+          "msg_by_status": "1:4500",
+          "mq_ready": 0,
+          "expected_stock": 195500,
+          "stock_ok": true
+        },
+        "raw_procs": [
+          "ab_after_150_r1_0.json",
+          "ab_after_150_r1_1.json",
+          "ab_after_150_r1_2.json",
+          "ab_after_150_r1_3.json",
+          "ab_after_150_r1_4.json",
+          "ab_after_150_r1_5.json",
+          "ab_after_150_r1_6.json",
+          "ab_after_150_r1_7.json"
+        ]
+      },
+      {
+        "qps": 150.0,
+        "target_rate": 150,
+        "cats": {
+          "success": 4500
+        },
+        "sent_total": 4500,
+        "user_spans": [
+          [
+            0,
+            50000000,
+            50000569
+          ],
+          [
+            1,
+            1050000000,
+            1050000569
+          ],
+          [
+            2,
+            2050000000,
+            2050000569
+          ],
+          [
+            3,
+            3050000000,
+            3050000569
+          ],
+          [
+            4,
+            4050000000,
+            4050000569
+          ],
+          [
+            5,
+            5050000000,
+            5050000569
+          ],
+          [
+            6,
+            6050000000,
+            6050000539
+          ],
+          [
+            7,
+            7050000000,
+            7050000539
+          ]
+        ],
+        "elapsed": 29.97,
+        "success": {
+          "n": 4500,
+          "total": {
+            "p50": 11.0,
+            "p95": 17.9,
+            "p99": 19.0
+          },
+          "ttfb": {
+            "p50": 2.4,
+            "p95": 3.3,
+            "p99": 6.1
+          },
+          "client_delay": {
+            "p50": 7.8,
+            "p95": 14.8,
+            "p99": 15.6
+          }
+        },
+        "user_overlap": [],
+        "consistency": {
+          "orders": 4500,
+          "distinct_users": 4500,
+          "dup_pairs": 0,
+          "redis_stock": 195500,
+          "db_stock": 195500,
+          "neg_buckets": 0,
+          "bad_bucket_orders": 0,
+          "local_msg_not_sent": 0,
+          "local_msg_total": 4500,
+          "msg_by_status": "1:4500",
+          "mq_ready": 0,
+          "expected_stock": 195500,
+          "stock_ok": true
+        },
+        "raw_procs": [
+          "ab_after_150_r2_0.json",
+          "ab_after_150_r2_1.json",
+          "ab_after_150_r2_2.json",
+          "ab_after_150_r2_3.json",
+          "ab_after_150_r2_4.json",
+          "ab_after_150_r2_5.json",
+          "ab_after_150_r2_6.json",
+          "ab_after_150_r2_7.json"
+        ]
+      }
+    ],
+    "180": [
+      {
+        "qps": 180.0,
+        "target_rate": 180,
+        "cats": {
+          "success": 5400
+        },
+        "sent_total": 5400,
+        "user_spans": [
+          [
+            0,
+            50000000,
+            50000689
+          ],
+          [
+            1,
+            1050000000,
+            1050000689
+          ],
+          [
+            2,
+            2050000000,
+            2050000689
+          ],
+          [
+            3,
+            3050000000,
+            3050000689
+          ],
+          [
+            4,
+            4050000000,
+            4050000659
+          ],
+          [
+            5,
+            5050000000,
+            5050000659
+          ],
+          [
+            6,
+            6050000000,
+            6050000659
+          ],
+          [
+            7,
+            7050000000,
+            7050000659
+          ]
+        ],
+        "elapsed": 29.97,
+        "success": {
+          "n": 5400,
+          "total": {
+            "p50": 11.2,
+            "p95": 18.2,
+            "p99": 19.5
+          },
+          "ttfb": {
+            "p50": 2.6,
+            "p95": 3.7,
+            "p99": 5.1
+          },
+          "client_delay": {
+            "p50": 7.7,
+            "p95": 14.7,
+            "p99": 15.6
+          }
+        },
+        "user_overlap": [],
+        "consistency": {
+          "orders": 5400,
+          "distinct_users": 5400,
+          "dup_pairs": 0,
+          "redis_stock": 194600,
+          "db_stock": 194600,
+          "neg_buckets": 0,
+          "bad_bucket_orders": 0,
+          "local_msg_not_sent": 0,
+          "local_msg_total": 5400,
+          "msg_by_status": "1:5400",
+          "mq_ready": 0,
+          "expected_stock": 194600,
+          "stock_ok": true
+        },
+        "raw_procs": [
+          "ab_after_180_r0_0.json",
+          "ab_after_180_r0_1.json",
+          "ab_after_180_r0_2.json",
+          "ab_after_180_r0_3.json",
+          "ab_after_180_r0_4.json",
+          "ab_after_180_r0_5.json",
+          "ab_after_180_r0_6.json",
+          "ab_after_180_r0_7.json"
+        ]
+      },
+      {
+        "qps": 180.0,
+        "target_rate": 180,
+        "cats": {
+          "success": 5400
+        },
+        "sent_total": 5400,
+        "user_spans": [
+          [
+            0,
+            50000000,
+            50000689
+          ],
+          [
+            1,
+            1050000000,
+            1050000689
+          ],
+          [
+            2,
+            2050000000,
+            2050000689
+          ],
+          [
+            3,
+            3050000000,
+            3050000689
+          ],
+          [
+            4,
+            4050000000,
+            4050000659
+          ],
+          [
+            5,
+            5050000000,
+            5050000659
+          ],
+          [
+            6,
+            6050000000,
+            6050000659
+          ],
+          [
+            7,
+            7050000000,
+            7050000659
+          ]
+        ],
+        "elapsed": 29.98,
+        "success": {
+          "n": 5400,
+          "total": {
+            "p50": 11.3,
+            "p95": 18.2,
+            "p99": 19.4
+          },
+          "ttfb": {
+            "p50": 2.6,
+            "p95": 3.9,
+            "p99": 6.2
+          },
+          "client_delay": {
+            "p50": 7.8,
+            "p95": 14.7,
+            "p99": 15.5
+          }
+        },
+        "user_overlap": [],
+        "consistency": {
+          "orders": 5400,
+          "distinct_users": 5400,
+          "dup_pairs": 0,
+          "redis_stock": 194600,
+          "db_stock": 194600,
+          "neg_buckets": 0,
+          "bad_bucket_orders": 0,
+          "local_msg_not_sent": 0,
+          "local_msg_total": 5400,
+          "msg_by_status": "1:5400",
+          "mq_ready": 0,
+          "expected_stock": 194600,
+          "stock_ok": true
+        },
+        "raw_procs": [
+          "ab_after_180_r1_0.json",
+          "ab_after_180_r1_1.json",
+          "ab_after_180_r1_2.json",
+          "ab_after_180_r1_3.json",
+          "ab_after_180_r1_4.json",
+          "ab_after_180_r1_5.json",
+          "ab_after_180_r1_6.json",
+          "ab_after_180_r1_7.json"
+        ]
+      },
+      {
+        "qps": 180.0,
+        "target_rate": 180,
+        "cats": {
+          "success": 5400
+        },
+        "sent_total": 5400,
+        "user_spans": [
+          [
+            0,
+            50000000,
+            50000689
+          ],
+          [
+            1,
+            1050000000,
+            1050000689
+          ],
+          [
+            2,
+            2050000000,
+            2050000689
+          ],
+          [
+            3,
+            3050000000,
+            3050000689
+          ],
+          [
+            4,
+            4050000000,
+            4050000659
+          ],
+          [
+            5,
+            5050000000,
+            5050000659
+          ],
+          [
+            6,
+            6050000000,
+            6050000659
+          ],
+          [
+            7,
+            7050000000,
+            7050000659
+          ]
+        ],
+        "elapsed": 29.99,
+        "success": {
+          "n": 5400,
+          "total": {
+            "p50": 11.4,
+            "p95": 18.3,
+            "p99": 19.6
+          },
+          "ttfb": {
+            "p50": 2.7,
+            "p95": 3.8,
+            "p99": 5.9
+          },
+          "client_delay": {
+            "p50": 7.8,
+            "p95": 14.8,
+            "p99": 15.6
+          }
+        },
+        "user_overlap": [],
+        "consistency": {
+          "orders": 5400,
+          "distinct_users": 5400,
+          "dup_pairs": 0,
+          "redis_stock": 194600,
+          "db_stock": 194600,
+          "neg_buckets": 0,
+          "bad_bucket_orders": 0,
+          "local_msg_not_sent": 0,
+          "local_msg_total": 5400,
+          "msg_by_status": "1:5400",
+          "mq_ready": 0,
+          "expected_stock": 194600,
+          "stock_ok": true
+        },
+        "raw_procs": [
+          "ab_after_180_r2_0.json",
+          "ab_after_180_r2_1.json",
+          "ab_after_180_r2_2.json",
+          "ab_after_180_r2_3.json",
+          "ab_after_180_r2_4.json",
+          "ab_after_180_r2_5.json",
+          "ab_after_180_r2_6.json",
+          "ab_after_180_r2_7.json"
+        ]
+      }
+    ],
+    "1000": [
+      {
+        "qps": 999.9,
+        "target_rate": 1000,
+        "cats": {
+          "success": 5621,
+          "rate_limited": 24377
+        },
+        "sent_total": 29998,
+        "user_spans": [
+          [
+            0,
+            50000000,
+            50003749
+          ],
+          [
+            1,
+            1050000000,
+            1050003749
+          ],
+          [
+            2,
+            2050000000,
+            2050003749
+          ],
+          [
+            3,
+            3050000000,
+            3050003749
+          ],
+          [
+            4,
+            4050000000,
+            4050003748
+          ],
+          [
+            5,
+            5050000000,
+            5050003749
+          ],
+          [
+            6,
+            6050000000,
+            6050003749
+          ],
+          [
+            7,
+            7050000000,
+            7050003748
+          ]
+        ],
+        "elapsed": 30.01,
+        "success": {
+          "n": 5621,
+          "total": {
+            "p50": 9.8,
+            "p95": 16.0,
+            "p99": 21.8
+          },
+          "ttfb": {
+            "p50": 3.2,
+            "p95": 5.6,
+            "p99": 12.6
+          },
+          "client_delay": {
+            "p50": 5.6,
+            "p95": 11.5,
+            "p99": 12.4
+          }
+        },
+        "rate_limited": {
+          "n": 24377,
+          "total": {
+            "p50": 7.1,
+            "p95": 14.7,
+            "p99": 16.5
+          },
+          "ttfb": {
+            "p50": 2.4,
+            "p95": 3.6,
+            "p99": 5.3
+          },
+          "client_delay": {
+            "p50": 3.9,
+            "p95": 11.2,
+            "p99": 12.4
+          }
+        },
+        "user_overlap": [],
+        "consistency": {
+          "orders": 5621,
+          "distinct_users": 5621,
+          "dup_pairs": 0,
+          "redis_stock": 194379,
+          "db_stock": 194379,
+          "neg_buckets": 0,
+          "bad_bucket_orders": 0,
+          "local_msg_not_sent": 0,
+          "local_msg_total": 5621,
+          "msg_by_status": "1:5621",
+          "mq_ready": 0,
+          "expected_stock": 194379,
+          "stock_ok": true
+        },
+        "raw_procs": [
+          "ab_after_1000_r0_0.json",
+          "ab_after_1000_r0_1.json",
+          "ab_after_1000_r0_2.json",
+          "ab_after_1000_r0_3.json",
+          "ab_after_1000_r0_4.json",
+          "ab_after_1000_r0_5.json",
+          "ab_after_1000_r0_6.json",
+          "ab_after_1000_r0_7.json"
+        ]
+      },
+      {
+        "qps": 999.9,
+        "target_rate": 1000,
+        "cats": {
+          "success": 5622,
+          "rate_limited": 24377
+        },
+        "sent_total": 29999,
+        "user_spans": [
+          [
+            0,
+            50000000,
+            50003749
+          ],
+          [
+            1,
+            1050000000,
+            1050003749
+          ],
+          [
+            2,
+            2050000000,
+            2050003749
+          ],
+          [
+            3,
+            3050000000,
+            3050003749
+          ],
+          [
+            4,
+            4050000000,
+            4050003749
+          ],
+          [
+            5,
+            5050000000,
+            5050003748
+          ],
+          [
+            6,
+            6050000000,
+            6050003749
+          ],
+          [
+            7,
+            7050000000,
+            7050003749
+          ]
+        ],
+        "elapsed": 30.01,
+        "success": {
+          "n": 5622,
+          "total": {
+            "p50": 9.8,
+            "p95": 15.7,
+            "p99": 17.7
+          },
+          "ttfb": {
+            "p50": 3.0,
+            "p95": 4.5,
+            "p99": 6.9
+          },
+          "client_delay": {
+            "p50": 5.8,
+            "p95": 11.5,
+            "p99": 12.6
+          }
+        },
+        "rate_limited": {
+          "n": 24377,
+          "total": {
+            "p50": 7.1,
+            "p95": 14.7,
+            "p99": 15.9
+          },
+          "ttfb": {
+            "p50": 2.3,
+            "p95": 3.3,
+            "p99": 4.4
+          },
+          "client_delay": {
+            "p50": 3.9,
+            "p95": 11.3,
+            "p99": 12.4
+          }
+        },
+        "user_overlap": [],
+        "consistency": {
+          "orders": 5622,
+          "distinct_users": 5622,
+          "dup_pairs": 0,
+          "redis_stock": 194378,
+          "db_stock": 194378,
+          "neg_buckets": 0,
+          "bad_bucket_orders": 0,
+          "local_msg_not_sent": 0,
+          "local_msg_total": 5622,
+          "msg_by_status": "1:5622",
+          "mq_ready": 0,
+          "expected_stock": 194378,
+          "stock_ok": true
+        },
+        "raw_procs": [
+          "ab_after_1000_r1_0.json",
+          "ab_after_1000_r1_1.json",
+          "ab_after_1000_r1_2.json",
+          "ab_after_1000_r1_3.json",
+          "ab_after_1000_r1_4.json",
+          "ab_after_1000_r1_5.json",
+          "ab_after_1000_r1_6.json",
+          "ab_after_1000_r1_7.json"
+        ]
+      },
+      {
+        "qps": 1000.0,
+        "target_rate": 1000,
+        "cats": {
+          "success": 5618,
+          "rate_limited": 24381
+        },
+        "sent_total": 29999,
+        "user_spans": [
+          [
+            0,
+            50000000,
+            50003749
+          ],
+          [
+            1,
+            1050000000,
+            1050003748
+          ],
+          [
+            2,
+            2050000000,
+            2050003749
+          ],
+          [
+            3,
+            3050000000,
+            3050003749
+          ],
+          [
+            4,
+            4050000000,
+            4050003749
+          ],
+          [
+            5,
+            5050000000,
+            5050003749
+          ],
+          [
+            6,
+            6050000000,
+            6050003749
+          ],
+          [
+            7,
+            7050000000,
+            7050003749
+          ]
+        ],
+        "elapsed": 30,
+        "success": {
+          "n": 5618,
+          "total": {
+            "p50": 9.5,
+            "p95": 15.6,
+            "p99": 17.4
+          },
+          "ttfb": {
+            "p50": 3.1,
+            "p95": 4.6,
+            "p99": 6.9
+          },
+          "client_delay": {
+            "p50": 5.6,
+            "p95": 11.5,
+            "p99": 12.6
+          }
+        },
+        "rate_limited": {
+          "n": 24381,
+          "total": {
+            "p50": 7.2,
+            "p95": 14.8,
+            "p99": 16.1
+          },
+          "ttfb": {
+            "p50": 2.4,
+            "p95": 3.4,
+            "p99": 4.6
+          },
+          "client_delay": {
+            "p50": 4.0,
+            "p95": 11.3,
+            "p99": 12.4
+          }
+        },
+        "user_overlap": [],
+        "consistency": {
+          "orders": 5618,
+          "distinct_users": 5618,
+          "dup_pairs": 0,
+          "redis_stock": 194382,
+          "db_stock": 194382,
+          "neg_buckets": 0,
+          "bad_bucket_orders": 0,
+          "local_msg_not_sent": 0,
+          "local_msg_total": 5618,
+          "msg_by_status": "1:5618",
+          "mq_ready": 0,
+          "expected_stock": 194382,
+          "stock_ok": true
+        },
+        "raw_procs": [
+          "ab_after_1000_r2_0.json",
+          "ab_after_1000_r2_1.json",
+          "ab_after_1000_r2_2.json",
+          "ab_after_1000_r2_3.json",
+          "ab_after_1000_r2_4.json",
+          "ab_after_1000_r2_5.json",
+          "ab_after_1000_r2_6.json",
+          "ab_after_1000_r2_7.json"
+        ]
+      }
+    ],
+    "2000": [
+      {
+        "qps": 1999.5,
+        "target_rate": 2000,
+        "cats": {
+          "success": 5618,
+          "rate_limited": 54373
+        },
+        "sent_total": 59991,
+        "user_spans": [
+          [
+            0,
+            50000000,
+            50007498
+          ],
+          [
+            1,
+            1050000000,
+            1050007499
+          ],
+          [
+            2,
+            2050000000,
+            2050007498
+          ],
+          [
+            3,
+            3050000000,
+            3050007497
+          ],
+          [
+            4,
+            4050000000,
+            4050007498
+          ],
+          [
+            5,
+            5050000000,
+            5050007498
+          ],
+          [
+            6,
+            6050000000,
+            6050007499
+          ],
+          [
+            7,
+            7050000000,
+            7050007496
+          ]
+        ],
+        "elapsed": 30.01,
+        "success": {
+          "n": 5618,
+          "total": {
+            "p50": 9.2,
+            "p95": 19.9,
+            "p99": 105.6
+          },
+          "ttfb": {
+            "p50": 4.0,
+            "p95": 10.9,
+            "p99": 98.4
+          },
+          "client_delay": {
+            "p50": 3.4,
+            "p95": 10.4,
+            "p99": 13.0
+          }
+        },
+        "rate_limited": {
+          "n": 54373,
+          "total": {
+            "p50": 5.9,
+            "p95": 14.1,
+            "p99": 18.0
+          },
+          "ttfb": {
+            "p50": 2.7,
+            "p95": 5.2,
+            "p99": 7.9
+          },
+          "client_delay": {
+            "p50": 2.2,
+            "p95": 9.0,
+            "p99": 12.1
+          }
+        },
+        "user_overlap": [],
+        "consistency": {
+          "orders": 5618,
+          "distinct_users": 5618,
+          "dup_pairs": 0,
+          "redis_stock": 194382,
+          "db_stock": 194382,
+          "neg_buckets": 0,
+          "bad_bucket_orders": 0,
+          "local_msg_not_sent": 0,
+          "local_msg_total": 5618,
+          "msg_by_status": "1:5618",
+          "mq_ready": 0,
+          "expected_stock": 194382,
+          "stock_ok": true
+        },
+        "raw_procs": [
+          "ab_after_2000_r0_0.json",
+          "ab_after_2000_r0_1.json",
+          "ab_after_2000_r0_2.json",
+          "ab_after_2000_r0_3.json",
+          "ab_after_2000_r0_4.json",
+          "ab_after_2000_r0_5.json",
+          "ab_after_2000_r0_6.json",
+          "ab_after_2000_r0_7.json"
+        ]
+      },
+      {
+        "qps": 1999.5,
+        "target_rate": 2000,
+        "cats": {
+          "success": 5618,
+          "rate_limited": 54374
+        },
+        "sent_total": 59992,
+        "user_spans": [
+          [
+            0,
+            50000000,
+            50007499
+          ],
+          [
+            1,
+            1050000000,
+            1050007497
+          ],
+          [
+            2,
+            2050000000,
+            2050007498
+          ],
+          [
+            3,
+            3050000000,
+            3050007499
+          ],
+          [
+            4,
+            4050000000,
+            4050007499
+          ],
+          [
+            5,
+            5050000000,
+            5050007498
+          ],
+          [
+            6,
+            6050000000,
+            6050007498
+          ],
+          [
+            7,
+            7050000000,
+            7050007496
+          ]
+        ],
+        "elapsed": 30.01,
+        "success": {
+          "n": 5618,
+          "total": {
+            "p50": 9.7,
+            "p95": 19.5,
+            "p99": 121.2
+          },
+          "ttfb": {
+            "p50": 3.8,
+            "p95": 8.7,
+            "p99": 116.1
+          },
+          "client_delay": {
+            "p50": 4.4,
+            "p95": 10.6,
+            "p99": 12.6
+          }
+        },
+        "rate_limited": {
+          "n": 54374,
+          "total": {
+            "p50": 5.9,
+            "p95": 13.8,
+            "p99": 16.8
+          },
+          "ttfb": {
+            "p50": 2.7,
+            "p95": 4.8,
+            "p99": 6.7
+          },
+          "client_delay": {
+            "p50": 2.3,
+            "p95": 9.1,
+            "p99": 11.7
+          }
+        },
+        "user_overlap": [],
+        "consistency": {
+          "orders": 5618,
+          "distinct_users": 5618,
+          "dup_pairs": 0,
+          "redis_stock": 194382,
+          "db_stock": 194382,
+          "neg_buckets": 0,
+          "bad_bucket_orders": 0,
+          "local_msg_not_sent": 0,
+          "local_msg_total": 5618,
+          "msg_by_status": "1:5618",
+          "mq_ready": 0,
+          "expected_stock": 194382,
+          "stock_ok": true
+        },
+        "raw_procs": [
+          "ab_after_2000_r1_0.json",
+          "ab_after_2000_r1_1.json",
+          "ab_after_2000_r1_2.json",
+          "ab_after_2000_r1_3.json",
+          "ab_after_2000_r1_4.json",
+          "ab_after_2000_r1_5.json",
+          "ab_after_2000_r1_6.json",
+          "ab_after_2000_r1_7.json"
+        ]
+      },
+      {
+        "qps": 1999.6,
+        "target_rate": 2000,
+        "cats": {
+          "success": 5621,
+          "rate_limited": 54372
+        },
+        "sent_total": 59993,
+        "user_spans": [
+          [
+            0,
+            50000000,
+            50007498
+          ],
+          [
+            1,
+            1050000000,
+            1050007499
+          ],
+          [
+            2,
+            2050000000,
+            2050007497
+          ],
+          [
+            3,
+            3050000000,
+            3050007497
+          ],
+          [
+            4,
+            4050000000,
+            4050007499
+          ],
+          [
+            5,
+            5050000000,
+            5050007499
+          ],
+          [
+            6,
+            6050000000,
+            6050007499
+          ],
+          [
+            7,
+            7050000000,
+            7050007497
+          ]
+        ],
+        "elapsed": 30.01,
+        "success": {
+          "n": 5621,
+          "total": {
+            "p50": 10.0,
+            "p95": 17.5,
+            "p99": 82.3
+          },
+          "ttfb": {
+            "p50": 3.8,
+            "p95": 6.9,
+            "p99": 79.0
+          },
+          "client_delay": {
+            "p50": 4.9,
+            "p95": 11.0,
+            "p99": 12.3
+          }
+        },
+        "rate_limited": {
+          "n": 54372,
+          "total": {
+            "p50": 6.0,
+            "p95": 13.7,
+            "p99": 16.5
+          },
+          "ttfb": {
+            "p50": 2.6,
+            "p95": 4.5,
+            "p99": 6.0
+          },
+          "client_delay": {
+            "p50": 2.4,
+            "p95": 9.4,
+            "p99": 11.7
+          }
+        },
+        "user_overlap": [],
+        "consistency": {
+          "orders": 5621,
+          "distinct_users": 5621,
+          "dup_pairs": 0,
+          "redis_stock": 194379,
+          "db_stock": 194379,
+          "neg_buckets": 0,
+          "bad_bucket_orders": 0,
+          "local_msg_not_sent": 0,
+          "local_msg_total": 5621,
+          "msg_by_status": "1:5621",
+          "mq_ready": 0,
+          "expected_stock": 194379,
+          "stock_ok": true
+        },
+        "raw_procs": [
+          "ab_after_2000_r2_0.json",
+          "ab_after_2000_r2_1.json",
+          "ab_after_2000_r2_2.json",
+          "ab_after_2000_r2_3.json",
+          "ab_after_2000_r2_4.json",
+          "ab_after_2000_r2_5.json",
+          "ab_after_2000_r2_6.json",
+          "ab_after_2000_r2_7.json"
+        ]
+      }
+    ],
+    "4000": [
+      {
+        "qps": 3998.3,
+        "target_rate": 4000,
+        "cats": {
+          "success": 5614,
+          "rate_limited": 114372
+        },
+        "sent_total": 119986,
+        "user_spans": [
+          [
+            0,
+            50000000,
+            50014999
+          ],
+          [
+            1,
+            1050000000,
+            1050014998
+          ],
+          [
+            2,
+            2050000000,
+            2050014994
+          ],
+          [
+            3,
+            3050000000,
+            3050014997
+          ],
+          [
+            4,
+            4050000000,
+            4050014999
+          ],
+          [
+            5,
+            5050000000,
+            5050014995
+          ],
+          [
+            6,
+            6050000000,
+            6050014997
+          ],
+          [
+            7,
+            7050000000,
+            7050014999
+          ]
+        ],
+        "elapsed": 30.02,
+        "success": {
+          "n": 5614,
+          "total": {
+            "p50": 7.4,
+            "p95": 103.7,
+            "p99": 269.1
+          },
+          "ttfb": {
+            "p50": 5.4,
+            "p95": 97.0,
+            "p99": 241.5
+          },
+          "client_delay": {
+            "p50": 1.2,
+            "p95": 6.2,
+            "p99": 15.3
+          }
+        },
+        "rate_limited": {
+          "n": 114372,
+          "total": {
+            "p50": 5.1,
+            "p95": 23.8,
+            "p99": 123.4
+          },
+          "ttfb": {
+            "p50": 3.0,
+            "p95": 18.3,
+            "p99": 89.2
+          },
+          "client_delay": {
+            "p50": 1.2,
+            "p95": 5.8,
+            "p99": 15.9
+          }
+        },
+        "user_overlap": [],
+        "consistency": {
+          "orders": 5614,
+          "distinct_users": 5614,
+          "dup_pairs": 0,
+          "redis_stock": 194386,
+          "db_stock": 194386,
+          "neg_buckets": 0,
+          "bad_bucket_orders": 0,
+          "local_msg_not_sent": 0,
+          "local_msg_total": 5614,
+          "msg_by_status": "1:5614",
+          "mq_ready": 0,
+          "expected_stock": 194386,
+          "stock_ok": true
+        },
+        "raw_procs": [
+          "ab_after_4000_r0_0.json",
+          "ab_after_4000_r0_1.json",
+          "ab_after_4000_r0_2.json",
+          "ab_after_4000_r0_3.json",
+          "ab_after_4000_r0_4.json",
+          "ab_after_4000_r0_5.json",
+          "ab_after_4000_r0_6.json",
+          "ab_after_4000_r0_7.json"
+        ]
+      },
+      {
+        "qps": 3999.8,
+        "target_rate": 4000,
+        "cats": {
+          "success": 5608,
+          "rate_limited": 114390
+        },
+        "sent_total": 119998,
+        "user_spans": [
+          [
+            0,
+            50000000,
+            50014999
+          ],
+          [
+            1,
+            1050000000,
+            1050014998
+          ],
+          [
+            2,
+            2050000000,
+            2050014998
+          ],
+          [
+            3,
+            3050000000,
+            3050014999
+          ],
+          [
+            4,
+            4050000000,
+            4050014999
+          ],
+          [
+            5,
+            5050000000,
+            5050014999
+          ],
+          [
+            6,
+            6050000000,
+            6050014999
+          ],
+          [
+            7,
+            7050000000,
+            7050014999
+          ]
+        ],
+        "elapsed": 30.01,
+        "success": {
+          "n": 5608,
+          "total": {
+            "p50": 6.5,
+            "p95": 30.6,
+            "p99": 140.7
+          },
+          "ttfb": {
+            "p50": 4.7,
+            "p95": 25.1,
+            "p99": 133.6
+          },
+          "client_delay": {
+            "p50": 1.1,
+            "p95": 4.9,
+            "p99": 13.3
+          }
+        },
+        "rate_limited": {
+          "n": 114390,
+          "total": {
+            "p50": 4.5,
+            "p95": 13.3,
+            "p99": 45.2
+          },
+          "ttfb": {
+            "p50": 2.6,
+            "p95": 8.2,
+            "p99": 23.6
+          },
+          "client_delay": {
+            "p50": 1.1,
+            "p95": 4.8,
+            "p99": 13.0
+          }
+        },
+        "user_overlap": [],
+        "consistency": {
+          "orders": 5608,
+          "distinct_users": 5608,
+          "dup_pairs": 0,
+          "redis_stock": 194392,
+          "db_stock": 194392,
+          "neg_buckets": 0,
+          "bad_bucket_orders": 0,
+          "local_msg_not_sent": 0,
+          "local_msg_total": 5608,
+          "msg_by_status": "1:5608",
+          "mq_ready": 0,
+          "expected_stock": 194392,
+          "stock_ok": true
+        },
+        "raw_procs": [
+          "ab_after_4000_r1_0.json",
+          "ab_after_4000_r1_1.json",
+          "ab_after_4000_r1_2.json",
+          "ab_after_4000_r1_3.json",
+          "ab_after_4000_r1_4.json",
+          "ab_after_4000_r1_5.json",
+          "ab_after_4000_r1_6.json",
+          "ab_after_4000_r1_7.json"
+        ]
+      },
+      {
+        "qps": 3999.5,
+        "target_rate": 4000,
+        "cats": {
+          "success": 5611,
+          "rate_limited": 114385
+        },
+        "sent_total": 119996,
+        "user_spans": [
+          [
+            0,
+            50000000,
+            50014998
+          ],
+          [
+            1,
+            1050000000,
+            1050014999
+          ],
+          [
+            2,
+            2050000000,
+            2050014998
+          ],
+          [
+            3,
+            3050000000,
+            3050014998
+          ],
+          [
+            4,
+            4050000000,
+            4050014998
+          ],
+          [
+            5,
+            5050000000,
+            5050014999
+          ],
+          [
+            6,
+            6050000000,
+            6050014999
+          ],
+          [
+            7,
+            7050000000,
+            7050014999
+          ]
+        ],
+        "elapsed": 30.01,
+        "success": {
+          "n": 5611,
+          "total": {
+            "p50": 6.4,
+            "p95": 26.6,
+            "p99": 211.3
+          },
+          "ttfb": {
+            "p50": 4.5,
+            "p95": 21.2,
+            "p99": 204.0
+          },
+          "client_delay": {
+            "p50": 1.1,
+            "p95": 5.5,
+            "p99": 11.7
+          }
+        },
+        "rate_limited": {
+          "n": 114385,
+          "total": {
+            "p50": 4.5,
+            "p95": 12.7,
+            "p99": 19.9
+          },
+          "ttfb": {
+            "p50": 2.6,
+            "p95": 7.4,
+            "p99": 12.8
+          },
+          "client_delay": {
+            "p50": 1.1,
+            "p95": 5.0,
+            "p99": 10.9
+          }
+        },
+        "user_overlap": [],
+        "consistency": {
+          "orders": 5611,
+          "distinct_users": 5611,
+          "dup_pairs": 0,
+          "redis_stock": 194389,
+          "db_stock": 194389,
+          "neg_buckets": 0,
+          "bad_bucket_orders": 0,
+          "local_msg_not_sent": 0,
+          "local_msg_total": 5611,
+          "msg_by_status": "1:5611",
+          "mq_ready": 0,
+          "expected_stock": 194389,
+          "stock_ok": true
+        },
+        "raw_procs": [
+          "ab_after_4000_r2_0.json",
+          "ab_after_4000_r2_1.json",
+          "ab_after_4000_r2_2.json",
+          "ab_after_4000_r2_3.json",
+          "ab_after_4000_r2_4.json",
+          "ab_after_4000_r2_5.json",
+          "ab_after_4000_r2_6.json",
+          "ab_after_4000_r2_7.json"
+        ]
+      }
+    ]
+  },
+  "closed": {},
+  "null_control": {
+    "150": {
+      "qps": 150.0,
+      "target_rate": 150,
+      "cats": {
+        "success": 4500
+      },
+      "sent_total": 4500,
+      "user_spans": [
+        [
+          0,
+          50000000,
+          50000569
+        ],
+        [
+          1,
+          1050000000,
+          1050000569
+        ],
+        [
+          2,
+          2050000000,
+          2050000569
+        ],
+        [
+          3,
+          3050000000,
+          3050000569
+        ],
+        [
+          4,
+          4050000000,
+          4050000569
+        ],
+        [
+          5,
+          5050000000,
+          5050000569
+        ],
+        [
+          6,
+          6050000000,
+          6050000539
+        ],
+        [
+          7,
+          7050000000,
+          7050000539
+        ]
+      ],
+      "elapsed": 29.96,
+      "success": {
+        "n": 4500,
+        "total": {
+          "p50": 9.1,
+          "p95": 16.0,
+          "p99": 17.1
+        },
+        "ttfb": {
+          "p50": 0.4,
+          "p95": 0.9,
+          "p99": 1.3
+        },
+        "client_delay": {
+          "p50": 7.8,
+          "p95": 14.9,
+          "p99": 15.8
+        }
+      }
+    },
+    "4000": {
+      "qps": 3999.4,
+      "target_rate": 4000,
+      "cats": {
+        "success": 119988
+      },
+      "sent_total": 119988,
+      "user_spans": [
+        [
+          0,
+          50000000,
+          50014995
+        ],
+        [
+          1,
+          1050000000,
+          1050014998
+        ],
+        [
+          2,
+          2050000000,
+          2050014999
+        ],
+        [
+          3,
+          3050000000,
+          3050014994
+        ],
+        [
+          4,
+          4050000000,
+          4050014999
+        ],
+        [
+          5,
+          5050000000,
+          5050014997
+        ],
+        [
+          6,
+          6050000000,
+          6050014999
+        ],
+        [
+          7,
+          7050000000,
+          7050014999
+        ]
+      ],
+      "elapsed": 30,
+      "success": {
+        "n": 119988,
+        "total": {
+          "p50": 5.9,
+          "p95": 12.3,
+          "p99": 15.1
+        },
+        "ttfb": {
+          "p50": 1.8,
+          "p95": 4.1,
+          "p99": 6.1
+        },
+        "client_delay": {
+          "p50": 2.4,
+          "p95": 9.9,
+          "p99": 11.7
+        }
+      }
+    }
+  }
+}
