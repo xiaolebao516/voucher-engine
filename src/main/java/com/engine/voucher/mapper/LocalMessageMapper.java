@@ -21,7 +21,7 @@ public interface LocalMessageMapper extends BaseMapper<LocalMessage> {
     List<LocalMessage> selectPendingMessages(@Param("now") LocalDateTime now,
                                              @Param("limit") int limit);
 
-    // markSent和markFailed都要做状态机+乐观锁，是为了防止MQ经典的超时不确定性（不确定broker是否收到）问题，防止扫表线程和afterCommit线程
+    // markSent和markFailed都要做状态机+乐观锁，是为了防止MQ经典的超时不确定性（不确定broker是否收到）问题，防止扫表线程和事务结束后的即时投递线程
     // 并发竞态时，投递超时异常准备markFailed，但其实扫表已经发了，这时不设status会将status为1的改为2
     @Update("""
             UPDATE tb_local_message
