@@ -1,0 +1,52 @@
+# 单独的 Compose project，不启动/重建原项目容器。
+services:
+  prometheus:
+    image: prom/prometheus:v3.5.5
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+    ports:
+      - "127.0.0.1:${VE_PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    networks:
+      - default
+      - voucher
+  grafana:
+    image: grafana/grafana:12.4.2-ubuntu
+    ports:
+      - "127.0.0.1:${VE_GRAFANA_PORT:-3001}:3000"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    environment:
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    depends_on:
+      - prometheus
+  mysql-exporter:
+    image: prom/mysqld-exporter:v0.17.2
+    command:
+      - --config.my-cnf=/etc/mysql-exporter.cnf
+    volumes:
+      - type: bind
+        source: ./mysql-exporter.cnf
+        target: /etc/mysql-exporter.cnf
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      - default
+      - voucher
+
+networks:
+  voucher:
+    external: true
+    name: "${VE_DOCKER_NETWORK:?Run monitoring/start.ps1 or set VE_DOCKER_NETWORK}"
+volumes:
+  prometheus-data:
+  grafana-data:

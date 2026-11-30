@@ -1,0 +1,11 @@
+apiVersion: 1
+providers:
+  - name: Voucher Engine
+    orgId: 1
+    folder: Voucher Engine
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 15
+    options:
+      path: /var/lib/grafana/dashboards

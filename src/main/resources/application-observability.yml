@@ -1,0 +1,23 @@
+# 仅本机/隔离环境启用；不要将 management 端口公开到互联网。
+management:
+  server:
+    port: 8082
+  endpoints:
+    web:
+      exposure:
+        include: health,metrics,prometheus
+  endpoint:
+    health:
+      show-details: never
+  metrics:
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+        hikaricp.connections.acquire: true
+      slo:
+        http.server.requests: 5ms,10ms,20ms,50ms,100ms,200ms,500ms,1s,2s,5s
+
+server:
+  tomcat:
+    mbeanregistry:
+      enabled: true

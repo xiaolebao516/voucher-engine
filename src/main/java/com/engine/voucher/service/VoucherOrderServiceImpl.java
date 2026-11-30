@@ -5,6 +5,7 @@ import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.engine.voucher.config.LuaScripts;
 import com.engine.voucher.config.RabbitMqConfig;
+import com.engine.voucher.config.VoucherMetrics;
 import com.engine.voucher.constant.TraceConstant;
 import com.engine.voucher.entity.Voucher;
 import com.engine.voucher.entity.VoucherOrder;
@@ -46,6 +47,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     private final VoucherMapper voucherMapper;
     private final RateLimiter rateLimiter;
     private final StockBucketService stockBucketService;
+    private final VoucherMetrics voucherMetrics;
 
 
     @Override
@@ -163,6 +165,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                 return "系统繁忙，抢券结果待确认，请稍后查询";
             }
 
+            voucherMetrics.recordAccepted();
             return "抢券成功，订单号：" + orderId;
         }
         return "系统异常";

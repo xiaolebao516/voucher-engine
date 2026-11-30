@@ -4,6 +4,7 @@ import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.engine.voucher.config.LuaScripts;
 import com.engine.voucher.config.RabbitMqConfig;
+import com.engine.voucher.config.VoucherMetrics;
 import com.engine.voucher.constant.TraceConstant;
 import com.engine.voucher.entity.MqConsumeLog;
 import com.engine.voucher.entity.VoucherOrder;
@@ -22,6 +23,8 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.io.IOException;
 import java.time.LocalDateTime;
@@ -43,6 +46,7 @@ public class OrderCreateConsumer {
     private final StockBucketService stockBucketService;
     private final StringRedisTemplate stringRedisTemplate;
     private final LocalMessageService localMessageService;
+    private final VoucherMetrics voucherMetrics;
 
     private static final String SECKILL_COMP_PREFIX = "seckill:comp:";
     private static final DefaultRedisScript<Long> COMPENSATE_STOCK_SCRIPT;
@@ -124,6 +128,16 @@ public class OrderCreateConsumer {
                     // 库存不足仍抛异常：订单、消费日志、本地消息一起回滚，afterCommit 不会执行。
                     stockBucketService.deduct(voucherId, bucketId);
 
+                    // 只统计真正提交的异步订单；回滚、换桶失败、幂等跳过均不计数。
+                    // afterCompletion 不依赖 afterCommit 发送 MQ 是否成功，也不执行任何数据库操作。
+                    TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                        @Override
+                        public void afterCompletion(int completionStatus) {
+                            if (completionStatus == STATUS_COMMITTED) {
+                                voucherMetrics.recordCommitted();
+                            }
+                        }
+                    });
                     return TxResult.SUCCESS;
                 });
 

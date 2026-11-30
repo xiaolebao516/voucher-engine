@@ -1,0 +1,7 @@
+# Copy to mysql-exporter.cnf locally and configure a dedicated monitoring account.
+# Never commit real credentials or use the root account.
+[client]
+host=ve-mysql
+port=3306
+user=ve_monitor
+password=REPLACE_LOCALLY
