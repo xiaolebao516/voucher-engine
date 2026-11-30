@@ -6,6 +6,7 @@ import com.engine.voucher.config.LuaScripts;
 import com.engine.voucher.config.RabbitMqConfig;
 import com.engine.voucher.config.VoucherMetrics;
 import com.engine.voucher.constant.TraceConstant;
+import com.engine.voucher.entity.LocalMessage;
 import com.engine.voucher.entity.MqConsumeLog;
 import com.engine.voucher.entity.VoucherOrder;
 import com.engine.voucher.mapper.MqConsumeLogMapper;
@@ -23,8 +24,6 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.io.IOException;
 import java.time.LocalDateTime;
@@ -61,6 +60,9 @@ public class OrderCreateConsumer {
         DUPLICATE_ORDER
     }
 
+    // 仅成功提交的尝试携带本地消息；重复订单和回滚的桶尝试不能触发即时投递。
+    private record TxOutcome(TxResult result, LocalMessage localMessage) {}
+
     // 固定并发度，仅作用于下单队列；用于 1/2/4 消费者对照实验。
     @RabbitListener(queues = RabbitMqConfig.ORDER_CREATE_QUEUE,
             concurrency = "${seckill.order-consumer.concurrency:1}")
@@ -91,7 +93,7 @@ public class OrderCreateConsumer {
             }
 
             try {
-                TxResult txResult = stockBucketService.execute(voucherId, userId, (bucketId, status) -> {
+                TxOutcome outcome = stockBucketService.execute(voucherId, userId, (bucketId, status) -> {
                     MqConsumeLog mqConsumeLog = new MqConsumeLog();
                     mqConsumeLog.setMsgId(orderId.toString());
                     mqConsumeLog.setCreateTime(LocalDateTime.now());
@@ -99,7 +101,7 @@ public class OrderCreateConsumer {
                     try {
                         mqConsumeLogMapper.insert(mqConsumeLog);
                     } catch (DuplicateKeyException e) {
-                        return TxResult.DUPLICATE_MSG;
+                        return new TxOutcome(TxResult.DUPLICATE_MSG, null);
                     }
 
                     VoucherOrder voucherOrder = new VoucherOrder();
@@ -113,10 +115,10 @@ public class OrderCreateConsumer {
                         voucherOrderMapper.insert(voucherOrder);
                     } catch (DuplicateKeyException e) {
                         status.setRollbackOnly();
-                        return TxResult.DUPLICATE_ORDER;
+                        return new TxOutcome(TxResult.DUPLICATE_ORDER, null);
                     }
 
-                    localMessageService.saveAndSendAfterCommit(
+                    LocalMessage localMessage = localMessageService.saveMessage(
                             "ORDER_TIMEOUT",
                             orderId.toString(),
                             ORDER_DELAY_EXCHANGE,
@@ -125,29 +127,19 @@ public class OrderCreateConsumer {
                     );
 
                     // 将热点库存行的条件更新放在事务最后，减少持锁至提交的时间。
-                    // 库存不足仍抛异常：订单、消费日志、本地消息一起回滚，afterCommit 不会执行。
+                    // 库存不足仍抛异常：订单、消费日志、本地消息一起回滚，不触发投递。
                     stockBucketService.deduct(voucherId, bucketId);
 
-                    // 只统计真正提交的异步订单；回滚、换桶失败、幂等跳过均不计数。
-                    // afterCompletion 不依赖 afterCommit 发送 MQ 是否成功，也不执行任何数据库操作。
-                    TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                        @Override
-                        public void afterCompletion(int completionStatus) {
-                            if (completionStatus == STATUS_COMMITTED) {
-                                voucherMetrics.recordCommitted();
-                            }
-                        }
-                    });
-                    return TxResult.SUCCESS;
+                    return new TxOutcome(TxResult.SUCCESS, localMessage);
                 });
 
-                if (txResult == TxResult.DUPLICATE_MSG) {
+                if (outcome.result() == TxResult.DUPLICATE_MSG) {
                     log.warn("检测到重复消费消息，直接幂等跳过，orderId={}", orderId);
                     channel.basicAck(deliveryTag, false);
                     return;
                 }
 
-                if (txResult == TxResult.DUPLICATE_ORDER) {
+                if (outcome.result() == TxResult.DUPLICATE_ORDER) {
                     Long compResult = stringRedisTemplate.execute(
                             COMPENSATE_STOCK_SCRIPT,
                             Arrays.asList(SECKILL_STOCK_PREFIX + voucherId, SECKILL_COMP_PREFIX + orderId),
@@ -167,6 +159,15 @@ public class OrderCreateConsumer {
                     return;
                 }
 
+                voucherMetrics.recordCommitted();
+                // execute 已返回：库存事务已提交，Spring 已清理并归还原连接。
+                // 即时投递失败不应把已提交的订单当成事务失败；待投递记录由 relay 补偿。
+                try {
+                    localMessageService.sendMessage(outcome.localMessage());
+                } catch (Exception sendEx) {
+                    log.error("[ALERT][LOCAL_MSG_IMMEDIATE_SEND_ERROR] 订单已提交，即时投递异常，交由定时扫描处理，orderId={}",
+                            orderId, sendEx);
+                }
                 channel.basicAck(deliveryTag, false);
                 log.info("异步下单落库成功，orderId={}", orderId);
 

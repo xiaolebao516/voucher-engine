@@ -8,7 +8,7 @@
   ],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "editable": false,
   "refresh": "5s",
   "time": {
@@ -956,13 +956,89 @@
       }
     },
     {
+      "id": 27,
+      "type": "timeseries",
+      "title": "连接持有时间 Usage（平均 / P99）",
+      "description": "借到连接至归还的耗时，包含 SQL、事务和其他持有连接的工作。仅统计已归还的连接；长期未归还的连接需要结合 Active 和泄漏诊断。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "voucher-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 47,
+        "w": 24,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "voucher-prometheus"
+          },
+          "expr": "1000 * histogram_quantile(0.99, sum by (le) (rate(hikaricp_connections_usage_seconds_bucket[30s])))",
+          "legendFormat": "Usage P99",
+          "range": true,
+          "instant": false,
+          "editorMode": "code"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "voucher-prometheus"
+          },
+          "expr": "1000 * sum(rate(hikaricp_connections_usage_seconds_sum[30s])) / sum(rate(hikaricp_connections_usage_seconds_count[30s]))",
+          "legendFormat": "Usage mean",
+          "range": true,
+          "instant": false,
+          "editorMode": "code"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "pointSize": 4,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisPlacement": "auto",
+            "scaleDistribution": {
+              "type": "linear"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
       "id": 16,
       "type": "row",
       "title": "04 MySQL｜行锁与连接",
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 47,
+        "y": 54,
         "w": 24,
         "h": 1
       },
@@ -979,7 +1055,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 48,
+        "y": 55,
         "w": 8,
         "h": 8
       },
@@ -1043,7 +1119,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 48,
+        "y": 55,
         "w": 8,
         "h": 8
       },
@@ -1107,7 +1183,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 48,
+        "y": 55,
         "w": 8,
         "h": 8
       },
@@ -1171,7 +1247,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 56,
+        "y": 63,
         "w": 12,
         "h": 7
       },
@@ -1247,7 +1323,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 56,
+        "y": 63,
         "w": 12,
         "h": 7
       },
@@ -1307,7 +1383,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 63,
+        "y": 70,
         "w": 24,
         "h": 1
       },
@@ -1324,7 +1400,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 64,
+        "y": 71,
         "w": 12,
         "h": 8
       },
@@ -1400,7 +1476,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 64,
+        "y": 71,
         "w": 12,
         "h": 8
       },
@@ -1476,7 +1552,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 72,
+        "y": 79,
         "w": 12,
         "h": 7
       },
@@ -1540,7 +1616,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 72,
+        "y": 79,
         "w": 12,
         "h": 7
       },

@@ -14,6 +14,7 @@ management:
       percentiles-histogram:
         http.server.requests: true
         hikaricp.connections.acquire: true
+        hikaricp.connections.usage: true
       slo:
         http.server.requests: 5ms,10ms,20ms,50ms,100ms,200ms,500ms,1s,2s,5s
 

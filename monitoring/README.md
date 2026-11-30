@@ -10,7 +10,7 @@ Prometheus 5 秒抓取，Grafana 自动加载 dashboard，默认显示最近 15 
 
 本版本新增两个低基数进程计数器：
 - voucher_seckill_accepted_total：异步抢券业务返回成功的服务端路径，非 HTTP 客户端收到响应或 broker confirm。
-- voucher_orders_committed_total：新异步订单在事务 afterCompletion(STATUS_COMMITTED) 中计数，排除幂等跳过、换桶回滚；即使 afterCommit 发送超时消息抛异常仍应执行 afterCompletion。注意 JVM 崩溃、重启和抓取间隔会影响计数，不能替代 DB 对账。同步 /seckill-db 不在统计范围内。
+- voucher_orders_committed_total：新异步订单在库存事务 execute 成功返回后、即时投递之前计数，排除幂等跳过、换桶回滚；即时投递失败不影响该计数。注意 JVM 崩溃、重启和抓取间隔会影响计数，不能替代 DB 对账。同步 /seckill-db 不在统计范围内。
 - HTTP P99 是 Spring MVC 服务端计时直方图近似值，非压测客户端 TTFB/总延迟。2xx 不是业务成功。429 是拒绝、5xx 是服务异常。
 - MySQL 监控是实例级的。具体 SQL、行锁对象仍需 performance_schema / sys.innodb_lock_waits；MySQL CPU、Redis 细粒度时延、日志/链路/线程栈本次未接入。
 - 采集有开销，不要在旧 A/B 正在执行时安装、启动或修改配置。正式基准应固定监控开关、间隔及环境，不能直接与未开启监控的历史压测混比。
@@ -39,7 +39,7 @@ Prometheus 5 秒抓取，Grafana 自动加载 dashboard，默认显示最近 15 
 |---|---|---|---|
 | 入口受理 > 异步落库 | 下单 Ready/Total 持续增长吗 | Hikari Pending、MySQL 行锁、消费者数 | JFR / SQL digest |
 | P99 上涨 | HTTP 状态分类（2xx/429/5xx） | CPU、GC、Tomcat、连接池；成功路径还要看 Redis/MQ | 阶段计时、JFR |
-| 连接池满 | Active 贴 Max、Pending 上涨、Acquire P99 | MySQL 行锁或外部调用是否延长持有；确认回调也会借连接 | JFR borrow 栈 |
+| 连接池满 | Active 贴 Max、Pending 上涨、Acquire P99、Usage 平均/P99 | Usage 是否上涨、MySQL 行锁或其他操作是否延长持有；确认回调也会借连接 | JFR borrow 栈 |
 | MySQL 热点 | 行锁等待增长、落库速率下降 | CPU 与活跃连接对照 | performance_schema digest、sys.innodb_lock_waits |
 | 429 上升 | 是否超过限流配置 | 受理/落库/积压是否健康 | 请求分类；429 不自动等于故障 |
 | 5xx / 超时 | 采集状态、HTTP 分类 | 重试队列、日志、池超时 | 业务日志，traceId |
@@ -49,7 +49,7 @@ Prometheus 5 秒抓取，Grafana 自动加载 dashboard，默认显示最近 15 
 - mvn test（记录完整输出），Compose config --quiet，promtool check config /etc/prometheus/prometheus.yml。
 - Prometheus targets 三个 UP 且 mysql_up=1；校对实际 metric 名/标签，确认每个 panel PromQL 可查询，不把 No data 当 0。
 - 独立测试库、唯一用户 ID、库存充足，用受控新订单检查 committed counter 增量与 DB 已提交订单增量一致；受理与成功落库区分；再用重复订单、库存不足等测试不误计 committed。
-- 观测正常负载和受控过载曲线，核对 RabbitMQ Ready/Unacked 与管理台、Hikari active/pending 与 Actuator、行锁计数与 SHOW GLOBAL STATUS。
+- 观测正常负载和受控过载曲线，核对 RabbitMQ Ready/Unacked 与管理台、Hikari active/pending、usage 与 Actuator、行锁计数与 SHOW GLOBAL STATUS。
 - 截图保存为测试证据，说明时间窗、采集间隔、版本。不要把监控示意图当作实测。
 - 不自动添加告警阈值、Loki/Tempo、Redis exporter、Grafana MCP。阈值应基于业务目标和实测，后续按需加入。
 
