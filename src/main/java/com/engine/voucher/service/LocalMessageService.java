@@ -28,6 +28,7 @@ public class LocalMessageService {
 
     private final LocalMessageMapper localMessageMapper;
     private final RabbitTemplate rabbitTemplate;
+    private final LocalMessageTxService localMessageTxService;
 
     /**
      * 在当前业务事务内写入本地消息，并注册事务提交后的即时投递回调
@@ -84,7 +85,8 @@ public class LocalMessageService {
             int currentRetry = msg.getRetryCount() == null ? 0 :  msg.getRetryCount();
             long delaySeconds = Math.min(BASE_BACKOFF_SECONDS * (1L << Math.min(currentRetry, 10)), MAX_BACKOFF_SECONDS);
             LocalDateTime nextRetryTime = LocalDateTime.now().plusSeconds(delaySeconds);
-            localMessageMapper.markFailed(MAX_RETRY_COUNT, nextRetryTime, msg.getId());
+            // afterCommit 回调期间 Spring 仍可能绑定着已提交事务的资源；失败状态必须通过独立事务提交。
+            localMessageTxService.markFailedInNewTransaction(MAX_RETRY_COUNT, nextRetryTime, msg.getId());
             log.error("本地消息投递MQ失败，等待下次重试，msgId={}, bizId={}, retryCount={}",
                     msg.getId(), msg.getBizType(), currentRetry + 1, e);
         }
