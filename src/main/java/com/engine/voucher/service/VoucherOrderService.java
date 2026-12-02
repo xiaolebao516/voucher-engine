@@ -13,4 +13,7 @@ public interface VoucherOrderService extends IService<VoucherOrder> {
 
     @Transactional(rollbackFor = Exception.class)
     boolean refundOrderInDb(Long orderId, Long voucherId);
+
+    /** 异步秒杀退款：DB 状态、原桶回补与 Redis 补偿任务同事务提交。 */
+    boolean refundOrderAndEnqueueRedis(Long orderId, Long voucherId);
 }

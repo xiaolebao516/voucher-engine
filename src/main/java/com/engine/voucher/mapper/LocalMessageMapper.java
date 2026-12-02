@@ -15,11 +15,31 @@ import java.util.List;
 public interface LocalMessageMapper extends BaseMapper<LocalMessage> {
     @Select("""
             SELECT * FROM tb_local_message
-            WHERE STATUS = 0 AND next_retry_time <= #{now}
+            WHERE STATUS = 0 AND biz_type <> 'REDIS_REFUND' AND next_retry_time <= #{now}
             ORDER BY next_retry_time ASC LIMIT #{limit}
     """)
     List<LocalMessage> selectPendingMessages(@Param("now") LocalDateTime now,
                                              @Param("limit") int limit);
+
+    /** Redis 补偿与 MQ 投递分别扫描，避免 Redis 执行超时占住 MQ relay。 */
+    @Select("""
+            SELECT * FROM tb_local_message
+            WHERE status = 0 AND biz_type = 'REDIS_REFUND' AND next_retry_time <= #{now}
+            ORDER BY next_retry_time ASC, id ASC LIMIT #{limit}
+    """)
+    List<LocalMessage> selectPendingRedisRefunds(@Param("now") LocalDateTime now,
+                                                @Param("limit") int limit);
+
+    /** 失败继续保留 status=0，退避上限由调用方控制，不能被终态清理任务误删。 */
+    @Update("""
+            UPDATE tb_local_message
+            SET next_retry_time = #{nextRetryTime}, retry_count = LEAST(retry_count + 1, 30)
+            WHERE id = #{id} AND status = 0 AND biz_type = 'REDIS_REFUND'
+              AND retry_count = #{expectedRetryCount}
+    """)
+    int retryRedisRefund(@Param("id") Long id,
+                         @Param("expectedRetryCount") int expectedRetryCount,
+                         @Param("nextRetryTime") LocalDateTime nextRetryTime);
 
     // markSent和markFailed都要做状态机+乐观锁，是为了防止MQ经典的超时不确定性（不确定broker是否收到）问题，防止扫表线程和事务结束后的即时投递线程
     // 并发竞态时，投递超时异常准备markFailed，但其实扫表已经发了，这时不设status会将status为1的改为2

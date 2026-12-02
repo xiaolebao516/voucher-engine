@@ -19,6 +19,8 @@ import java.time.LocalDateTime;
 @RequiredArgsConstructor
 public class LocalMessageService {
 
+    public static final String REDIS_REFUND = "REDIS_REFUND";
+
     private static final int MAX_RETRY_COUNT = 5;
     private static final long BASE_BACKOFF_SECONDS = 10L;
     private static final long MAX_BACKOFF_SECONDS = 600L;
@@ -50,6 +52,9 @@ public class LocalMessageService {
     }
 
     public void sendMessage(LocalMessage msg) {
+        if (REDIS_REFUND.equals(msg.getBizType())) {
+            throw new IllegalArgumentException("Redis 补偿任务不能投递 MQ");
+        }
         // 即时投递与 relay 都必须在业务事务资源释放后调用。
         if (TransactionSynchronizationManager.isActualTransactionActive()
                 || TransactionSynchronizationManager.isSynchronizationActive()) {

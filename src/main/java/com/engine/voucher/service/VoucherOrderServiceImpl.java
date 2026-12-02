@@ -48,6 +48,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     private final RateLimiter rateLimiter;
     private final StockBucketService stockBucketService;
     private final VoucherMetrics voucherMetrics;
+    private final LocalMessageService localMessageService;
 
 
     @Override
@@ -183,6 +184,16 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     @Override
     @Transactional(rollbackFor = Exception.class)
     public boolean refundOrderInDb(Long orderId, Long voucherId) {
+        return refundOrder(orderId, voucherId, false);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public boolean refundOrderAndEnqueueRedis(Long orderId, Long voucherId) {
+        return refundOrder(orderId, voucherId, true);
+    }
+
+    private boolean refundOrder(Long orderId, Long voucherId, boolean enqueueRedis) {
         int updated = voucherOrderMapper.timeoutOrder(orderId);
         if (updated == 0) {
             return false; // 已经被核销或退过款了
@@ -190,6 +201,14 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         VoucherOrder order = voucherOrderMapper.selectById(orderId);
         if (order == null || !voucherId.equals(order.getVoucherId())) {
             throw new IllegalStateException("退库订单与优惠券不匹配");
+        }
+        if (enqueueRedis) {
+            // 先写任务，再操作热点库存行；任何一步失败都回滚整个退款事务。
+            // exchange/routingKey 为空：这是直接执行 Redis 的本地任务，不是 MQ 消息。
+            localMessageService.saveMessage(LocalMessageService.REDIS_REFUND, orderId.toString(),
+                    "", "", JSONUtil.toJsonStr(Map.of(
+                            "voucherId", voucherId.toString(),
+                            "userId", order.getUserId().toString())));
         }
         stockBucketService.refund(voucherId, order.getStockBucketId());
         return true;
