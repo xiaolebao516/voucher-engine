@@ -4,10 +4,14 @@ import com.baomidou.mybatisplus.extension.service.IService;
 import com.engine.voucher.entity.VoucherOrder;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Map;
+
 public interface VoucherOrderService extends IService<VoucherOrder> {
     String seckillByDb(Long voucherId, Long userId);
 
     String seckillByRedis(Long voucherId, Long userId);
+
+    Map<String, Object> findSeckillOrder(Long voucherId, Long userId);
 
     String verifyOrder(Long orderId);
 

@@ -115,6 +115,14 @@ public class OrderCreateConsumer {
                         voucherOrderMapper.insert(voucherOrder);
                     } catch (DuplicateKeyException e) {
                         status.setRollbackOnly();
+                        // 消费日志会定期清理，现存的同一订单仍足以证明消息已经处理。
+                        VoucherOrder existing = voucherOrderMapper.selectById(orderId);
+                        if (existing != null) {
+                            if (userId.equals(existing.getUserId()) && voucherId.equals(existing.getVoucherId())) {
+                                return new TxOutcome(TxResult.DUPLICATE_MSG, null);
+                            }
+                            throw e;
+                        }
                         return new TxOutcome(TxResult.DUPLICATE_ORDER, null);
                     }
 

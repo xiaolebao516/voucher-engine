@@ -40,14 +40,15 @@ def main():
             cats["exc"] = cats.get("exc", 0) + 1
         elif r.status_code == 429:
             cats["429"] = cats.get("429", 0) + 1
-        elif "抢券成功" in (r.text or ""):
+        elif r.status_code == 200 and gb.is_accepted(r.text or ""):
             cats["success"] = cats.get("success", 0) + 1
         else:
             cats["biz_rejected"] = cats.get("biz_rejected", 0) + 1
     print("分类", cats)
 
     print("--- 等 MQ 排空 ---")
-    gb.wait_mq_drained(120)
+    if not gb.wait_mq_drained(120):
+        raise RuntimeError("初始订单尚未排空")
     time.sleep(2)
 
     print("db_stock", gb.mysql("SELECT stock FROM tb_voucher WHERE id=1"))

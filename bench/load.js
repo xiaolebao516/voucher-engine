@@ -97,7 +97,7 @@ function one(userId, wantNs, method = 'POST', path = `/api/voucher/1/seckill?use
           if (res.statusCode === 429) cat = 'rate_limited';
           else if (res.statusCode === 503) cat = 'unavailable';
           else if (res.statusCode === 200 && MODE === 'detail') cat = 'success';
-          else if (res.statusCode === 200 && body.includes('抢券成功')) cat = 'success';
+          else if (res.statusCode === 200 && (body.includes('抢券成功') || body.startsWith('已受理，订单待确认'))) cat = 'success';
           else if (res.statusCode === 200) cat = 'biz_rejected';
           resolve({ cat, wantNs, startNs, sockNs, sentNs, hdrNs, endNs });
         });
@@ -270,7 +270,7 @@ function histPct(h, p) {
   clearInterval(tick);
 
   const elapsed = Number(process.hrtime.bigint() - t0Ns) / 1e9;
-  // 按类别分别统计：「成功请求 P99」必须只统计 200+抢券成功的样本，
+  // 按类别分别统计：「成功请求 P99」只统计 200 + 业务已受理的样本，
   // 把 429 的极低延迟混进来会把 P99 拉得好看很多。
   const byCat = {};
   const cats = {};

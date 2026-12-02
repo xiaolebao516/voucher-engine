@@ -5,6 +5,7 @@ import org.springframework.data.redis.core.script.DefaultRedisScript;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 
 /**
  * Lua 脚本加载器：在类初始化时把脚本文本读进内存，只读一次。
@@ -31,11 +32,12 @@ public final class LuaScripts {
     }
 
     public static DefaultRedisScript<Long> loadLong(String classpathLocation) {
-        String text = readText(classpathLocation);
-        DefaultRedisScript<Long> script = new DefaultRedisScript<>();
-        script.setScriptText(text);
-        script.setResultType(Long.class);
-        return script;
+        return new DefaultRedisScript<>(readText(classpathLocation), Long.class);
+    }
+
+    @SuppressWarnings("rawtypes")
+    public static DefaultRedisScript<List> loadList(String classpathLocation) {
+        return new DefaultRedisScript<>(readText(classpathLocation), List.class);
     }
 
     static String readText(String classpathLocation) {

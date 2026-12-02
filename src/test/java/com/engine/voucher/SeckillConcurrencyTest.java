@@ -63,7 +63,7 @@ public class SeckillConcurrencyTest {
                 try {
                     startLatch.await();
                     String res = voucherOrderService.seckillByRedis(VOUCHER_ID, userId);
-                    if (res != null && res.contains("抢券成功")) {
+                    if (res != null && res.startsWith("已受理，订单待确认")) {
                         successCount.incrementAndGet();
                     } else {
                         failCount.incrementAndGet();
@@ -106,7 +106,7 @@ public class SeckillConcurrencyTest {
                 try {
                     startLatch.await();
                     String res = voucherOrderService.seckillByRedis(VOUCHER_ID, sameUserId);
-                    if (res != null && res.contains("抢券成功")) {
+                    if (res != null && res.startsWith("已受理，订单待确认")) {
                         successCount.incrementAndGet();
                     }
                 } catch (Exception ignored) {

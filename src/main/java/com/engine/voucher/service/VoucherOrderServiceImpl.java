@@ -4,7 +4,6 @@ import cn.hutool.core.util.IdUtil;
 import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.engine.voucher.config.LuaScripts;
-import com.engine.voucher.config.RabbitMqConfig;
 import com.engine.voucher.config.VoucherMetrics;
 import com.engine.voucher.constant.TraceConstant;
 import com.engine.voucher.entity.Voucher;
@@ -15,34 +14,28 @@ import com.engine.voucher.mapper.VoucherOrderMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
-import org.springframework.amqp.rabbit.connection.CorrelationData;
-import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
-import java.util.Arrays;
-import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, VoucherOrder> implements VoucherOrderService {
-    // 类成员变量区域：提前加载 Lua 脚本
-    private static final DefaultRedisScript<Long> SECKILL_SCRIPT;
-    private static final DefaultRedisScript<Long> SECKILL_SCRIPT_ROLLBACK;
-
-    static {
-        SECKILL_SCRIPT = LuaScripts.loadLong("lua/seckill.lua");
-        SECKILL_SCRIPT_ROLLBACK = LuaScripts.loadLong("lua/seckill_rollback.lua");
-    }
+    private static final DefaultRedisScript<Long> SECKILL_SCRIPT = LuaScripts.loadLong("lua/seckill.lua");
+    private static final String PENDING_LIMIT = "10000";
 
     private final StringRedisTemplate stringRedisTemplate;
-    private final RabbitTemplate rabbitTemplate;
+    private final InitialOrderPublisher initialOrderPublisher;
     private final VoucherOrderMapper voucherOrderMapper;
     private final VoucherMapper voucherMapper;
     private final RateLimiter rateLimiter;
@@ -118,58 +111,45 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
             throw new RateLimitedException("接口繁忙，请稍后重试", "GLOBAL");
         }
 
-        // 继续执行库存预扣
-        // 执行 Lua 脚本
-        Long result = stringRedisTemplate.execute(SECKILL_SCRIPT,
-                Arrays.asList("seckill:stock:" + voucherId, "seckill:order:" + voucherId),
-                userId.toString());
-
-        // 根据 Lua 脚本的返回值判断结果
+        String orderId = IdUtil.getSnowflakeNextIdStr();
+        String payload = JSONUtil.createObj()
+                .set("orderId", orderId)
+                .set("userId", userId.toString())
+                .set("voucherId", voucherId.toString())
+                .set("traceId", MDC.get(TraceConstant.TRACE_ID_KEY))
+                .toString();
+        Long result;
+        try {
+            result = stringRedisTemplate.execute(SECKILL_SCRIPT,
+                    List.of("seckill:stock:" + voucherId, "seckill:order:" + voucherId,
+                            InitialOrderPublisher.PENDING, InitialOrderPublisher.ATTEMPTS),
+                    userId.toString(), payload, InitialOrderPublisher.INITIAL_GRACE_MS, PENDING_LIMIT);
+        } catch (DataAccessException e) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "抢券结果待查询", e);
+        }
         if (Long.valueOf(1L).equals(result)) return "手慢了，优惠券已抢光";
         if (Long.valueOf(2L).equals(result)) return "每人限领一张，请勿重复抢购";
-        if (Long.valueOf(0L).equals(result)) {
-            // 1. 雪花算法生成全局唯一订单ID
-            long orderId = IdUtil.getSnowflakeNextId();
-            // 2. 组装消息体（用 JSON 字符串最通用，避免跨服务序列化兼容问题）
-            Map<String, Object> msgMap = new HashMap<>();
-            msgMap.put("orderId", orderId);
-            msgMap.put("userId", userId);
-            msgMap.put("voucherId", voucherId);
-            String msgJson = JSONUtil.toJsonStr(msgMap);
-
-            // 3. 发送到 RabbitMQ 异步下单队列
-            try {
-                String traceId = MDC.get(TraceConstant.TRACE_ID_KEY);
-                rabbitTemplate.convertAndSend(
-                        RabbitMqConfig.ORDER_EXCHANGE,
-                        RabbitMqConfig.ORDER_CREATE_ROUTING_KEY,
-                        msgJson,
-                        message -> {
-                            if (traceId != null) {
-                                message.getMessageProperties().setHeader(TraceConstant.TRACE_ID_HEADER, traceId);
-                            }
-                            return message;
-                        },
-                        new CorrelationData("SECKILL:" + orderId + ":" + voucherId + ":" + userId)
-                );
-            }
-            catch (Exception mqRx) {
-                log.error("抢券消息投递mq失败，准备回滚Redis库存，orderId={}", orderId, mqRx);
-                // srem userid + incr voucher stock lua
-                try {
-                    stringRedisTemplate.execute(SECKILL_SCRIPT_ROLLBACK,
-                            Arrays.asList("seckill:stock:" + voucherId, "seckill:order:" + voucherId ),
-                            userId.toString());
-                } catch (Exception redisEx) {
-                    log.error("MQ投递失败后，Redis回滚也异常，需要依赖定时对账修复，orderId={}, userId={}, voucherId={}", orderId, userId, voucherId, redisEx);
-                }
-                return "系统繁忙，抢券结果待确认，请稍后查询";
-            }
-
-            voucherMetrics.recordAccepted();
-            return "抢券成功，订单号：" + orderId;
+        if (Long.valueOf(3L).equals(result)) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "待投递订单积压，请稍后重试");
         }
-        return "系统异常";
+        if (Long.valueOf(0L).equals(result)) {
+            initialOrderPublisher.dispatch(payload);
+            voucherMetrics.recordAccepted();
+            return "已受理，订单待确认，订单号：" + orderId;
+        }
+        throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "抢券结果待查询");
+    }
+
+    @Override
+    public Map<String, Object> findSeckillOrder(Long voucherId, Long userId) {
+        VoucherOrder order = lambdaQuery().select(VoucherOrder::getId, VoucherOrder::getStatus)
+                .eq(VoucherOrder::getUserId, userId)
+                .eq(VoucherOrder::getVoucherId, voucherId)
+                .one();
+        if (order == null) {
+            return Map.of("message", "尚未查到订单，请稍后查询");
+        }
+        return Map.of("orderId", order.getId().toString(), "status", order.getStatus());
     }
 
     @Override

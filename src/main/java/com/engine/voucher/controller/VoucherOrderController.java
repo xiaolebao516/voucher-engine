@@ -4,6 +4,8 @@ import com.engine.voucher.service.VoucherOrderService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.Map;
+
 @RestController
 @RequestMapping("/api/voucher")
 @RequiredArgsConstructor
@@ -21,5 +23,10 @@ public class VoucherOrderController {
     @PostMapping("/{id}/seckill")
     public String seckill(@PathVariable("id") Long voucherId, @RequestParam Long userId) {
         return voucherOrderService.seckillByRedis(voucherId, userId);
+    }
+
+    @GetMapping("/{id}/seckill-order")
+    public Map<String, Object> findSeckillOrder(@PathVariable("id") Long voucherId, @RequestParam Long userId) {
+        return voucherOrderService.findSeckillOrder(voucherId, userId);
     }
 }

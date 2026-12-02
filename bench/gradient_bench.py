@@ -13,7 +13,7 @@
 
 ## 统计口径（严格区分，绝不混淆）
 
-  success_200       HTTP 200 且返回体含「抢券成功」  => 真正业务成功
+  success_200       HTTP 200 且返回体表示抢券已受理
   biz_rejected_200  HTTP 200 但抢光/重复/其它文案     => 业务拒绝（非限流）
   rate_limited_429  HTTP 429                          => 限流拒绝，绝不计入成功
   unavailable_503   HTTP 503                          => Redis 故障（Fail-Closed）
@@ -141,9 +141,13 @@ def hikari_stats(pid):
         return {}
 
 
+def initial_order_pending():
+    return int(redis("ZCARD", "seckill:initial-order:pending"))
+
+
 def wait_mq_drained(timeout=90):
     """
-    等待 MQ 里「可投递 + 在途未 ack」的消息全部消费完。
+    等待 Redis 待投递记录清空，以及 MQ 里「可投递 + 在途未 ack」的消息全部消费完。
 
     为什么 purge_queue 不够：Spring AMQP 默认 prefetch=250，消费者手里可能
     已经握着 250 条「已投递但还没 ack」的消息。purge_queue 只能删掉队列里
@@ -154,6 +158,9 @@ def wait_mq_drained(timeout=90):
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
+            if initial_order_pending() != 0:
+                time.sleep(0.5)
+                continue
             r = httpx.get("http://127.0.0.1:15672/api/queues/%2F/order.create.queue",
                           auth=("guest", "guest"), timeout=5)
             q = r.json()
@@ -164,7 +171,7 @@ def wait_mq_drained(timeout=90):
         except Exception:
             pass
         time.sleep(0.5)
-    print("[warn] MQ 排空等待超时", flush=True)
+    print("[warn] Redis 待投递记录或 MQ 排空等待超时", flush=True)
     return False
 
 
@@ -174,7 +181,8 @@ def reset_state(stock):
               "order.retry.5s.queue", "order.retry.30s.queue"]:
         subprocess.run(["docker", "exec", "ve-mq", "rabbitmqctl", "purge_queue", q],
                        capture_output=True, timeout=30)
-    wait_mq_drained()
+    if not wait_mq_drained():
+        raise RuntimeError("初始订单尚未排空，停止重置测试数据")
 
     mysql(f"UPDATE tb_voucher SET stock={stock} WHERE id={VOUCHER_ID};"
           f"TRUNCATE TABLE tb_voucher_order; TRUNCATE TABLE tb_mq_consume_log;")
@@ -200,7 +208,7 @@ async def _one(client, url, user_id, start_at):
             cat = "rate_limited"
         elif r.status_code == 503:
             cat = "unavailable"
-        elif r.status_code == 200 and "抢券成功" in body:
+        elif r.status_code == 200 and is_accepted(body):
             cat = "success"
         elif r.status_code == 200:
             cat = "biz_rejected"
@@ -209,6 +217,10 @@ async def _one(client, url, user_id, start_at):
         return cat, dt
     except Exception:
         return "error", (time.perf_counter() - t0) * 1000
+
+
+def is_accepted(body):
+    return "抢券成功" in body or body.startswith("已受理，订单待确认")
 
 
 def worker(worker_id, n, url, start_at, q, user_mode="unique", user_pool=100):
@@ -319,14 +331,14 @@ def run_round(concurrency, workers, user_mode="unique", user_pool=100):
     sampler.join(timeout=5)
     drain_start = time.time()
 
-    # 等 MQ 消费完：连续 3 次订单数不变视为稳定
+    # Redis 待投递记录为空且连续 3 次订单数不变时视为稳定。
     deadline = time.time() + 180
     last, stable = -1, 0
     last_change_at = drain_start
     while time.time() < deadline:
         cnt = int(mysql("SELECT COUNT(*) FROM tb_voucher_order"))
         if cnt == last:
-            stable += 1
+            stable = stable + 1 if initial_order_pending() == 0 else 0
             if stable >= 3:
                 break
         else:

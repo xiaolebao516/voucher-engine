@@ -6,27 +6,17 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.script.DefaultRedisScript;
 
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
-import java.util.Arrays;
 
 @Slf4j
 @Configuration
 @RequiredArgsConstructor
 public class RabbitConfirmConfig {
 
-    private static final DefaultRedisScript<Long> SECKILL_ROLLBACK_SCRIPT;
-
-    static {
-        SECKILL_ROLLBACK_SCRIPT = LuaScripts.loadLong("lua/seckill_rollback.lua");
-    }
-
     private final RabbitTemplate rabbitTemplate;
     private final LocalMessageMapper localMessageMapper;
-    private final StringRedisTemplate stringRedisTemplate;
 
     @PostConstruct
     public void initCallbacks() {
@@ -48,7 +38,7 @@ public class RabbitConfirmConfig {
             String id = correlationData.getId();
             boolean delivered = ack && correlationData.getReturned() == null;
 
-            // 分支 A：本地消息表（超时关单等）
+            // 本地消息表（超时关单等）。初始订单在各自的 CorrelationData future 上处理。
             if (id.startsWith("LOCAL_MSG:")) {
                 Long msgId = Long.valueOf(id.substring("LOCAL_MSG:".length()));
                 if (delivered) {
@@ -56,23 +46,6 @@ public class RabbitConfirmConfig {
                 } else {
                     log.error("[ALERT][LOCAL_MSG_CONFIRM_FAIL] 本地消息投递未确认，msgId={}, ack={}, cause={}", msgId, ack, cause);
                     localMessageMapper.markFailed(5, LocalDateTime.now().plusSeconds(10), msgId);
-                }
-                return;
-            }
-
-            // 分支 B：秒杀下单消息（格式 SECKILL:orderId:voucherId:userId）
-            if (id.startsWith("SECKILL:") && !delivered) {
-                String[] parts = id.split(":");
-                String orderId = parts[1], voucherId = parts[2], userId = parts[3];
-                log.error("[ALERT][SECKILL_MQ_FAIL] 秒杀消息投递失败，回滚Redis库存，orderId={}, cause={}", orderId, cause);
-                try {
-                    stringRedisTemplate.execute(
-                            SECKILL_ROLLBACK_SCRIPT,
-                            Arrays.asList("seckill:stock:" + voucherId, "seckill:order:" + voucherId),
-                            userId
-                    );
-                } catch (Exception e) {
-                    log.error("[ALERT][SECKILL_ROLLBACK_FAIL] 确认失败后Redis回滚异常，需对账修复，orderId={}", orderId, e);
                 }
             }
         });
