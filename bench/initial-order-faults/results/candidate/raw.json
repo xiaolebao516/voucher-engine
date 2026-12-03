@@ -1,0 +1,1057 @@
+{
+  "variant": "candidate",
+  "revision": "e01b20c1ea1c260bfdf850d19329cf3c57835d2e",
+  "events": [
+    {
+      "elapsed_seconds": 0.0,
+      "label": "reused_instrumented_archive",
+      "artifact": "candidate-01"
+    },
+    {
+      "elapsed_seconds": 95.047,
+      "label": "seeded",
+      "voucher": 8101,
+      "initial_stock": 2,
+      "db_stock": 2,
+      "orders": [],
+      "redis_stock": 2,
+      "redis_users": [],
+      "pending": [],
+      "redis_only_users": [],
+      "db_only_users": [],
+      "duplicate_db_users": 0,
+      "oversell": 0,
+      "create_queue": {
+        "messages": 0,
+        "messages_ready": 0,
+        "messages_unacknowledged": 0,
+        "consumers": 1,
+        "message_stats": null
+      }
+    },
+    {
+      "elapsed_seconds": 96.781,
+      "label": "seeded",
+      "voucher": 8102,
+      "initial_stock": 2,
+      "db_stock": 2,
+      "orders": [],
+      "redis_stock": 2,
+      "redis_users": [],
+      "pending": [],
+      "redis_only_users": [],
+      "db_only_users": [],
+      "duplicate_db_users": 0,
+      "oversell": 0,
+      "create_queue": {
+        "messages": 0,
+        "messages_ready": 0,
+        "messages_unacknowledged": 0,
+        "consumers": 1,
+        "message_stats": null
+      }
+    },
+    {
+      "elapsed_seconds": 98.516,
+      "label": "seeded",
+      "voucher": 8103,
+      "initial_stock": 2,
+      "db_stock": 2,
+      "orders": [],
+      "redis_stock": 2,
+      "redis_users": [],
+      "pending": [],
+      "redis_only_users": [],
+      "db_only_users": [],
+      "duplicate_db_users": 0,
+      "oversell": 0,
+      "create_queue": {
+        "messages": 0,
+        "messages_ready": 0,
+        "messages_unacknowledged": 0,
+        "consumers": 1,
+        "message_stats": null
+      }
+    },
+    {
+      "elapsed_seconds": 100.297,
+      "label": "seeded",
+      "voucher": 8104,
+      "initial_stock": 8,
+      "db_stock": 8,
+      "orders": [],
+      "redis_stock": 8,
+      "redis_users": [],
+      "pending": [],
+      "redis_only_users": [],
+      "db_only_users": [],
+      "duplicate_db_users": 0,
+      "oversell": 0,
+      "create_queue": {
+        "messages": 0,
+        "messages_ready": 0,
+        "messages_unacknowledged": 0,
+        "consumers": 1,
+        "message_stats": null
+      }
+    },
+    {
+      "elapsed_seconds": 101.047,
+      "label": "halt_request",
+      "voucher": 8101,
+      "user": 91001,
+      "status": null,
+      "body": "Remote end closed connection without response"
+    },
+    {
+      "elapsed_seconds": 102.906,
+      "label": "halt_before_restart",
+      "voucher": 8101,
+      "initial_stock": 2,
+      "db_stock": 2,
+      "orders": [],
+      "redis_stock": 1,
+      "redis_users": [
+        91001
+      ],
+      "pending": [
+        {
+          "payload": {
+            "orderId": "2128189851528392704",
+            "userId": "91001",
+            "voucherId": "8101",
+            "traceId": "6d23493ec3fb4b77"
+          },
+          "due_epoch_ms": 1796234980118
+        }
+      ],
+      "redis_only_users": [
+        91001
+      ],
+      "db_only_users": [],
+      "duplicate_db_users": 0,
+      "oversell": 0,
+      "create_queue": {
+        "messages": 0,
+        "messages_ready": 0,
+        "messages_unacknowledged": 0,
+        "consumers": 1,
+        "message_stats": null
+      }
+    },
+    {
+      "elapsed_seconds": 102.906,
+      "label": "restart_requested",
+      "process_exit": 86
+    },
+    {
+      "elapsed_seconds": 114.609,
+      "label": "restart_ready"
+    },
+    {
+      "elapsed_seconds": 116.312,
+      "label": "halt_after_restart",
+      "voucher": 8101,
+      "initial_stock": 2,
+      "db_stock": 1,
+      "orders": [
+        {
+          "user": 91001,
+          "order": 2128189851528392704,
+          "status": 0
+        }
+      ],
+      "redis_stock": 1,
+      "redis_users": [
+        91001
+      ],
+      "pending": [],
+      "redis_only_users": [],
+      "db_only_users": [],
+      "duplicate_db_users": 0,
+      "oversell": 0,
+      "create_queue": {
+        "messages": 0,
+        "messages_ready": 0,
+        "messages_unacknowledged": 0,
+        "consumers": 1,
+        "message_stats": {
+          "ack": 1,
+          "ack_details": {
+            "rate": 0.0
+          },
+          "deliver": 1,
+          "deliver_details": {
+            "rate": 0.0
+          },
+          "deliver_get": 1,
+          "deliver_get_details": {
+            "rate": 0.0
+          },
+          "deliver_no_ack": 0,
+          "deliver_no_ack_details": {
+            "rate": 0.0
+          },
+          "get": 0,
+          "get_details": {
+            "rate": 0.0
+          },
+          "get_empty": 0,
+          "get_empty_details": {
+            "rate": 0.0
+          },
+          "get_no_ack": 0,
+          "get_no_ack_details": {
+            "rate": 0.0
+          },
+          "publish": 1,
+          "publish_details": {
+            "rate": 0.0
+          },
+          "redeliver": 0,
+          "redeliver_details": {
+            "rate": 0.0
+          }
+        }
+      }
+    },
+    {
+      "elapsed_seconds": 116.703,
+      "label": "halt_order_lookup",
+      "voucher": 8101,
+      "user": 91001,
+      "status": 200,
+      "body": "{\"orderId\":\"2128189851528392704\",\"status\":0}"
+    },
+    {
+      "elapsed_seconds": 117.047,
+      "label": "halt_repeat_same_user",
+      "voucher": 8101,
+      "user": 91001,
+      "status": 200,
+      "body": "每人限领一张，请勿重复抢购"
+    },
+    {
+      "elapsed_seconds": 117.422,
+      "label": "halt_fresh_traffic",
+      "voucher": 8101,
+      "user": 91101,
+      "status": 200,
+      "body": "已受理，订单待确认，订单号：2128189925775581184"
+    },
+    {
+      "elapsed_seconds": 117.812,
+      "label": "send_failure_request",
+      "voucher": 8102,
+      "user": 91002,
+      "status": 200,
+      "body": "已受理，订单待确认，订单号：2128189927348445184"
+    },
+    {
+      "elapsed_seconds": 119.219,
+      "label": "send_failure_immediate",
+      "voucher": 8102,
+      "initial_stock": 2,
+      "db_stock": 2,
+      "orders": [],
+      "redis_stock": 1,
+      "redis_users": [
+        91002
+      ],
+      "pending": [
+        {
+          "payload": {
+            "orderId": "2128189927348445184",
+            "userId": "91002",
+            "voucherId": "8102",
+            "traceId": "859f6acf57924be5"
+          },
+          "due_epoch_ms": 1796234998194
+        }
+      ],
+      "redis_only_users": [
+        91002
+      ],
+      "db_only_users": [],
+      "duplicate_db_users": 0,
+      "oversell": 0,
+      "create_queue": {
+        "messages": 0,
+        "messages_ready": 0,
+        "messages_unacknowledged": 0,
+        "consumers": 1,
+        "message_stats": {
+          "ack": 1,
+          "ack_details": {
+            "rate": 0.0
+          },
+          "deliver": 1,
+          "deliver_details": {
+            "rate": 0.0
+          },
+          "deliver_get": 1,
+          "deliver_get_details": {
+            "rate": 0.0
+          },
+          "deliver_no_ack": 0,
+          "deliver_no_ack_details": {
+            "rate": 0.0
+          },
+          "get": 0,
+          "get_details": {
+            "rate": 0.0
+          },
+          "get_empty": 0,
+          "get_empty_details": {
+            "rate": 0.0
+          },
+          "get_no_ack": 0,
+          "get_no_ack_details": {
+            "rate": 0.0
+          },
+          "publish": 1,
+          "publish_details": {
+            "rate": 0.0
+          },
+          "redeliver": 0,
+          "redeliver_details": {
+            "rate": 0.0
+          }
+        }
+      }
+    },
+    {
+      "elapsed_seconds": 119.609,
+      "label": "send_failure_fresh_traffic",
+      "voucher": 8102,
+      "user": 91102,
+      "status": 200,
+      "body": "已受理，订单待确认，订单号：2128189934432624640"
+    },
+    {
+      "elapsed_seconds": 124.5,
+      "label": "send_failure_recovery_window",
+      "voucher": 8102,
+      "initial_stock": 2,
+      "db_stock": 0,
+      "orders": [
+        {
+          "user": 91002,
+          "order": 2128189927348445184,
+          "status": 0
+        },
+        {
+          "user": 91102,
+          "order": 2128189934432624640,
+          "status": 0
+        }
+      ],
+      "redis_stock": 0,
+      "redis_users": [
+        91002,
+        91102
+      ],
+      "pending": [],
+      "redis_only_users": [],
+      "db_only_users": [],
+      "duplicate_db_users": 0,
+      "oversell": 0,
+      "create_queue": {
+        "messages": 0,
+        "messages_ready": 0,
+        "messages_unacknowledged": 0,
+        "consumers": 1,
+        "message_stats": {
+          "ack": 2,
+          "ack_details": {
+            "rate": 0.2
+          },
+          "deliver": 2,
+          "deliver_details": {
+            "rate": 0.2
+          },
+          "deliver_get": 2,
+          "deliver_get_details": {
+            "rate": 0.2
+          },
+          "deliver_no_ack": 0,
+          "deliver_no_ack_details": {
+            "rate": 0.0
+          },
+          "get": 0,
+          "get_details": {
+            "rate": 0.0
+          },
+          "get_empty": 0,
+          "get_empty_details": {
+            "rate": 0.0
+          },
+          "get_no_ack": 0,
+          "get_no_ack_details": {
+            "rate": 0.0
+          },
+          "publish": 2,
+          "publish_details": {
+            "rate": 0.2
+          },
+          "redeliver": 0,
+          "redeliver_details": {
+            "rate": 0.0
+          }
+        }
+      }
+    },
+    {
+      "elapsed_seconds": 124.859,
+      "label": "send_failure_repeat_same_user",
+      "voucher": 8102,
+      "user": 91002,
+      "status": 200,
+      "body": "手慢了，优惠券已抢光"
+    },
+    {
+      "elapsed_seconds": 125.25,
+      "label": "ambiguous_request",
+      "voucher": 8103,
+      "user": 91003,
+      "status": 200,
+      "body": "已受理，订单待确认，订单号：2128189956658241536"
+    },
+    {
+      "elapsed_seconds": 127.016,
+      "label": "ambiguous_routed",
+      "voucher": 8103,
+      "initial_stock": 2,
+      "db_stock": 1,
+      "orders": [
+        {
+          "user": 91003,
+          "order": 2128189956658241536,
+          "status": 0
+        }
+      ],
+      "redis_stock": 1,
+      "redis_users": [
+        91003
+      ],
+      "pending": [
+        {
+          "payload": {
+            "orderId": "2128189956658241536",
+            "userId": "91003",
+            "voucherId": "8103",
+            "traceId": "6f27401f07b3466d"
+          },
+          "due_epoch_ms": 1796235005182
+        }
+      ],
+      "redis_only_users": [],
+      "db_only_users": [],
+      "duplicate_db_users": 0,
+      "oversell": 0,
+      "create_queue": {
+        "messages": 0,
+        "messages_ready": 0,
+        "messages_unacknowledged": 0,
+        "consumers": 1,
+        "message_stats": {
+          "ack": 4,
+          "ack_details": {
+            "rate": 0.4
+          },
+          "deliver": 4,
+          "deliver_details": {
+            "rate": 0.4
+          },
+          "deliver_get": 4,
+          "deliver_get_details": {
+            "rate": 0.4
+          },
+          "deliver_no_ack": 0,
+          "deliver_no_ack_details": {
+            "rate": 0.0
+          },
+          "get": 0,
+          "get_details": {
+            "rate": 0.0
+          },
+          "get_empty": 0,
+          "get_empty_details": {
+            "rate": 0.0
+          },
+          "get_no_ack": 0,
+          "get_no_ack_details": {
+            "rate": 0.0
+          },
+          "publish": 4,
+          "publish_details": {
+            "rate": 0.4
+          },
+          "redeliver": 0,
+          "redeliver_details": {
+            "rate": 0.0
+          }
+        }
+      }
+    },
+    {
+      "elapsed_seconds": 127.391,
+      "label": "ambiguous_fresh_traffic",
+      "voucher": 8103,
+      "user": 91103,
+      "status": 200,
+      "body": "已受理，订单待确认，订单号：2128189965021683712"
+    },
+    {
+      "elapsed_seconds": 127.766,
+      "label": "ambiguous_spare_capacity_probe",
+      "voucher": 8103,
+      "user": 91113,
+      "status": 200,
+      "body": "手慢了，优惠券已抢光"
+    },
+    {
+      "elapsed_seconds": 128.141,
+      "label": "confirm_held_request",
+      "voucher": 8104,
+      "user": 91004,
+      "status": 200,
+      "body": "已受理，订单待确认，订单号：2128189967911559168"
+    },
+    {
+      "elapsed_seconds": 129.187,
+      "label": "backlog_fresh_traffic",
+      "voucher": 8104,
+      "user": 91140,
+      "status": 200,
+      "body": "已受理，订单待确认，订单号：2128189971975839744"
+    },
+    {
+      "elapsed_seconds": 129.547,
+      "label": "backlog_fresh_traffic",
+      "voucher": 8104,
+      "user": 91141,
+      "status": 200,
+      "body": "已受理，订单待确认，订单号：2128189973401903104"
+    },
+    {
+      "elapsed_seconds": 129.922,
+      "label": "backlog_fresh_traffic",
+      "voucher": 8104,
+      "user": 91142,
+      "status": 200,
+      "body": "已受理，订单待确认，订单号：2128189974874103808"
+    },
+    {
+      "elapsed_seconds": 130.969,
+      "label": "backlog_with_confirm_suppressed",
+      "voucher": 8104,
+      "initial_stock": 8,
+      "db_stock": 8,
+      "orders": [],
+      "redis_stock": 4,
+      "redis_users": [
+        91004,
+        91140,
+        91141,
+        91142
+      ],
+      "pending": [
+        {
+          "payload": {
+            "orderId": "2128189967911559168",
+            "userId": "91004",
+            "voucherId": "8104",
+            "traceId": "4616efe151484805"
+          },
+          "due_epoch_ms": 1796235007864
+        }
+      ],
+      "redis_only_users": [
+        91004,
+        91140,
+        91141,
+        91142
+      ],
+      "db_only_users": [],
+      "duplicate_db_users": 0,
+      "oversell": 0,
+      "create_queue": {
+        "messages": 1,
+        "messages_ready": 0,
+        "messages_unacknowledged": 1,
+        "consumers": 1,
+        "message_stats": {
+          "ack": 6,
+          "ack_details": {
+            "rate": 0.4
+          },
+          "deliver": 10,
+          "deliver_details": {
+            "rate": 1.2
+          },
+          "deliver_get": 10,
+          "deliver_get_details": {
+            "rate": 1.2
+          },
+          "deliver_no_ack": 0,
+          "deliver_no_ack_details": {
+            "rate": 0.0
+          },
+          "get": 0,
+          "get_details": {
+            "rate": 0.0
+          },
+          "get_empty": 0,
+          "get_empty_details": {
+            "rate": 0.0
+          },
+          "get_no_ack": 0,
+          "get_no_ack_details": {
+            "rate": 0.0
+          },
+          "publish": 10,
+          "publish_details": {
+            "rate": 1.2
+          },
+          "redeliver": 0,
+          "redeliver_details": {
+            "rate": 0.0
+          }
+        }
+      }
+    },
+    {
+      "elapsed_seconds": 135.187,
+      "label": "backlog_replay_window",
+      "voucher": 8104,
+      "initial_stock": 8,
+      "db_stock": 8,
+      "orders": [],
+      "redis_stock": 4,
+      "redis_users": [
+        91004,
+        91140,
+        91141,
+        91142
+      ],
+      "pending": [
+        {
+          "payload": {
+            "orderId": "2128189967911559168",
+            "userId": "91004",
+            "voucherId": "8104",
+            "traceId": "4616efe151484805"
+          },
+          "due_epoch_ms": 1796235012952
+        }
+      ],
+      "redis_only_users": [
+        91004,
+        91140,
+        91141,
+        91142
+      ],
+      "db_only_users": [],
+      "duplicate_db_users": 0,
+      "oversell": 0,
+      "create_queue": {
+        "messages": 1,
+        "messages_ready": 0,
+        "messages_unacknowledged": 1,
+        "consumers": 1,
+        "message_stats": {
+          "ack": 6,
+          "ack_details": {
+            "rate": 0.4
+          },
+          "deliver": 10,
+          "deliver_details": {
+            "rate": 1.2
+          },
+          "deliver_get": 10,
+          "deliver_get_details": {
+            "rate": 1.2
+          },
+          "deliver_no_ack": 0,
+          "deliver_no_ack_details": {
+            "rate": 0.0
+          },
+          "get": 0,
+          "get_details": {
+            "rate": 0.0
+          },
+          "get_empty": 0,
+          "get_empty_details": {
+            "rate": 0.0
+          },
+          "get_no_ack": 0,
+          "get_no_ack_details": {
+            "rate": 0.0
+          },
+          "publish": 10,
+          "publish_details": {
+            "rate": 1.2
+          },
+          "redeliver": 0,
+          "redeliver_details": {
+            "rate": 0.0
+          }
+        }
+      }
+    },
+    {
+      "elapsed_seconds": 135.187,
+      "label": "backlog_released"
+    },
+    {
+      "elapsed_seconds": 135.562,
+      "label": "backlog_after_release_fresh_traffic",
+      "voucher": 8104,
+      "user": 91143,
+      "status": 200,
+      "body": "已受理，订单待确认，订单号：2128189997015834624"
+    },
+    {
+      "elapsed_seconds": 146.266,
+      "label": "final",
+      "voucher": 8101,
+      "initial_stock": 2,
+      "db_stock": 0,
+      "orders": [
+        {
+          "user": 91001,
+          "order": 2128189851528392704,
+          "status": 0
+        },
+        {
+          "user": 91101,
+          "order": 2128189925775581184,
+          "status": 0
+        }
+      ],
+      "redis_stock": 0,
+      "redis_users": [
+        91001,
+        91101
+      ],
+      "pending": [],
+      "redis_only_users": [],
+      "db_only_users": [],
+      "duplicate_db_users": 0,
+      "oversell": 0,
+      "create_queue": {
+        "messages": 0,
+        "messages_ready": 0,
+        "messages_unacknowledged": 0,
+        "consumers": 1,
+        "message_stats": {
+          "ack": 14,
+          "ack_details": {
+            "rate": 0.0
+          },
+          "deliver": 14,
+          "deliver_details": {
+            "rate": 0.0
+          },
+          "deliver_get": 14,
+          "deliver_get_details": {
+            "rate": 0.0
+          },
+          "deliver_no_ack": 0,
+          "deliver_no_ack_details": {
+            "rate": 0.0
+          },
+          "get": 0,
+          "get_details": {
+            "rate": 0.0
+          },
+          "get_empty": 0,
+          "get_empty_details": {
+            "rate": 0.0
+          },
+          "get_no_ack": 0,
+          "get_no_ack_details": {
+            "rate": 0.0
+          },
+          "publish": 14,
+          "publish_details": {
+            "rate": 0.0
+          },
+          "redeliver": 0,
+          "redeliver_details": {
+            "rate": 0.0
+          }
+        }
+      }
+    },
+    {
+      "elapsed_seconds": 147.297,
+      "label": "final",
+      "voucher": 8102,
+      "initial_stock": 2,
+      "db_stock": 0,
+      "orders": [
+        {
+          "user": 91002,
+          "order": 2128189927348445184,
+          "status": 0
+        },
+        {
+          "user": 91102,
+          "order": 2128189934432624640,
+          "status": 0
+        }
+      ],
+      "redis_stock": 0,
+      "redis_users": [
+        91002,
+        91102
+      ],
+      "pending": [],
+      "redis_only_users": [],
+      "db_only_users": [],
+      "duplicate_db_users": 0,
+      "oversell": 0,
+      "create_queue": {
+        "messages": 0,
+        "messages_ready": 0,
+        "messages_unacknowledged": 0,
+        "consumers": 1,
+        "message_stats": {
+          "ack": 14,
+          "ack_details": {
+            "rate": 0.0
+          },
+          "deliver": 14,
+          "deliver_details": {
+            "rate": 0.0
+          },
+          "deliver_get": 14,
+          "deliver_get_details": {
+            "rate": 0.0
+          },
+          "deliver_no_ack": 0,
+          "deliver_no_ack_details": {
+            "rate": 0.0
+          },
+          "get": 0,
+          "get_details": {
+            "rate": 0.0
+          },
+          "get_empty": 0,
+          "get_empty_details": {
+            "rate": 0.0
+          },
+          "get_no_ack": 0,
+          "get_no_ack_details": {
+            "rate": 0.0
+          },
+          "publish": 14,
+          "publish_details": {
+            "rate": 0.0
+          },
+          "redeliver": 0,
+          "redeliver_details": {
+            "rate": 0.0
+          }
+        }
+      }
+    },
+    {
+      "elapsed_seconds": 148.344,
+      "label": "final",
+      "voucher": 8103,
+      "initial_stock": 2,
+      "db_stock": 0,
+      "orders": [
+        {
+          "user": 91003,
+          "order": 2128189956658241536,
+          "status": 0
+        },
+        {
+          "user": 91103,
+          "order": 2128189965021683712,
+          "status": 0
+        }
+      ],
+      "redis_stock": 0,
+      "redis_users": [
+        91003,
+        91103
+      ],
+      "pending": [],
+      "redis_only_users": [],
+      "db_only_users": [],
+      "duplicate_db_users": 0,
+      "oversell": 0,
+      "create_queue": {
+        "messages": 0,
+        "messages_ready": 0,
+        "messages_unacknowledged": 0,
+        "consumers": 1,
+        "message_stats": {
+          "ack": 14,
+          "ack_details": {
+            "rate": 0.0
+          },
+          "deliver": 14,
+          "deliver_details": {
+            "rate": 0.0
+          },
+          "deliver_get": 14,
+          "deliver_get_details": {
+            "rate": 0.0
+          },
+          "deliver_no_ack": 0,
+          "deliver_no_ack_details": {
+            "rate": 0.0
+          },
+          "get": 0,
+          "get_details": {
+            "rate": 0.0
+          },
+          "get_empty": 0,
+          "get_empty_details": {
+            "rate": 0.0
+          },
+          "get_no_ack": 0,
+          "get_no_ack_details": {
+            "rate": 0.0
+          },
+          "publish": 14,
+          "publish_details": {
+            "rate": 0.0
+          },
+          "redeliver": 0,
+          "redeliver_details": {
+            "rate": 0.0
+          }
+        }
+      }
+    },
+    {
+      "elapsed_seconds": 149.406,
+      "label": "final",
+      "voucher": 8104,
+      "initial_stock": 8,
+      "db_stock": 3,
+      "orders": [
+        {
+          "user": 91004,
+          "order": 2128189967911559168,
+          "status": 0
+        },
+        {
+          "user": 91140,
+          "order": 2128189971975839744,
+          "status": 0
+        },
+        {
+          "user": 91141,
+          "order": 2128189973401903104,
+          "status": 0
+        },
+        {
+          "user": 91142,
+          "order": 2128189974874103808,
+          "status": 0
+        },
+        {
+          "user": 91143,
+          "order": 2128189997015834624,
+          "status": 0
+        }
+      ],
+      "redis_stock": 3,
+      "redis_users": [
+        91004,
+        91140,
+        91141,
+        91142,
+        91143
+      ],
+      "pending": [],
+      "redis_only_users": [],
+      "db_only_users": [],
+      "duplicate_db_users": 0,
+      "oversell": 0,
+      "create_queue": {
+        "messages": 0,
+        "messages_ready": 0,
+        "messages_unacknowledged": 0,
+        "consumers": 1,
+        "message_stats": {
+          "ack": 14,
+          "ack_details": {
+            "rate": 0.0
+          },
+          "deliver": 14,
+          "deliver_details": {
+            "rate": 0.0
+          },
+          "deliver_get": 14,
+          "deliver_get_details": {
+            "rate": 0.0
+          },
+          "deliver_no_ack": 0,
+          "deliver_no_ack_details": {
+            "rate": 0.0
+          },
+          "get": 0,
+          "get_details": {
+            "rate": 0.0
+          },
+          "get_empty": 0,
+          "get_empty_details": {
+            "rate": 0.0
+          },
+          "get_no_ack": 0,
+          "get_no_ack_details": {
+            "rate": 0.0
+          },
+          "publish": 14,
+          "publish_details": {
+            "rate": 0.0
+          },
+          "redeliver": 0,
+          "redeliver_details": {
+            "rate": 0.0
+          }
+        }
+      }
+    },
+    {
+      "elapsed_seconds": 150.516,
+      "label": "retry_and_dead_letter_queues",
+      "queues": {
+        "order.retry.5s.queue": {
+          "messages": 0,
+          "messages_ready": 0,
+          "messages_unacknowledged": 0,
+          "consumers": 0,
+          "message_stats": null
+        },
+        "order.retry.30s.queue": {
+          "messages": 0,
+          "messages_ready": 0,
+          "messages_unacknowledged": 0,
+          "consumers": 0,
+          "message_stats": null
+        },
+        "order.dlq.queue": {
+          "messages": 0,
+          "messages_ready": 0,
+          "messages_unacknowledged": 0,
+          "consumers": 1,
+          "message_stats": null
+        }
+      }
+    },
+    {
+      "elapsed_seconds": 150.516,
+      "label": "complete"
+    }
+  ]
+}

@@ -1,0 +1,369 @@
+app-1  | 2026-12-02T18:04:00.579812602Z Picked up JAVA_TOOL_OPTIONS: -Xms512m -Xmx512m -XX:ActiveProcessorCount=4
+app-1  | 2026-12-02T18:04:01.490435302Z
+app-1  | 2026-12-02T18:04:01.490448553Z   .   ____          _            __ _ _
+app-1  | 2026-12-02T18:04:01.490449602Z  /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+app-1  | 2026-12-02T18:04:01.490450428Z ( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+app-1  | 2026-12-02T18:04:01.490451170Z  \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+app-1  | 2026-12-02T18:04:01.490451881Z   '  |____| .__|_| |_|_| |_\__, | / / / /
+app-1  | 2026-12-02T18:04:01.490452565Z  =========|_|==============|___/=/_/_/_/
+app-1  | 2026-12-02T18:04:01.491959371Z  :: Spring Boot ::                (v3.2.5)
+app-1  | 2026-12-02T18:04:01.491967419Z
+app-1  | 2026-12-02T18:04:01.660544591Z 2026-12-03 02:04:01.657 [main] [INFO ] [NO_TRACE] c.e.voucher.VoucherEngineApplication - Starting VoucherEngineApplication v1.0.0 using Java 17.0.21.1 with PID 1 (/lab/app.jar started by root in /)
+app-1  | 2026-12-02T18:04:01.661039158Z 2026-12-03 02:04:01.660 [main] [INFO ] [NO_TRACE] c.e.voucher.VoucherEngineApplication - No active profile set, falling back to 1 default profile: "default"
+app-1  | 2026-12-02T18:04:02.697862938Z 2026-12-03 02:04:02.697 [main] [INFO ] [NO_TRACE] o.s.d.r.c.RepositoryConfigurationDelegate - Multiple Spring Data modules found, entering strict repository configuration mode
+app-1  | 2026-12-02T18:04:02.700303556Z 2026-12-03 02:04:02.700 [main] [INFO ] [NO_TRACE] o.s.d.r.c.RepositoryConfigurationDelegate - Bootstrapping Spring Data Redis repositories in DEFAULT mode.
+app-1  | 2026-12-02T18:04:02.724532703Z 2026-12-03 02:04:02.724 [main] [INFO ] [NO_TRACE] o.s.d.r.c.RepositoryConfigurationDelegate - Finished Spring Data repository scanning in 13 ms. Found 0 Redis repository interfaces.
+app-1  | 2026-12-02T18:04:03.423937200Z 2026-12-03 02:04:03.423 [main] [INFO ] [NO_TRACE] o.s.b.w.e.tomcat.TomcatWebServer - Tomcat initialized with port 8081 (http)
+app-1  | 2026-12-02T18:04:03.433802961Z 2026-12-03 02:04:03.433 [main] [INFO ] [NO_TRACE] o.a.catalina.core.StandardService - Starting service [Tomcat]
+app-1  | 2026-12-02T18:04:03.433830475Z 2026-12-03 02:04:03.433 [main] [INFO ] [NO_TRACE] o.a.catalina.core.StandardEngine - Starting Servlet engine: [Apache Tomcat/10.1.20]
+app-1  | 2026-12-02T18:04:03.462049813Z 2026-12-03 02:04:03.461 [main] [INFO ] [NO_TRACE] o.a.c.c.C.[Tomcat].[localhost].[/] - Initializing Spring embedded WebApplicationContext
+app-1  | 2026-12-02T18:04:03.462657667Z 2026-12-03 02:04:03.462 [main] [INFO ] [NO_TRACE] o.s.b.w.s.c.ServletWebServerApplicationContext - Root WebApplicationContext: initialization completed in 1705 ms
+app-1  | 2026-12-02T18:04:03.980131539Z  _ _   |_  _ _|_. ___ _ |    _
+app-1  | 2026-12-02T18:04:03.980151274Z | | |\/|_)(_| | |_\  |_)||_|_\
+app-1  | 2026-12-02T18:04:03.980152884Z      /               |
+app-1  | 2026-12-02T18:04:03.980990341Z                         3.5.7
+app-1  | 2026-12-02T18:04:04.335599213Z 2026-12-03 02:04:04.332 [main] [INFO ] [NO_TRACE] org.redisson.Version - Redisson 3.27.2
+app-1  | 2026-12-02T18:04:04.916729146Z 2026-12-03 02:04:04.916 [redisson-netty-1-5] [INFO ] [NO_TRACE] o.r.connection.ConnectionsHolder - 1 connections initialized for redis/172.22.0.3:6379
+app-1  | 2026-12-02T18:04:04.955240858Z 2026-12-03 02:04:04.954 [redisson-netty-1-20] [INFO ] [NO_TRACE] o.r.connection.ConnectionsHolder - 24 connections initialized for redis/172.22.0.3:6379
+app-1  | 2026-12-02T18:04:05.738281222Z 2026-12-03 02:04:05.738 [main] [INFO ] [NO_TRACE] o.s.b.a.e.web.EndpointLinksResolver - Exposing 1 endpoint(s) beneath base path '/actuator'
+app-1  | 2026-12-02T18:04:05.825972849Z 2026-12-03 02:04:05.825 [main] [INFO ] [NO_TRACE] o.s.b.w.e.tomcat.TomcatWebServer - Tomcat started on port 8081 (http) with context path ''
+app-1  | 2026-12-02T18:04:05.828037488Z 2026-12-03 02:04:05.827 [main] [INFO ] [NO_TRACE] o.s.a.r.c.CachingConnectionFactory - Attempting to connect to: [rabbitmq:5672]
+app-1  | 2026-12-02T18:04:05.908637305Z 2026-12-03 02:04:05.908 [main] [INFO ] [NO_TRACE] o.s.a.r.c.CachingConnectionFactory - Created new connection: rabbitConnectionFactory#5fb07347:0/SimpleConnection@3c34c491 [delegate=amqp://lab@172.22.0.2:5672/, localPort=56276]
+app-1  | 2026-12-02T18:04:06.039092685Z 2026-12-03 02:04:06.038 [main] [INFO ] [NO_TRACE] c.e.voucher.VoucherEngineApplication - Started VoucherEngineApplication in 4.895 seconds (process running for 5.459)
+app-1  | 2026-12-02T18:04:06.081271340Z 2026-12-03 02:04:06.081 [scheduling-2] [INFO ] [NO_TRACE] com.zaxxer.hikari.HikariDataSource - HikariPool-1 - Starting...
+app-1  | 2026-12-02T18:04:06.322941829Z 2026-12-03 02:04:06.322 [scheduling-2] [INFO ] [NO_TRACE] com.zaxxer.hikari.pool.HikariPool - HikariPool-1 - Added connection com.mysql.cj.jdbc.ConnectionImpl@45ee8166
+app-1  | 2026-12-02T18:04:06.338414296Z 2026-12-03 02:04:06.338 [scheduling-2] [INFO ] [NO_TRACE] com.zaxxer.hikari.HikariDataSource - HikariPool-1 - Start completed.
+app-1  | 2026-12-02T18:04:06.363391905Z 2026-12-03 02:04:06.363 [http-nio-8081-exec-1] [INFO ] [NO_TRACE] o.a.c.c.C.[Tomcat].[localhost].[/] - Initializing Spring DispatcherServlet 'dispatcherServlet'
+app-1  | 2026-12-02T18:04:06.363410850Z 2026-12-03 02:04:06.363 [http-nio-8081-exec-1] [INFO ] [NO_TRACE] o.s.web.servlet.DispatcherServlet - Initializing Servlet 'dispatcherServlet'
+app-1  | 2026-12-02T18:04:06.364657245Z 2026-12-03 02:04:06.364 [http-nio-8081-exec-1] [INFO ] [NO_TRACE] o.s.web.servlet.DispatcherServlet - Completed initialization in 1 ms
+app-1  | 2026-12-02T18:04:16.280245227Z FAULT_EXPERIMENT after-reserve-halt user=91001 order=0
+app-1  | 2026-12-02T18:04:19.365426208Z Picked up JAVA_TOOL_OPTIONS: -Xms512m -Xmx512m -XX:ActiveProcessorCount=4
+app-1  | 2026-12-02T18:04:20.324117183Z
+app-1  | 2026-12-02T18:04:20.324140555Z   .   ____          _            __ _ _
+app-1  | 2026-12-02T18:04:20.324141794Z  /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+app-1  | 2026-12-02T18:04:20.324142854Z ( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+app-1  | 2026-12-02T18:04:20.324144015Z  \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+app-1  | 2026-12-02T18:04:20.324144878Z   '  |____| .__|_| |_|_| |_\__, | / / / /
+app-1  | 2026-12-02T18:04:20.324145873Z  =========|_|==============|___/=/_/_/_/
+app-1  | 2026-12-02T18:04:20.326888004Z  :: Spring Boot ::                (v3.2.5)
+app-1  | 2026-12-02T18:04:20.326900042Z
+app-1  | 2026-12-02T18:04:20.466843055Z 2026-12-03 02:04:20.463 [main] [INFO ] [NO_TRACE] c.e.voucher.VoucherEngineApplication - Starting VoucherEngineApplication v1.0.0 using Java 17.0.21.1 with PID 1 (/lab/app.jar started by root in /)
+app-1  | 2026-12-02T18:04:20.467325786Z 2026-12-03 02:04:20.467 [main] [INFO ] [NO_TRACE] c.e.voucher.VoucherEngineApplication - No active profile set, falling back to 1 default profile: "default"
+app-1  | 2026-12-02T18:04:21.728825943Z 2026-12-03 02:04:21.728 [main] [INFO ] [NO_TRACE] o.s.d.r.c.RepositoryConfigurationDelegate - Multiple Spring Data modules found, entering strict repository configuration mode
+app-1  | 2026-12-02T18:04:21.731898951Z 2026-12-03 02:04:21.731 [main] [INFO ] [NO_TRACE] o.s.d.r.c.RepositoryConfigurationDelegate - Bootstrapping Spring Data Redis repositories in DEFAULT mode.
+app-1  | 2026-12-02T18:04:21.777499662Z 2026-12-03 02:04:21.777 [main] [INFO ] [NO_TRACE] o.s.d.r.c.RepositoryConfigurationDelegate - Finished Spring Data repository scanning in 33 ms. Found 0 Redis repository interfaces.
+app-1  | 2026-12-02T18:04:22.617970002Z 2026-12-03 02:04:22.617 [main] [INFO ] [NO_TRACE] o.s.b.w.e.tomcat.TomcatWebServer - Tomcat initialized with port 8081 (http)
+app-1  | 2026-12-02T18:04:22.626946415Z 2026-12-03 02:04:22.626 [main] [INFO ] [NO_TRACE] o.a.catalina.core.StandardService - Starting service [Tomcat]
+app-1  | 2026-12-02T18:04:22.626959123Z 2026-12-03 02:04:22.626 [main] [INFO ] [NO_TRACE] o.a.catalina.core.StandardEngine - Starting Servlet engine: [Apache Tomcat/10.1.20]
+app-1  | 2026-12-02T18:04:22.653217456Z 2026-12-03 02:04:22.652 [main] [INFO ] [NO_TRACE] o.a.c.c.C.[Tomcat].[localhost].[/] - Initializing Spring embedded WebApplicationContext
+app-1  | 2026-12-02T18:04:22.653692030Z 2026-12-03 02:04:22.653 [main] [INFO ] [NO_TRACE] o.s.b.w.s.c.ServletWebServerApplicationContext - Root WebApplicationContext: initialization completed in 2102 ms
+app-1  | 2026-12-02T18:04:23.054463827Z  _ _   |_  _ _|_. ___ _ |    _
+app-1  | 2026-12-02T18:04:23.054482851Z | | |\/|_)(_| | |_\  |_)||_|_\
+app-1  | 2026-12-02T18:04:23.054483900Z      /               |
+app-1  | 2026-12-02T18:04:23.054969952Z                         3.5.7
+app-1  | 2026-12-02T18:04:23.291626017Z 2026-12-03 02:04:23.290 [main] [INFO ] [NO_TRACE] org.redisson.Version - Redisson 3.27.2
+app-1  | 2026-12-02T18:04:23.658010097Z 2026-12-03 02:04:23.657 [redisson-netty-1-5] [INFO ] [NO_TRACE] o.r.connection.ConnectionsHolder - 1 connections initialized for redis/172.22.0.3:6379
+app-1  | 2026-12-02T18:04:23.712270087Z 2026-12-03 02:04:23.711 [redisson-netty-1-20] [INFO ] [NO_TRACE] o.r.connection.ConnectionsHolder - 24 connections initialized for redis/172.22.0.3:6379
+app-1  | 2026-12-02T18:04:24.592888747Z 2026-12-03 02:04:24.592 [main] [INFO ] [NO_TRACE] o.s.b.a.e.web.EndpointLinksResolver - Exposing 1 endpoint(s) beneath base path '/actuator'
+app-1  | 2026-12-02T18:04:24.693268939Z 2026-12-03 02:04:24.692 [main] [INFO ] [NO_TRACE] o.s.b.w.e.tomcat.TomcatWebServer - Tomcat started on port 8081 (http) with context path ''
+app-1  | 2026-12-02T18:04:24.696653722Z 2026-12-03 02:04:24.696 [main] [INFO ] [NO_TRACE] o.s.a.r.c.CachingConnectionFactory - Attempting to connect to: [rabbitmq:5672]
+app-1  | 2026-12-02T18:04:24.810078700Z 2026-12-03 02:04:24.809 [main] [INFO ] [NO_TRACE] o.s.a.r.c.CachingConnectionFactory - Created new connection: rabbitConnectionFactory#bd4ee01:0/SimpleConnection@426a4301 [delegate=amqp://lab@172.22.0.2:5672/, localPort=45730]
+app-1  | 2026-12-02T18:04:24.887323272Z 2026-12-03 02:04:24.887 [main] [INFO ] [NO_TRACE] c.e.voucher.VoucherEngineApplication - Started VoucherEngineApplication in 5.041 seconds (process running for 5.521)
+app-1  | 2026-12-02T18:04:24.939708730Z 2026-12-03 02:04:24.939 [scheduling-2] [INFO ] [NO_TRACE] com.zaxxer.hikari.HikariDataSource - HikariPool-1 - Starting...
+app-1  | 2026-12-02T18:04:25.087328277Z 2026-12-03 02:04:25.087 [http-nio-8081-exec-1] [INFO ] [NO_TRACE] o.a.c.c.C.[Tomcat].[localhost].[/] - Initializing Spring DispatcherServlet 'dispatcherServlet'
+app-1  | 2026-12-02T18:04:25.087348523Z 2026-12-03 02:04:25.087 [http-nio-8081-exec-1] [INFO ] [NO_TRACE] o.s.web.servlet.DispatcherServlet - Initializing Servlet 'dispatcherServlet'
+app-1  | 2026-12-02T18:04:25.088322605Z 2026-12-03 02:04:25.088 [http-nio-8081-exec-1] [INFO ] [NO_TRACE] o.s.web.servlet.DispatcherServlet - Completed initialization in 1 ms
+app-1  | 2026-12-02T18:04:25.227089161Z 2026-12-03 02:04:25.226 [scheduling-2] [INFO ] [NO_TRACE] com.zaxxer.hikari.pool.HikariPool - HikariPool-1 - Added connection com.mysql.cj.jdbc.ConnectionImpl@24735a2e
+app-1  | 2026-12-02T18:04:25.230373168Z 2026-12-03 02:04:25.230 [scheduling-2] [INFO ] [NO_TRACE] com.zaxxer.hikari.HikariDataSource - HikariPool-1 - Start completed.
+app-1  | 2026-12-02T18:04:39.591528497Z 2026-12-03 02:04:39.591 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-1] [INFO ] [2d0b14729f944f1e] c.e.voucher.mq.OrderCreateConsumer - 异步下单落库成功，orderId=2128188611821899776
+app-1  | 2026-12-02T18:04:39.910981412Z FAULT_EXPERIMENT publish-attempt user=91002 order=2128188613344432128
+app-1  | 2026-12-02T18:04:39.911628565Z FAULT_EXPERIMENT before-publish-failed user=91002 order=2128188613344432128
+app-1  | 2026-12-02T18:04:39.915557612Z 2026-12-03 02:04:39.911 [http-nio-8081-exec-4] [ERROR] [87686a5b416b4fb8] c.e.v.s.VoucherOrderServiceImpl - 抢券消息投递mq失败，准备回滚Redis库存，orderId=2128188613344432128
+app-1  | 2026-12-02T18:04:39.915567954Z java.lang.IllegalStateException: Fault experiment: publish unavailable
+app-1  | 2026-12-02T18:04:39.915569238Z 	at com.engine.voucher.Faults.beforePublish(Faults.java:37)
+app-1  | 2026-12-02T18:04:39.915570465Z 	at com.engine.voucher.service.VoucherOrderServiceImpl.seckillByRedis(VoucherOrderServiceImpl.java:145)
+app-1  | 2026-12-02T18:04:39.915571390Z 	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)
+app-1  | 2026-12-02T18:04:39.915573391Z 	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(Unknown Source)
+app-1  | 2026-12-02T18:04:39.915574311Z 	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(Unknown Source)
+app-1  | 2026-12-02T18:04:39.915575183Z 	at java.base/java.lang.reflect.Method.invoke(Unknown Source)
+app-1  | 2026-12-02T18:04:39.915576014Z 	at org.springframework.aop.support.AopUtils.invokeJoinpointUsingReflection(AopUtils.java:354)
+app-1  | 2026-12-02T18:04:39.915576863Z 	at org.springframework.aop.framework.CglibAopProxy$DynamicAdvisedInterceptor.intercept(CglibAopProxy.java:716)
+app-1  | 2026-12-02T18:04:39.915577729Z 	at com.engine.voucher.service.VoucherOrderServiceImpl$$SpringCGLIB$$0.seckillByRedis(<generated>)
+app-1  | 2026-12-02T18:04:39.915578649Z 	at com.engine.voucher.controller.VoucherOrderController.seckill(VoucherOrderController.java:23)
+app-1  | 2026-12-02T18:04:39.915579564Z 	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)
+app-1  | 2026-12-02T18:04:39.915587784Z 	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(Unknown Source)
+app-1  | 2026-12-02T18:04:39.915588479Z 	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(Unknown Source)
+app-1  | 2026-12-02T18:04:39.915589120Z 	at java.base/java.lang.reflect.Method.invoke(Unknown Source)
+app-1  | 2026-12-02T18:04:39.915589785Z 	at org.springframework.web.method.support.InvocableHandlerMethod.doInvoke(InvocableHandlerMethod.java:255)
+app-1  | 2026-12-02T18:04:39.915590432Z 	at org.springframework.web.method.support.InvocableHandlerMethod.invokeForRequest(InvocableHandlerMethod.java:188)
+app-1  | 2026-12-02T18:04:39.915591083Z 	at org.springframework.web.servlet.mvc.method.annotation.ServletInvocableHandlerMethod.invokeAndHandle(ServletInvocableHandlerMethod.java:118)
+app-1  | 2026-12-02T18:04:39.915591761Z 	at org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerAdapter.invokeHandlerMethod(RequestMappingHandlerAdapter.java:926)
+app-1  | 2026-12-02T18:04:39.915592757Z 	at org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerAdapter.handleInternal(RequestMappingHandlerAdapter.java:831)
+app-1  | 2026-12-02T18:04:39.915593500Z 	at org.springframework.web.servlet.mvc.method.AbstractHandlerMethodAdapter.handle(AbstractHandlerMethodAdapter.java:87)
+app-1  | 2026-12-02T18:04:39.915594177Z 	at org.springframework.web.servlet.DispatcherServlet.doDispatch(DispatcherServlet.java:1089)
+app-1  | 2026-12-02T18:04:39.915594834Z 	at org.springframework.web.servlet.DispatcherServlet.doService(DispatcherServlet.java:979)
+app-1  | 2026-12-02T18:04:39.915595476Z 	at org.springframework.web.servlet.FrameworkServlet.processRequest(FrameworkServlet.java:1014)
+app-1  | 2026-12-02T18:04:39.915596100Z 	at org.springframework.web.servlet.FrameworkServlet.doPost(FrameworkServlet.java:914)
+app-1  | 2026-12-02T18:04:39.915596740Z 	at jakarta.servlet.http.HttpServlet.service(HttpServlet.java:590)
+app-1  | 2026-12-02T18:04:39.915597367Z 	at org.springframework.web.servlet.FrameworkServlet.service(FrameworkServlet.java:885)
+app-1  | 2026-12-02T18:04:39.915597992Z 	at jakarta.servlet.http.HttpServlet.service(HttpServlet.java:658)
+app-1  | 2026-12-02T18:04:39.915598596Z 	at org.apache.catalina.core.ApplicationFilterChain.internalDoFilter(ApplicationFilterChain.java:206)
+app-1  | 2026-12-02T18:04:39.915599330Z 	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:150)
+app-1  | 2026-12-02T18:04:39.915599968Z 	at org.apache.tomcat.websocket.server.WsFilter.doFilter(WsFilter.java:51)
+app-1  | 2026-12-02T18:04:39.915600587Z 	at org.apache.catalina.core.ApplicationFilterChain.internalDoFilter(ApplicationFilterChain.java:175)
+app-1  | 2026-12-02T18:04:39.915601206Z 	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:150)
+app-1  | 2026-12-02T18:04:39.915601861Z 	at com.engine.voucher.filter.TraceIdFilter.doFilterInternal(TraceIdFilter.java:29)
+app-1  | 2026-12-02T18:04:39.915602511Z 	at org.springframework.web.filter.OncePerRequestFilter.doFilter(OncePerRequestFilter.java:116)
+app-1  | 2026-12-02T18:04:39.915603127Z 	at org.apache.catalina.core.ApplicationFilterChain.internalDoFilter(ApplicationFilterChain.java:175)
+app-1  | 2026-12-02T18:04:39.915604617Z 	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:150)
+app-1  | 2026-12-02T18:04:39.915605280Z 	at org.springframework.web.filter.RequestContextFilter.doFilterInternal(RequestContextFilter.java:100)
+app-1  | 2026-12-02T18:04:39.915605936Z 	at org.springframework.web.filter.OncePerRequestFilter.doFilter(OncePerRequestFilter.java:116)
+app-1  | 2026-12-02T18:04:39.915606568Z 	at org.apache.catalina.core.ApplicationFilterChain.internalDoFilter(ApplicationFilterChain.java:175)
+app-1  | 2026-12-02T18:04:39.915607187Z 	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:150)
+app-1  | 2026-12-02T18:04:39.915607935Z 	at org.springframework.web.filter.FormContentFilter.doFilterInternal(FormContentFilter.java:93)
+app-1  | 2026-12-02T18:04:39.915608580Z 	at org.springframework.web.filter.OncePerRequestFilter.doFilter(OncePerRequestFilter.java:116)
+app-1  | 2026-12-02T18:04:39.915609243Z 	at org.apache.catalina.core.ApplicationFilterChain.internalDoFilter(ApplicationFilterChain.java:175)
+app-1  | 2026-12-02T18:04:39.915610103Z 	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:150)
+app-1  | 2026-12-02T18:04:39.915610738Z 	at org.springframework.web.filter.ServerHttpObservationFilter.doFilterInternal(ServerHttpObservationFilter.java:109)
+app-1  | 2026-12-02T18:04:39.915611364Z 	at org.springframework.web.filter.OncePerRequestFilter.doFilter(OncePerRequestFilter.java:116)
+app-1  | 2026-12-02T18:04:39.915612007Z 	at org.apache.catalina.core.ApplicationFilterChain.internalDoFilter(ApplicationFilterChain.java:175)
+app-1  | 2026-12-02T18:04:39.915612618Z 	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:150)
+app-1  | 2026-12-02T18:04:39.915613239Z 	at org.springframework.web.filter.CharacterEncodingFilter.doFilterInternal(CharacterEncodingFilter.java:201)
+app-1  | 2026-12-02T18:04:39.915613865Z 	at org.springframework.web.filter.OncePerRequestFilter.doFilter(OncePerRequestFilter.java:116)
+app-1  | 2026-12-02T18:04:39.915614497Z 	at org.apache.catalina.core.ApplicationFilterChain.internalDoFilter(ApplicationFilterChain.java:175)
+app-1  | 2026-12-02T18:04:39.915615111Z 	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:150)
+app-1  | 2026-12-02T18:04:39.915615719Z 	at org.apache.catalina.core.StandardWrapperValve.invoke(StandardWrapperValve.java:167)
+app-1  | 2026-12-02T18:04:39.915616323Z 	at org.apache.catalina.core.StandardContextValve.invoke(StandardContextValve.java:90)
+app-1  | 2026-12-02T18:04:39.915616933Z 	at org.apache.catalina.authenticator.AuthenticatorBase.invoke(AuthenticatorBase.java:482)
+app-1  | 2026-12-02T18:04:39.915617558Z 	at org.apache.catalina.core.StandardHostValve.invoke(StandardHostValve.java:115)
+app-1  | 2026-12-02T18:04:39.915618172Z 	at org.apache.catalina.valves.ErrorReportValve.invoke(ErrorReportValve.java:93)
+app-1  | 2026-12-02T18:04:39.915618774Z 	at org.apache.catalina.core.StandardEngineValve.invoke(StandardEngineValve.java:74)
+app-1  | 2026-12-02T18:04:39.915619390Z 	at org.apache.catalina.connector.CoyoteAdapter.service(CoyoteAdapter.java:344)
+app-1  | 2026-12-02T18:04:39.915620845Z 	at org.apache.coyote.http11.Http11Processor.service(Http11Processor.java:391)
+app-1  | 2026-12-02T18:04:39.915621498Z 	at org.apache.coyote.AbstractProcessorLight.process(AbstractProcessorLight.java:63)
+app-1  | 2026-12-02T18:04:39.915622129Z 	at org.apache.coyote.AbstractProtocol$ConnectionHandler.process(AbstractProtocol.java:896)
+app-1  | 2026-12-02T18:04:39.915622855Z 	at org.apache.tomcat.util.net.NioEndpoint$SocketProcessor.doRun(NioEndpoint.java:1736)
+app-1  | 2026-12-02T18:04:39.915623477Z 	at org.apache.tomcat.util.net.SocketProcessorBase.run(SocketProcessorBase.java:52)
+app-1  | 2026-12-02T18:04:39.915624100Z 	at org.apache.tomcat.util.threads.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1191)
+app-1  | 2026-12-02T18:04:39.915624770Z 	at org.apache.tomcat.util.threads.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:659)
+app-1  | 2026-12-02T18:04:39.915625390Z 	at org.apache.tomcat.util.threads.TaskThread$WrappingRunnable.run(TaskThread.java:63)
+app-1  | 2026-12-02T18:04:39.915626028Z 	at java.base/java.lang.Thread.run(Unknown Source)
+app-1  | 2026-12-02T18:04:39.915898716Z FAULT_EXPERIMENT rollback-unavailable user=91002 order=2128188613344432128
+app-1  | 2026-12-02T18:04:39.916681457Z 2026-12-03 02:04:39.915 [http-nio-8081-exec-4] [ERROR] [87686a5b416b4fb8] c.e.v.s.VoucherOrderServiceImpl - MQ投递失败后，Redis回滚也异常，需要依赖定时对账修复，orderId=2128188613344432128, userId=91002, voucherId=8102
+app-1  | 2026-12-02T18:04:39.916689391Z org.springframework.data.redis.RedisConnectionFailureException: Fault experiment: Redis unavailable at rollback invocation
+app-1  | 2026-12-02T18:04:39.916690423Z 	at com.engine.voucher.Faults.beforeRollback(Faults.java:44)
+app-1  | 2026-12-02T18:04:39.916691264Z 	at com.engine.voucher.service.VoucherOrderServiceImpl.seckillByRedis(VoucherOrderServiceImpl.java:164)
+app-1  | 2026-12-02T18:04:39.916691988Z 	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)
+app-1  | 2026-12-02T18:04:39.916692618Z 	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(Unknown Source)
+app-1  | 2026-12-02T18:04:39.916693244Z 	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(Unknown Source)
+app-1  | 2026-12-02T18:04:39.916693870Z 	at java.base/java.lang.reflect.Method.invoke(Unknown Source)
+app-1  | 2026-12-02T18:04:39.916694511Z 	at org.springframework.aop.support.AopUtils.invokeJoinpointUsingReflection(AopUtils.java:354)
+app-1  | 2026-12-02T18:04:39.916695179Z 	at org.springframework.aop.framework.CglibAopProxy$DynamicAdvisedInterceptor.intercept(CglibAopProxy.java:716)
+app-1  | 2026-12-02T18:04:39.916695801Z 	at com.engine.voucher.service.VoucherOrderServiceImpl$$SpringCGLIB$$0.seckillByRedis(<generated>)
+app-1  | 2026-12-02T18:04:39.916696518Z 	at com.engine.voucher.controller.VoucherOrderController.seckill(VoucherOrderController.java:23)
+app-1  | 2026-12-02T18:04:39.916697175Z 	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)
+app-1  | 2026-12-02T18:04:39.916697797Z 	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(Unknown Source)
+app-1  | 2026-12-02T18:04:39.916703093Z 	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(Unknown Source)
+app-1  | 2026-12-02T18:04:39.916703812Z 	at java.base/java.lang.reflect.Method.invoke(Unknown Source)
+app-1  | 2026-12-02T18:04:39.916704445Z 	at org.springframework.web.method.support.InvocableHandlerMethod.doInvoke(InvocableHandlerMethod.java:255)
+app-1  | 2026-12-02T18:04:39.916705075Z 	at org.springframework.web.method.support.InvocableHandlerMethod.invokeForRequest(InvocableHandlerMethod.java:188)
+app-1  | 2026-12-02T18:04:39.916705744Z 	at org.springframework.web.servlet.mvc.method.annotation.ServletInvocableHandlerMethod.invokeAndHandle(ServletInvocableHandlerMethod.java:118)
+app-1  | 2026-12-02T18:04:39.916706632Z 	at org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerAdapter.invokeHandlerMethod(RequestMappingHandlerAdapter.java:926)
+app-1  | 2026-12-02T18:04:39.916707336Z 	at org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerAdapter.handleInternal(RequestMappingHandlerAdapter.java:831)
+app-1  | 2026-12-02T18:04:39.916707999Z 	at org.springframework.web.servlet.mvc.method.AbstractHandlerMethodAdapter.handle(AbstractHandlerMethodAdapter.java:87)
+app-1  | 2026-12-02T18:04:39.916708645Z 	at org.springframework.web.servlet.DispatcherServlet.doDispatch(DispatcherServlet.java:1089)
+app-1  | 2026-12-02T18:04:39.916709267Z 	at org.springframework.web.servlet.DispatcherServlet.doService(DispatcherServlet.java:979)
+app-1  | 2026-12-02T18:04:39.916709895Z 	at org.springframework.web.servlet.FrameworkServlet.processRequest(FrameworkServlet.java:1014)
+app-1  | 2026-12-02T18:04:39.916710521Z 	at org.springframework.web.servlet.FrameworkServlet.doPost(FrameworkServlet.java:914)
+app-1  | 2026-12-02T18:04:39.916711125Z 	at jakarta.servlet.http.HttpServlet.service(HttpServlet.java:590)
+app-1  | 2026-12-02T18:04:39.916711716Z 	at org.springframework.web.servlet.FrameworkServlet.service(FrameworkServlet.java:885)
+app-1  | 2026-12-02T18:04:39.916712331Z 	at jakarta.servlet.http.HttpServlet.service(HttpServlet.java:658)
+app-1  | 2026-12-02T18:04:39.916712945Z 	at org.apache.catalina.core.ApplicationFilterChain.internalDoFilter(ApplicationFilterChain.java:206)
+app-1  | 2026-12-02T18:04:39.916713577Z 	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:150)
+app-1  | 2026-12-02T18:04:39.916714239Z 	at org.apache.tomcat.websocket.server.WsFilter.doFilter(WsFilter.java:51)
+app-1  | 2026-12-02T18:04:39.916714857Z 	at org.apache.catalina.core.ApplicationFilterChain.internalDoFilter(ApplicationFilterChain.java:175)
+app-1  | 2026-12-02T18:04:39.916715482Z 	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:150)
+app-1  | 2026-12-02T18:04:39.916716095Z 	at com.engine.voucher.filter.TraceIdFilter.doFilterInternal(TraceIdFilter.java:29)
+app-1  | 2026-12-02T18:04:39.916716699Z 	at org.springframework.web.filter.OncePerRequestFilter.doFilter(OncePerRequestFilter.java:116)
+app-1  | 2026-12-02T18:04:39.916717320Z 	at org.apache.catalina.core.ApplicationFilterChain.internalDoFilter(ApplicationFilterChain.java:175)
+app-1  | 2026-12-02T18:04:39.916717957Z 	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:150)
+app-1  | 2026-12-02T18:04:39.916719566Z 	at org.springframework.web.filter.RequestContextFilter.doFilterInternal(RequestContextFilter.java:100)
+app-1  | 2026-12-02T18:04:39.916720228Z 	at org.springframework.web.filter.OncePerRequestFilter.doFilter(OncePerRequestFilter.java:116)
+app-1  | 2026-12-02T18:04:39.916720878Z 	at org.apache.catalina.core.ApplicationFilterChain.internalDoFilter(ApplicationFilterChain.java:175)
+app-1  | 2026-12-02T18:04:39.916721627Z 	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:150)
+app-1  | 2026-12-02T18:04:39.916722286Z 	at org.springframework.web.filter.FormContentFilter.doFilterInternal(FormContentFilter.java:93)
+app-1  | 2026-12-02T18:04:39.916722909Z 	at org.springframework.web.filter.OncePerRequestFilter.doFilter(OncePerRequestFilter.java:116)
+app-1  | 2026-12-02T18:04:39.916723556Z 	at org.apache.catalina.core.ApplicationFilterChain.internalDoFilter(ApplicationFilterChain.java:175)
+app-1  | 2026-12-02T18:04:39.916724175Z 	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:150)
+app-1  | 2026-12-02T18:04:39.916724807Z 	at org.springframework.web.filter.ServerHttpObservationFilter.doFilterInternal(ServerHttpObservationFilter.java:109)
+app-1  | 2026-12-02T18:04:39.916725438Z 	at org.springframework.web.filter.OncePerRequestFilter.doFilter(OncePerRequestFilter.java:116)
+app-1  | 2026-12-02T18:04:39.916726058Z 	at org.apache.catalina.core.ApplicationFilterChain.internalDoFilter(ApplicationFilterChain.java:175)
+app-1  | 2026-12-02T18:04:39.916726698Z 	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:150)
+app-1  | 2026-12-02T18:04:39.916727474Z 	at org.springframework.web.filter.CharacterEncodingFilter.doFilterInternal(CharacterEncodingFilter.java:201)
+app-1  | 2026-12-02T18:04:39.916728192Z 	at org.springframework.web.filter.OncePerRequestFilter.doFilter(OncePerRequestFilter.java:116)
+app-1  | 2026-12-02T18:04:39.916728822Z 	at org.apache.catalina.core.ApplicationFilterChain.internalDoFilter(ApplicationFilterChain.java:175)
+app-1  | 2026-12-02T18:04:39.916729447Z 	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:150)
+app-1  | 2026-12-02T18:04:39.916730064Z 	at org.apache.catalina.core.StandardWrapperValve.invoke(StandardWrapperValve.java:167)
+app-1  | 2026-12-02T18:04:39.916730695Z 	at org.apache.catalina.core.StandardContextValve.invoke(StandardContextValve.java:90)
+app-1  | 2026-12-02T18:04:39.916731299Z 	at org.apache.catalina.authenticator.AuthenticatorBase.invoke(AuthenticatorBase.java:482)
+app-1  | 2026-12-02T18:04:39.916731907Z 	at org.apache.catalina.core.StandardHostValve.invoke(StandardHostValve.java:115)
+app-1  | 2026-12-02T18:04:39.916732526Z 	at org.apache.catalina.valves.ErrorReportValve.invoke(ErrorReportValve.java:93)
+app-1  | 2026-12-02T18:04:39.916733137Z 	at org.apache.catalina.core.StandardEngineValve.invoke(StandardEngineValve.java:74)
+app-1  | 2026-12-02T18:04:39.916733767Z 	at org.apache.catalina.connector.CoyoteAdapter.service(CoyoteAdapter.java:344)
+app-1  | 2026-12-02T18:04:39.916734365Z 	at org.apache.coyote.http11.Http11Processor.service(Http11Processor.java:391)
+app-1  | 2026-12-02T18:04:39.916735786Z 	at org.apache.coyote.AbstractProcessorLight.process(AbstractProcessorLight.java:63)
+app-1  | 2026-12-02T18:04:39.916736575Z 	at org.apache.coyote.AbstractProtocol$ConnectionHandler.process(AbstractProtocol.java:896)
+app-1  | 2026-12-02T18:04:39.916737327Z 	at org.apache.tomcat.util.net.NioEndpoint$SocketProcessor.doRun(NioEndpoint.java:1736)
+app-1  | 2026-12-02T18:04:39.916737946Z 	at org.apache.tomcat.util.net.SocketProcessorBase.run(SocketProcessorBase.java:52)
+app-1  | 2026-12-02T18:04:39.916738559Z 	at org.apache.tomcat.util.threads.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1191)
+app-1  | 2026-12-02T18:04:39.916739189Z 	at org.apache.tomcat.util.threads.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:659)
+app-1  | 2026-12-02T18:04:39.916739794Z 	at org.apache.tomcat.util.threads.TaskThread$WrappingRunnable.run(TaskThread.java:63)
+app-1  | 2026-12-02T18:04:39.916740421Z 	at java.base/java.lang.Thread.run(Unknown Source)
+app-1  | 2026-12-02T18:04:41.873827986Z 2026-12-03 02:04:41.873 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-1] [INFO ] [2f89dab540d9466e] c.e.voucher.mq.OrderCreateConsumer - 异步下单落库成功，orderId=2128188621502353408
+app-1  | 2026-12-02T18:04:50.076420107Z FAULT_EXPERIMENT publish-attempt user=91003 order=2128188655983726592
+app-1  | 2026-12-02T18:04:50.077702325Z FAULT_EXPERIMENT delivery user=91003 order=2128188655983726592
+app-1  | 2026-12-02T18:04:50.081714659Z FAULT_EXPERIMENT broker-routed-then-exception user=91003 order=2128188655983726592
+app-1  | 2026-12-02T18:04:50.082447675Z 2026-12-03 02:04:50.081 [http-nio-8081-exec-7] [ERROR] [350b013f62834597] c.e.v.s.VoucherOrderServiceImpl - 抢券消息投递mq失败，准备回滚Redis库存，orderId=2128188655983726592
+app-1  | 2026-12-02T18:04:50.082456299Z java.lang.IllegalStateException: Fault experiment: caller lost publish result after routing
+app-1  | 2026-12-02T18:04:50.082457632Z 	at com.engine.voucher.Faults.afterPublish(Faults.java:63)
+app-1  | 2026-12-02T18:04:50.082458889Z 	at com.engine.voucher.service.VoucherOrderServiceImpl.seckillByRedis(VoucherOrderServiceImpl.java:158)
+app-1  | 2026-12-02T18:04:50.082459784Z 	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)
+app-1  | 2026-12-02T18:04:50.082460662Z 	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(Unknown Source)
+app-1  | 2026-12-02T18:04:50.082461540Z 	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(Unknown Source)
+app-1  | 2026-12-02T18:04:50.082462454Z 	at java.base/java.lang.reflect.Method.invoke(Unknown Source)
+app-1  | 2026-12-02T18:04:50.082463295Z 	at org.springframework.aop.support.AopUtils.invokeJoinpointUsingReflection(AopUtils.java:354)
+app-1  | 2026-12-02T18:04:50.082464140Z 	at org.springframework.aop.framework.CglibAopProxy$DynamicAdvisedInterceptor.intercept(CglibAopProxy.java:716)
+app-1  | 2026-12-02T18:04:50.082465013Z 	at com.engine.voucher.service.VoucherOrderServiceImpl$$SpringCGLIB$$0.seckillByRedis(<generated>)
+app-1  | 2026-12-02T18:04:50.082465940Z 	at com.engine.voucher.controller.VoucherOrderController.seckill(VoucherOrderController.java:23)
+app-1  | 2026-12-02T18:04:50.082466812Z 	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)
+app-1  | 2026-12-02T18:04:50.082473155Z 	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(Unknown Source)
+app-1  | 2026-12-02T18:04:50.082473812Z 	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(Unknown Source)
+app-1  | 2026-12-02T18:04:50.082474461Z 	at java.base/java.lang.reflect.Method.invoke(Unknown Source)
+app-1  | 2026-12-02T18:04:50.082475081Z 	at org.springframework.web.method.support.InvocableHandlerMethod.doInvoke(InvocableHandlerMethod.java:255)
+app-1  | 2026-12-02T18:04:50.082475733Z 	at org.springframework.web.method.support.InvocableHandlerMethod.invokeForRequest(InvocableHandlerMethod.java:188)
+app-1  | 2026-12-02T18:04:50.082476400Z 	at org.springframework.web.servlet.mvc.method.annotation.ServletInvocableHandlerMethod.invokeAndHandle(ServletInvocableHandlerMethod.java:118)
+app-1  | 2026-12-02T18:04:50.082477167Z 	at org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerAdapter.invokeHandlerMethod(RequestMappingHandlerAdapter.java:926)
+app-1  | 2026-12-02T18:04:50.082478097Z 	at org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerAdapter.handleInternal(RequestMappingHandlerAdapter.java:831)
+app-1  | 2026-12-02T18:04:50.082478777Z 	at org.springframework.web.servlet.mvc.method.AbstractHandlerMethodAdapter.handle(AbstractHandlerMethodAdapter.java:87)
+app-1  | 2026-12-02T18:04:50.082479430Z 	at org.springframework.web.servlet.DispatcherServlet.doDispatch(DispatcherServlet.java:1089)
+app-1  | 2026-12-02T18:04:50.082480074Z 	at org.springframework.web.servlet.DispatcherServlet.doService(DispatcherServlet.java:979)
+app-1  | 2026-12-02T18:04:50.082480693Z 	at org.springframework.web.servlet.FrameworkServlet.processRequest(FrameworkServlet.java:1014)
+app-1  | 2026-12-02T18:04:50.082481304Z 	at org.springframework.web.servlet.FrameworkServlet.doPost(FrameworkServlet.java:914)
+app-1  | 2026-12-02T18:04:50.082481925Z 	at jakarta.servlet.http.HttpServlet.service(HttpServlet.java:590)
+app-1  | 2026-12-02T18:04:50.082482521Z 	at org.springframework.web.servlet.FrameworkServlet.service(FrameworkServlet.java:885)
+app-1  | 2026-12-02T18:04:50.082483133Z 	at jakarta.servlet.http.HttpServlet.service(HttpServlet.java:658)
+app-1  | 2026-12-02T18:04:50.082483754Z 	at org.apache.catalina.core.ApplicationFilterChain.internalDoFilter(ApplicationFilterChain.java:206)
+app-1  | 2026-12-02T18:04:50.082484374Z 	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:150)
+app-1  | 2026-12-02T18:04:50.082485004Z 	at org.apache.tomcat.websocket.server.WsFilter.doFilter(WsFilter.java:51)
+app-1  | 2026-12-02T18:04:50.082485647Z 	at org.apache.catalina.core.ApplicationFilterChain.internalDoFilter(ApplicationFilterChain.java:175)
+app-1  | 2026-12-02T18:04:50.082486303Z 	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:150)
+app-1  | 2026-12-02T18:04:50.082486911Z 	at com.engine.voucher.filter.TraceIdFilter.doFilterInternal(TraceIdFilter.java:29)
+app-1  | 2026-12-02T18:04:50.082487520Z 	at org.springframework.web.filter.OncePerRequestFilter.doFilter(OncePerRequestFilter.java:116)
+app-1  | 2026-12-02T18:04:50.082489533Z 	at org.apache.catalina.core.ApplicationFilterChain.internalDoFilter(ApplicationFilterChain.java:175)
+app-1  | 2026-12-02T18:04:50.082490207Z 	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:150)
+app-1  | 2026-12-02T18:04:50.082490849Z 	at org.springframework.web.filter.RequestContextFilter.doFilterInternal(RequestContextFilter.java:100)
+app-1  | 2026-12-02T18:04:50.082491496Z 	at org.springframework.web.filter.OncePerRequestFilter.doFilter(OncePerRequestFilter.java:116)
+app-1  | 2026-12-02T18:04:50.082492138Z 	at org.apache.catalina.core.ApplicationFilterChain.internalDoFilter(ApplicationFilterChain.java:175)
+app-1  | 2026-12-02T18:04:50.082492758Z 	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:150)
+app-1  | 2026-12-02T18:04:50.082493570Z 	at org.springframework.web.filter.FormContentFilter.doFilterInternal(FormContentFilter.java:93)
+app-1  | 2026-12-02T18:04:50.082494226Z 	at org.springframework.web.filter.OncePerRequestFilter.doFilter(OncePerRequestFilter.java:116)
+app-1  | 2026-12-02T18:04:50.082494871Z 	at org.apache.catalina.core.ApplicationFilterChain.internalDoFilter(ApplicationFilterChain.java:175)
+app-1  | 2026-12-02T18:04:50.082495493Z 	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:150)
+app-1  | 2026-12-02T18:04:50.082496133Z 	at org.springframework.web.filter.ServerHttpObservationFilter.doFilterInternal(ServerHttpObservationFilter.java:109)
+app-1  | 2026-12-02T18:04:50.082496763Z 	at org.springframework.web.filter.OncePerRequestFilter.doFilter(OncePerRequestFilter.java:116)
+app-1  | 2026-12-02T18:04:50.082497389Z 	at org.apache.catalina.core.ApplicationFilterChain.internalDoFilter(ApplicationFilterChain.java:175)
+app-1  | 2026-12-02T18:04:50.082498042Z 	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:150)
+app-1  | 2026-12-02T18:04:50.082498669Z 	at org.springframework.web.filter.CharacterEncodingFilter.doFilterInternal(CharacterEncodingFilter.java:201)
+app-1  | 2026-12-02T18:04:50.082499290Z 	at org.springframework.web.filter.OncePerRequestFilter.doFilter(OncePerRequestFilter.java:116)
+app-1  | 2026-12-02T18:04:50.082499928Z 	at org.apache.catalina.core.ApplicationFilterChain.internalDoFilter(ApplicationFilterChain.java:175)
+app-1  | 2026-12-02T18:04:50.082500553Z 	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:150)
+app-1  | 2026-12-02T18:04:50.082501176Z 	at org.apache.catalina.core.StandardWrapperValve.invoke(StandardWrapperValve.java:167)
+app-1  | 2026-12-02T18:04:50.082501797Z 	at org.apache.catalina.core.StandardContextValve.invoke(StandardContextValve.java:90)
+app-1  | 2026-12-02T18:04:50.082502410Z 	at org.apache.catalina.authenticator.AuthenticatorBase.invoke(AuthenticatorBase.java:482)
+app-1  | 2026-12-02T18:04:50.082503034Z 	at org.apache.catalina.core.StandardHostValve.invoke(StandardHostValve.java:115)
+app-1  | 2026-12-02T18:04:50.082503650Z 	at org.apache.catalina.valves.ErrorReportValve.invoke(ErrorReportValve.java:93)
+app-1  | 2026-12-02T18:04:50.082504273Z 	at org.apache.catalina.core.StandardEngineValve.invoke(StandardEngineValve.java:74)
+app-1  | 2026-12-02T18:04:50.082506015Z 	at org.apache.catalina.connector.CoyoteAdapter.service(CoyoteAdapter.java:344)
+app-1  | 2026-12-02T18:04:50.082506680Z 	at org.apache.coyote.http11.Http11Processor.service(Http11Processor.java:391)
+app-1  | 2026-12-02T18:04:50.082507414Z 	at org.apache.coyote.AbstractProcessorLight.process(AbstractProcessorLight.java:63)
+app-1  | 2026-12-02T18:04:50.082508131Z 	at org.apache.coyote.AbstractProtocol$ConnectionHandler.process(AbstractProtocol.java:896)
+app-1  | 2026-12-02T18:04:50.082508870Z 	at org.apache.tomcat.util.net.NioEndpoint$SocketProcessor.doRun(NioEndpoint.java:1736)
+app-1  | 2026-12-02T18:04:50.082509532Z 	at org.apache.tomcat.util.net.SocketProcessorBase.run(SocketProcessorBase.java:52)
+app-1  | 2026-12-02T18:04:50.082510144Z 	at org.apache.tomcat.util.threads.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1191)
+app-1  | 2026-12-02T18:04:50.082510758Z 	at org.apache.tomcat.util.threads.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:659)
+app-1  | 2026-12-02T18:04:50.082511369Z 	at org.apache.tomcat.util.threads.TaskThread$WrappingRunnable.run(TaskThread.java:63)
+app-1  | 2026-12-02T18:04:50.082511997Z 	at java.base/java.lang.Thread.run(Unknown Source)
+app-1  | 2026-12-02T18:04:50.090019961Z 2026-12-03 02:04:50.089 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-1] [INFO ] [350b013f62834597] c.e.voucher.mq.OrderCreateConsumer - 异步下单落库成功，orderId=2128188655983726592
+app-1  | 2026-12-02T18:04:52.069880098Z 2026-12-03 02:04:52.069 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-1] [INFO ] [c3471f20477b4dc7] c.e.voucher.mq.OrderCreateConsumer - 异步下单落库成功，orderId=2128188664275865600
+app-1  | 2026-12-02T18:04:52.398184986Z 2026-12-03 02:04:52.397 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-1] [WARN ] [a0eed4cf157743df] c.e.voucher.mq.OrderCreateConsumer - 异步下单异常，进入5秒延迟重试队列，orderId=2128188665676763136
+app-1  | 2026-12-02T18:04:52.398199435Z com.engine.voucher.service.StockBucketService$StockExhaustedException: 数据库库存扣减失败，库存不足
+app-1  | 2026-12-02T18:04:52.398200558Z 	at com.engine.voucher.service.StockBucketService.deduct(StockBucketService.java:56)
+app-1  | 2026-12-02T18:04:52.398201402Z 	at com.engine.voucher.mq.OrderCreateConsumer.lambda$handleOrderCreate$0(OrderCreateConsumer.java:132)
+app-1  | 2026-12-02T18:04:52.398202084Z 	at com.engine.voucher.service.StockBucketService.lambda$execute$0(StockBucketService.java:38)
+app-1  | 2026-12-02T18:04:52.398202729Z 	at org.springframework.transaction.support.TransactionTemplate.execute(TransactionTemplate.java:140)
+app-1  | 2026-12-02T18:04:52.398203375Z 	at com.engine.voucher.service.StockBucketService.execute(StockBucketService.java:38)
+app-1  | 2026-12-02T18:04:52.398203997Z 	at com.engine.voucher.mq.OrderCreateConsumer.handleOrderCreate(OrderCreateConsumer.java:97)
+app-1  | 2026-12-02T18:04:52.398204626Z 	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)
+app-1  | 2026-12-02T18:04:52.398205233Z 	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(Unknown Source)
+app-1  | 2026-12-02T18:04:52.398205862Z 	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(Unknown Source)
+app-1  | 2026-12-02T18:04:52.398211723Z 	at java.base/java.lang.reflect.Method.invoke(Unknown Source)
+app-1  | 2026-12-02T18:04:52.398212410Z 	at org.springframework.messaging.handler.invocation.InvocableHandlerMethod.doInvoke(InvocableHandlerMethod.java:169)
+app-1  | 2026-12-02T18:04:52.398213124Z 	at org.springframework.amqp.rabbit.listener.adapter.KotlinAwareInvocableHandlerMethod.doInvoke(KotlinAwareInvocableHandlerMethod.java:45)
+app-1  | 2026-12-02T18:04:52.398213833Z 	at org.springframework.messaging.handler.invocation.InvocableHandlerMethod.invoke(InvocableHandlerMethod.java:119)
+app-1  | 2026-12-02T18:04:52.398214495Z 	at org.springframework.amqp.rabbit.listener.adapter.HandlerAdapter.invoke(HandlerAdapter.java:75)
+app-1  | 2026-12-02T18:04:52.398215154Z 	at org.springframework.amqp.rabbit.listener.adapter.MessagingMessageListenerAdapter.invokeHandler(MessagingMessageListenerAdapter.java:278)
+app-1  | 2026-12-02T18:04:52.398215829Z 	at org.springframework.amqp.rabbit.listener.adapter.MessagingMessageListenerAdapter.invokeHandlerAndProcessResult(MessagingMessageListenerAdapter.java:225)
+app-1  | 2026-12-02T18:04:52.398216983Z 	at org.springframework.amqp.rabbit.listener.adapter.MessagingMessageListenerAdapter.onMessage(MessagingMessageListenerAdapter.java:149)
+app-1  | 2026-12-02T18:04:52.398217671Z 	at org.springframework.amqp.rabbit.listener.AbstractMessageListenerContainer.doInvokeListener(AbstractMessageListenerContainer.java:1682)
+app-1  | 2026-12-02T18:04:52.398218339Z 	at org.springframework.amqp.rabbit.listener.AbstractMessageListenerContainer.actualInvokeListener(AbstractMessageListenerContainer.java:1604)
+app-1  | 2026-12-02T18:04:52.398219008Z 	at org.springframework.amqp.rabbit.listener.AbstractMessageListenerContainer.invokeListener(AbstractMessageListenerContainer.java:1592)
+app-1  | 2026-12-02T18:04:52.398219681Z 	at org.springframework.amqp.rabbit.listener.AbstractMessageListenerContainer.doExecuteListener(AbstractMessageListenerContainer.java:1583)
+app-1  | 2026-12-02T18:04:52.398220345Z 	at org.springframework.amqp.rabbit.listener.AbstractMessageListenerContainer.executeListenerAndHandleException(AbstractMessageListenerContainer.java:1528)
+app-1  | 2026-12-02T18:04:52.398221016Z 	at org.springframework.amqp.rabbit.listener.AbstractMessageListenerContainer.lambda$executeListener$8(AbstractMessageListenerContainer.java:1506)
+app-1  | 2026-12-02T18:04:52.398221686Z 	at io.micrometer.observation.Observation.observe(Observation.java:499)
+app-1  | 2026-12-02T18:04:52.398222312Z 	at org.springframework.amqp.rabbit.listener.AbstractMessageListenerContainer.executeListener(AbstractMessageListenerContainer.java:1506)
+app-1  | 2026-12-02T18:04:52.398222969Z 	at org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer.doReceiveAndExecute(SimpleMessageListenerContainer.java:1082)
+app-1  | 2026-12-02T18:04:52.398223624Z 	at org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer.receiveAndExecute(SimpleMessageListenerContainer.java:1018)
+app-1  | 2026-12-02T18:04:52.398224385Z 	at org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer$AsyncMessageProcessingConsumer.mainLoop(SimpleMessageListenerContainer.java:1420)
+app-1  | 2026-12-02T18:04:52.398225049Z 	at org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer$AsyncMessageProcessingConsumer.run(SimpleMessageListenerContainer.java:1322)
+app-1  | 2026-12-02T18:04:52.398226568Z 	at java.base/java.lang.Thread.run(Unknown Source)
+app-1  | 2026-12-02T18:04:52.730916235Z FAULT_EXPERIMENT publish-attempt user=91004 order=2128188667115409408
+app-1  | 2026-12-02T18:04:52.732040392Z FAULT_EXPERIMENT delivery user=91004 order=2128188667115409408
+app-1  | 2026-12-02T18:04:52.734889889Z FAULT_EXPERIMENT observer-confirm-suppressed user=91004 order=2128188667115409408
+app-1  | 2026-12-02T18:05:06.134790122Z 2026-12-03 02:05:06.134 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-1] [INFO ] [b9433bd0ab9943cb] c.e.voucher.mq.OrderCreateConsumer - 异步下单落库成功，orderId=2128188667115409408
+app-1  | 2026-12-02T18:05:06.156147224Z 2026-12-03 02:05:06.155 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-1] [INFO ] [7f89ad06e53e4b6c] c.e.voucher.mq.OrderCreateConsumer - 异步下单落库成功，orderId=2128188671238410240
+app-1  | 2026-12-02T18:05:06.173820914Z 2026-12-03 02:05:06.173 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-1] [INFO ] [0e5d239e934642a8] c.e.voucher.mq.OrderCreateConsumer - 异步下单落库成功，orderId=2128188672769331200
+app-1  | 2026-12-02T18:05:06.198679761Z 2026-12-03 02:05:06.198 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-1] [INFO ] [a26c58dbab2749cc] c.e.voucher.mq.OrderCreateConsumer - 异步下单落库成功，orderId=2128188674279280640
+app-1  | 2026-12-02T18:05:06.213857734Z 2026-12-03 02:05:06.212 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-1] [WARN ] [a0eed4cf157743df] c.e.voucher.mq.OrderCreateConsumer - 异步下单再次异常，进入30秒延迟重试队列，orderId=2128188665676763136
+app-1  | 2026-12-02T18:05:06.213884777Z com.engine.voucher.service.StockBucketService$StockExhaustedException: 数据库库存扣减失败，库存不足
+app-1  | 2026-12-02T18:05:06.213887166Z 	at com.engine.voucher.service.StockBucketService.deduct(StockBucketService.java:56)
+app-1  | 2026-12-02T18:05:06.213889046Z 	at com.engine.voucher.mq.OrderCreateConsumer.lambda$handleOrderCreate$0(OrderCreateConsumer.java:132)
+app-1  | 2026-12-02T18:05:06.213890413Z 	at com.engine.voucher.service.StockBucketService.lambda$execute$0(StockBucketService.java:38)
+app-1  | 2026-12-02T18:05:06.213891679Z 	at org.springframework.transaction.support.TransactionTemplate.execute(TransactionTemplate.java:140)
+app-1  | 2026-12-02T18:05:06.213892970Z 	at com.engine.voucher.service.StockBucketService.execute(StockBucketService.java:38)
+app-1  | 2026-12-02T18:05:06.213894230Z 	at com.engine.voucher.mq.OrderCreateConsumer.handleOrderCreate(OrderCreateConsumer.java:97)
+app-1  | 2026-12-02T18:05:06.213895438Z 	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)
+app-1  | 2026-12-02T18:05:06.213896922Z 	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(Unknown Source)
+app-1  | 2026-12-02T18:05:06.213898137Z 	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(Unknown Source)
+app-1  | 2026-12-02T18:05:06.213899368Z 	at java.base/java.lang.reflect.Method.invoke(Unknown Source)
+app-1  | 2026-12-02T18:05:06.213900613Z 	at org.springframework.messaging.handler.invocation.InvocableHandlerMethod.doInvoke(InvocableHandlerMethod.java:169)
+app-1  | 2026-12-02T18:05:06.213914238Z 	at org.springframework.amqp.rabbit.listener.adapter.KotlinAwareInvocableHandlerMethod.doInvoke(KotlinAwareInvocableHandlerMethod.java:45)
+app-1  | 2026-12-02T18:05:06.213916038Z 	at org.springframework.messaging.handler.invocation.InvocableHandlerMethod.invoke(InvocableHandlerMethod.java:119)
+app-1  | 2026-12-02T18:05:06.213917332Z 	at org.springframework.amqp.rabbit.listener.adapter.HandlerAdapter.invoke(HandlerAdapter.java:75)
+app-1  | 2026-12-02T18:05:06.213918640Z 	at org.springframework.amqp.rabbit.listener.adapter.MessagingMessageListenerAdapter.invokeHandler(MessagingMessageListenerAdapter.java:278)
+app-1  | 2026-12-02T18:05:06.213919920Z 	at org.springframework.amqp.rabbit.listener.adapter.MessagingMessageListenerAdapter.invokeHandlerAndProcessResult(MessagingMessageListenerAdapter.java:225)
+app-1  | 2026-12-02T18:05:06.213921539Z 	at org.springframework.amqp.rabbit.listener.adapter.MessagingMessageListenerAdapter.onMessage(MessagingMessageListenerAdapter.java:149)
+app-1  | 2026-12-02T18:05:06.213922876Z 	at org.springframework.amqp.rabbit.listener.AbstractMessageListenerContainer.doInvokeListener(AbstractMessageListenerContainer.java:1682)
+app-1  | 2026-12-02T18:05:06.213924199Z 	at org.springframework.amqp.rabbit.listener.AbstractMessageListenerContainer.actualInvokeListener(AbstractMessageListenerContainer.java:1604)
+app-1  | 2026-12-02T18:05:06.213925460Z 	at org.springframework.amqp.rabbit.listener.AbstractMessageListenerContainer.invokeListener(AbstractMessageListenerContainer.java:1592)
+app-1  | 2026-12-02T18:05:06.213926717Z 	at org.springframework.amqp.rabbit.listener.AbstractMessageListenerContainer.doExecuteListener(AbstractMessageListenerContainer.java:1583)
+app-1  | 2026-12-02T18:05:06.213927969Z 	at org.springframework.amqp.rabbit.listener.AbstractMessageListenerContainer.executeListenerAndHandleException(AbstractMessageListenerContainer.java:1528)
+app-1  | 2026-12-02T18:05:06.213929228Z 	at org.springframework.amqp.rabbit.listener.AbstractMessageListenerContainer.lambda$executeListener$8(AbstractMessageListenerContainer.java:1506)
+app-1  | 2026-12-02T18:05:06.213930499Z 	at io.micrometer.observation.Observation.observe(Observation.java:499)
+app-1  | 2026-12-02T18:05:06.213931649Z 	at org.springframework.amqp.rabbit.listener.AbstractMessageListenerContainer.executeListener(AbstractMessageListenerContainer.java:1506)
+app-1  | 2026-12-02T18:05:06.213932900Z 	at org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer.doReceiveAndExecute(SimpleMessageListenerContainer.java:1082)
+app-1  | 2026-12-02T18:05:06.213934163Z 	at org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer.receiveAndExecute(SimpleMessageListenerContainer.java:1018)
+app-1  | 2026-12-02T18:05:06.213935406Z 	at org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer$AsyncMessageProcessingConsumer.mainLoop(SimpleMessageListenerContainer.java:1420)
+app-1  | 2026-12-02T18:05:06.213936730Z 	at org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer$AsyncMessageProcessingConsumer.run(SimpleMessageListenerContainer.java:1322)
+app-1  | 2026-12-02T18:05:06.213938032Z 	at java.base/java.lang.Thread.run(Unknown Source)
+app-1  | 2026-12-02T18:05:06.291753782Z 2026-12-03 02:05:06.291 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-1] [INFO ] [c6d333df0c944499] c.e.voucher.mq.OrderCreateConsumer - 异步下单落库成功，orderId=2128188723906285568

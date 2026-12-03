@@ -1,0 +1,18 @@
+services:
+  mysql:
+    ports: !reset []
+  redis:
+    ports: !reset []
+  rabbitmq:
+    ports: !reset []
+  probe:
+    image: python:3.12-slim
+    entrypoint: [sleep, infinity]
+    init: true
+  app:
+    ports: !reset []
+    environment:
+      SECKILL_RATE_LIMIT_ENABLED: "false"
+      SECKILL_ORDER_CONSUMER_CONCURRENCY: "1"
+    volumes:
+      - ${FAULT_CONTROL:?Provide a writable directory for fault controls}:/faults:ro

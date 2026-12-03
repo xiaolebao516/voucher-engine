@@ -1,0 +1,112 @@
+app-1  | 2026-12-02T18:09:20.970255691Z Picked up JAVA_TOOL_OPTIONS: -Xms512m -Xmx512m -XX:ActiveProcessorCount=4
+app-1  | 2026-12-02T18:09:21.910622691Z
+app-1  | 2026-12-02T18:09:21.910638040Z   .   ____          _            __ _ _
+app-1  | 2026-12-02T18:09:21.910639080Z  /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+app-1  | 2026-12-02T18:09:21.910639910Z ( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+app-1  | 2026-12-02T18:09:21.910640617Z  \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+app-1  | 2026-12-02T18:09:21.910641284Z   '  |____| .__|_| |_|_| |_\__, | / / / /
+app-1  | 2026-12-02T18:09:21.910641941Z  =========|_|==============|___/=/_/_/_/
+app-1  | 2026-12-02T18:09:21.913205987Z  :: Spring Boot ::                (v3.2.5)
+app-1  | 2026-12-02T18:09:21.913213296Z
+app-1  | 2026-12-02T18:09:22.063282672Z 2026-12-03 02:09:22.060 [main] [INFO ] [NO_TRACE] c.e.voucher.VoucherEngineApplication - Starting VoucherEngineApplication v1.0.0 using Java 17.0.21.1 with PID 1 (/lab/app.jar started by root in /)
+app-1  | 2026-12-02T18:09:22.063784899Z 2026-12-03 02:09:22.063 [main] [INFO ] [NO_TRACE] c.e.voucher.VoucherEngineApplication - No active profile set, falling back to 1 default profile: "default"
+app-1  | 2026-12-02T18:09:23.350011987Z 2026-12-03 02:09:23.349 [main] [INFO ] [NO_TRACE] o.s.d.r.c.RepositoryConfigurationDelegate - Multiple Spring Data modules found, entering strict repository configuration mode
+app-1  | 2026-12-02T18:09:23.354490433Z 2026-12-03 02:09:23.354 [main] [INFO ] [NO_TRACE] o.s.d.r.c.RepositoryConfigurationDelegate - Bootstrapping Spring Data Redis repositories in DEFAULT mode.
+app-1  | 2026-12-02T18:09:23.390817013Z 2026-12-03 02:09:23.390 [main] [INFO ] [NO_TRACE] o.s.d.r.c.RepositoryConfigurationDelegate - Finished Spring Data repository scanning in 20 ms. Found 0 Redis repository interfaces.
+app-1  | 2026-12-02T18:09:24.210330512Z 2026-12-03 02:09:24.210 [main] [INFO ] [NO_TRACE] o.s.b.w.e.tomcat.TomcatWebServer - Tomcat initialized with port 8081 (http)
+app-1  | 2026-12-02T18:09:24.220135831Z 2026-12-03 02:09:24.219 [main] [INFO ] [NO_TRACE] o.a.catalina.core.StandardService - Starting service [Tomcat]
+app-1  | 2026-12-02T18:09:24.220166208Z 2026-12-03 02:09:24.220 [main] [INFO ] [NO_TRACE] o.a.catalina.core.StandardEngine - Starting Servlet engine: [Apache Tomcat/10.1.20]
+app-1  | 2026-12-02T18:09:24.252636565Z 2026-12-03 02:09:24.252 [main] [INFO ] [NO_TRACE] o.a.c.c.C.[Tomcat].[localhost].[/] - Initializing Spring embedded WebApplicationContext
+app-1  | 2026-12-02T18:09:24.253191172Z 2026-12-03 02:09:24.253 [main] [INFO ] [NO_TRACE] o.s.b.w.s.c.ServletWebServerApplicationContext - Root WebApplicationContext: initialization completed in 2076 ms
+app-1  | 2026-12-02T18:09:24.751954014Z  _ _   |_  _ _|_. ___ _ |    _
+app-1  | 2026-12-02T18:09:24.751980872Z | | |\/|_)(_| | |_\  |_)||_|_\
+app-1  | 2026-12-02T18:09:24.751983130Z      /               |
+app-1  | 2026-12-02T18:09:24.752505749Z                         3.5.7
+app-1  | 2026-12-02T18:09:25.076539143Z 2026-12-03 02:09:25.074 [main] [INFO ] [NO_TRACE] org.redisson.Version - Redisson 3.27.2
+app-1  | 2026-12-02T18:09:25.428893420Z 2026-12-03 02:09:25.428 [redisson-netty-1-5] [INFO ] [NO_TRACE] o.r.connection.ConnectionsHolder - 1 connections initialized for redis/172.23.0.2:6379
+app-1  | 2026-12-02T18:09:25.470653279Z 2026-12-03 02:09:25.470 [redisson-netty-1-20] [INFO ] [NO_TRACE] o.r.connection.ConnectionsHolder - 24 connections initialized for redis/172.23.0.2:6379
+app-1  | 2026-12-02T18:09:26.312386400Z 2026-12-03 02:09:26.312 [main] [INFO ] [NO_TRACE] o.s.b.a.e.web.EndpointLinksResolver - Exposing 1 endpoint(s) beneath base path '/actuator'
+app-1  | 2026-12-02T18:09:26.398561641Z 2026-12-03 02:09:26.398 [main] [INFO ] [NO_TRACE] o.s.b.w.e.tomcat.TomcatWebServer - Tomcat started on port 8081 (http) with context path ''
+app-1  | 2026-12-02T18:09:26.400895977Z 2026-12-03 02:09:26.400 [main] [INFO ] [NO_TRACE] o.s.a.r.c.CachingConnectionFactory - Attempting to connect to: [rabbitmq:5672]
+app-1  | 2026-12-02T18:09:26.516846682Z 2026-12-03 02:09:26.516 [main] [INFO ] [NO_TRACE] o.s.a.r.c.CachingConnectionFactory - Created new connection: rabbitConnectionFactory#cec590c:0/SimpleConnection@578c99ac [delegate=amqp://lab@172.23.0.4:5672/, localPort=50412]
+app-1  | 2026-12-02T18:09:26.704784162Z 2026-12-03 02:09:26.704 [main] [INFO ] [NO_TRACE] c.e.voucher.VoucherEngineApplication - Started VoucherEngineApplication in 5.137 seconds (process running for 5.734)
+app-1  | 2026-12-02T18:09:26.725796019Z 2026-12-03 02:09:26.725 [http-nio-8081-exec-1] [INFO ] [NO_TRACE] o.a.c.c.C.[Tomcat].[localhost].[/] - Initializing Spring DispatcherServlet 'dispatcherServlet'
+app-1  | 2026-12-02T18:09:26.725855027Z 2026-12-03 02:09:26.725 [http-nio-8081-exec-1] [INFO ] [NO_TRACE] o.s.web.servlet.DispatcherServlet - Initializing Servlet 'dispatcherServlet'
+app-1  | 2026-12-02T18:09:26.731082633Z 2026-12-03 02:09:26.730 [http-nio-8081-exec-1] [INFO ] [NO_TRACE] o.s.web.servlet.DispatcherServlet - Completed initialization in 2 ms
+app-1  | 2026-12-02T18:09:26.816014780Z 2026-12-03 02:09:26.815 [scheduling-3] [INFO ] [NO_TRACE] com.zaxxer.hikari.HikariDataSource - HikariPool-1 - Starting...
+app-1  | 2026-12-02T18:09:27.054706192Z 2026-12-03 02:09:27.054 [scheduling-3] [INFO ] [NO_TRACE] com.zaxxer.hikari.pool.HikariPool - HikariPool-1 - Added connection com.mysql.cj.jdbc.ConnectionImpl@550989b7
+app-1  | 2026-12-02T18:09:27.058188053Z 2026-12-03 02:09:27.057 [scheduling-3] [INFO ] [NO_TRACE] com.zaxxer.hikari.HikariDataSource - HikariPool-1 - Start completed.
+app-1  | 2026-12-02T18:09:35.120746033Z FAULT_EXPERIMENT after-reserve-halt user=91001 order=0
+app-1  | 2026-12-02T18:09:38.161319972Z Picked up JAVA_TOOL_OPTIONS: -Xms512m -Xmx512m -XX:ActiveProcessorCount=4
+app-1  | 2026-12-02T18:09:39.248694645Z
+app-1  | 2026-12-02T18:09:39.248716204Z   .   ____          _            __ _ _
+app-1  | 2026-12-02T18:09:39.248717442Z  /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+app-1  | 2026-12-02T18:09:39.248718519Z ( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+app-1  | 2026-12-02T18:09:39.248719495Z  \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+app-1  | 2026-12-02T18:09:39.248720422Z   '  |____| .__|_| |_|_| |_\__, | / / / /
+app-1  | 2026-12-02T18:09:39.248721351Z  =========|_|==============|___/=/_/_/_/
+app-1  | 2026-12-02T18:09:39.251495084Z  :: Spring Boot ::                (v3.2.5)
+app-1  | 2026-12-02T18:09:39.251520051Z
+app-1  | 2026-12-02T18:09:39.426301296Z 2026-12-03 02:09:39.423 [main] [INFO ] [NO_TRACE] c.e.voucher.VoucherEngineApplication - Starting VoucherEngineApplication v1.0.0 using Java 17.0.21.1 with PID 1 (/lab/app.jar started by root in /)
+app-1  | 2026-12-02T18:09:39.427104432Z 2026-12-03 02:09:39.426 [main] [INFO ] [NO_TRACE] c.e.voucher.VoucherEngineApplication - No active profile set, falling back to 1 default profile: "default"
+app-1  | 2026-12-02T18:09:40.635059760Z 2026-12-03 02:09:40.634 [main] [INFO ] [NO_TRACE] o.s.d.r.c.RepositoryConfigurationDelegate - Multiple Spring Data modules found, entering strict repository configuration mode
+app-1  | 2026-12-02T18:09:40.638959555Z 2026-12-03 02:09:40.638 [main] [INFO ] [NO_TRACE] o.s.d.r.c.RepositoryConfigurationDelegate - Bootstrapping Spring Data Redis repositories in DEFAULT mode.
+app-1  | 2026-12-02T18:09:40.682374422Z 2026-12-03 02:09:40.682 [main] [INFO ] [NO_TRACE] o.s.d.r.c.RepositoryConfigurationDelegate - Finished Spring Data repository scanning in 24 ms. Found 0 Redis repository interfaces.
+app-1  | 2026-12-02T18:09:41.595928110Z 2026-12-03 02:09:41.595 [main] [INFO ] [NO_TRACE] o.s.b.w.e.tomcat.TomcatWebServer - Tomcat initialized with port 8081 (http)
+app-1  | 2026-12-02T18:09:41.607356399Z 2026-12-03 02:09:41.607 [main] [INFO ] [NO_TRACE] o.a.catalina.core.StandardService - Starting service [Tomcat]
+app-1  | 2026-12-02T18:09:41.607379823Z 2026-12-03 02:09:41.607 [main] [INFO ] [NO_TRACE] o.a.catalina.core.StandardEngine - Starting Servlet engine: [Apache Tomcat/10.1.20]
+app-1  | 2026-12-02T18:09:41.646498120Z 2026-12-03 02:09:41.646 [main] [INFO ] [NO_TRACE] o.a.c.c.C.[Tomcat].[localhost].[/] - Initializing Spring embedded WebApplicationContext
+app-1  | 2026-12-02T18:09:41.647119698Z 2026-12-03 02:09:41.646 [main] [INFO ] [NO_TRACE] o.s.b.w.s.c.ServletWebServerApplicationContext - Root WebApplicationContext: initialization completed in 2119 ms
+app-1  | 2026-12-02T18:09:42.232556893Z  _ _   |_  _ _|_. ___ _ |    _
+app-1  | 2026-12-02T18:09:42.232579817Z | | |\/|_)(_| | |_\  |_)||_|_\
+app-1  | 2026-12-02T18:09:42.232581330Z      /               |
+app-1  | 2026-12-02T18:09:42.233003114Z                         3.5.7
+app-1  | 2026-12-02T18:09:42.660170801Z 2026-12-03 02:09:42.657 [main] [INFO ] [NO_TRACE] org.redisson.Version - Redisson 3.27.2
+app-1  | 2026-12-02T18:09:43.118889143Z 2026-12-03 02:09:43.118 [redisson-netty-1-5] [INFO ] [NO_TRACE] o.r.connection.ConnectionsHolder - 1 connections initialized for redis/172.23.0.2:6379
+app-1  | 2026-12-02T18:09:43.168454563Z 2026-12-03 02:09:43.168 [redisson-netty-1-20] [INFO ] [NO_TRACE] o.r.connection.ConnectionsHolder - 24 connections initialized for redis/172.23.0.2:6379
+app-1  | 2026-12-02T18:09:44.025939914Z 2026-12-03 02:09:44.025 [main] [INFO ] [NO_TRACE] o.s.b.a.e.web.EndpointLinksResolver - Exposing 1 endpoint(s) beneath base path '/actuator'
+app-1  | 2026-12-02T18:09:44.114276317Z 2026-12-03 02:09:44.114 [main] [INFO ] [NO_TRACE] o.s.b.w.e.tomcat.TomcatWebServer - Tomcat started on port 8081 (http) with context path ''
+app-1  | 2026-12-02T18:09:44.117317885Z 2026-12-03 02:09:44.117 [main] [INFO ] [NO_TRACE] o.s.a.r.c.CachingConnectionFactory - Attempting to connect to: [rabbitmq:5672]
+app-1  | 2026-12-02T18:09:44.234848671Z 2026-12-03 02:09:44.234 [main] [INFO ] [NO_TRACE] o.s.a.r.c.CachingConnectionFactory - Created new connection: rabbitConnectionFactory#1570cad0:0/SimpleConnection@3d1c8f35 [delegate=amqp://lab@172.23.0.4:5672/, localPort=42068]
+app-1  | 2026-12-02T18:09:44.314147926Z 2026-12-03 02:09:44.313 [main] [INFO ] [NO_TRACE] c.e.voucher.VoucherEngineApplication - Started VoucherEngineApplication in 5.501 seconds (process running for 6.152)
+app-1  | 2026-12-02T18:09:44.393188016Z 2026-12-03 02:09:44.392 [scheduling-3] [INFO ] [NO_TRACE] com.zaxxer.hikari.HikariDataSource - HikariPool-1 - Starting...
+app-1  | 2026-12-02T18:09:44.584728283Z FAULT_EXPERIMENT publish-attempt user=91001 order=2128189851528392704
+app-1  | 2026-12-02T18:09:44.629761808Z FAULT_EXPERIMENT delivery user=91001 order=2128189851528392704
+app-1  | 2026-12-02T18:09:44.632618592Z 2026-12-03 02:09:44.632 [http-nio-8081-exec-1] [INFO ] [NO_TRACE] o.a.c.c.C.[Tomcat].[localhost].[/] - Initializing Spring DispatcherServlet 'dispatcherServlet'
+app-1  | 2026-12-02T18:09:44.632657923Z 2026-12-03 02:09:44.632 [http-nio-8081-exec-1] [INFO ] [NO_TRACE] o.s.web.servlet.DispatcherServlet - Initializing Servlet 'dispatcherServlet'
+app-1  | 2026-12-02T18:09:44.634310044Z 2026-12-03 02:09:44.634 [http-nio-8081-exec-1] [INFO ] [NO_TRACE] o.s.web.servlet.DispatcherServlet - Completed initialization in 2 ms
+app-1  | 2026-12-02T18:09:44.734602084Z 2026-12-03 02:09:44.734 [scheduling-3] [INFO ] [NO_TRACE] com.zaxxer.hikari.pool.HikariPool - HikariPool-1 - Added connection com.mysql.cj.jdbc.ConnectionImpl@60c47e6e
+app-1  | 2026-12-02T18:09:44.738758561Z 2026-12-03 02:09:44.738 [scheduling-3] [INFO ] [NO_TRACE] com.zaxxer.hikari.HikariDataSource - HikariPool-1 - Start completed.
+app-1  | 2026-12-02T18:09:45.681798616Z 2026-12-03 02:09:45.681 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-1] [INFO ] [6d23493ec3fb4b77] c.e.voucher.mq.OrderCreateConsumer - 异步下单落库成功，orderId=2128189851528392704
+app-1  | 2026-12-02T18:09:52.841208670Z 2026-12-03 02:09:52.840 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-1] [INFO ] [c120e465ca574d3d] c.e.voucher.mq.OrderCreateConsumer - 异步下单落库成功，orderId=2128189925775581184
+app-1  | 2026-12-02T18:09:53.195253666Z FAULT_EXPERIMENT publish-attempt user=91002 order=2128189927348445184
+app-1  | 2026-12-02T18:09:53.196103483Z FAULT_EXPERIMENT before-publish-failed user=91002 order=2128189927348445184
+app-1  | 2026-12-02T18:09:53.196311571Z 2026-12-03 02:09:53.196 [initial-order-direct] [WARN ] [NO_TRACE] c.e.v.service.InitialOrderPublisher - 初始订单发送结果未确认: java.lang.IllegalStateException: Fault experiment: publish unavailable
+app-1  | 2026-12-02T18:09:54.910770131Z 2026-12-03 02:09:54.910 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-1] [INFO ] [65cb43bcfdbe4aae] c.e.voucher.mq.OrderCreateConsumer - 异步下单落库成功，orderId=2128189934432624640
+app-1  | 2026-12-02T18:09:58.396926950Z FAULT_EXPERIMENT publish-attempt user=91002 order=2128189927348445184
+app-1  | 2026-12-02T18:09:58.399058940Z FAULT_EXPERIMENT delivery user=91002 order=2128189927348445184
+app-1  | 2026-12-02T18:09:58.415496802Z 2026-12-03 02:09:58.415 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-1] [INFO ] [859f6acf57924be5] c.e.voucher.mq.OrderCreateConsumer - 异步下单落库成功，orderId=2128189927348445184
+app-1  | 2026-12-02T18:10:00.183281546Z FAULT_EXPERIMENT publish-attempt user=91003 order=2128189956658241536
+app-1  | 2026-12-02T18:10:00.184384967Z FAULT_EXPERIMENT delivery user=91003 order=2128189956658241536
+app-1  | 2026-12-02T18:10:00.188252743Z FAULT_EXPERIMENT broker-routed-then-exception user=91003 order=2128189956658241536
+app-1  | 2026-12-02T18:10:00.188395296Z 2026-12-03 02:10:00.188 [initial-order-direct] [WARN ] [NO_TRACE] c.e.v.service.InitialOrderPublisher - 初始订单发送结果未确认: java.lang.IllegalStateException: Fault experiment: caller lost publish result after routing
+app-1  | 2026-12-02T18:10:00.200184665Z 2026-12-03 02:10:00.199 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-1] [INFO ] [6f27401f07b3466d] c.e.voucher.mq.OrderCreateConsumer - 异步下单落库成功，orderId=2128189956658241536
+app-1  | 2026-12-02T18:10:02.189959969Z 2026-12-03 02:10:02.189 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-1] [INFO ] [ba81a2b36abc48d0] c.e.voucher.mq.OrderCreateConsumer - 异步下单落库成功，orderId=2128189965021683712
+app-1  | 2026-12-02T18:10:02.865253494Z FAULT_EXPERIMENT publish-attempt user=91004 order=2128189967911559168
+app-1  | 2026-12-02T18:10:02.866525275Z FAULT_EXPERIMENT delivery user=91004 order=2128189967911559168
+app-1  | 2026-12-02T18:10:02.872255776Z FAULT_EXPERIMENT observer-confirm-suppressed user=91004 order=2128189967911559168
+app-1  | 2026-12-02T18:10:05.190468753Z FAULT_EXPERIMENT publish-attempt user=91003 order=2128189956658241536
+app-1  | 2026-12-02T18:10:07.953476858Z FAULT_EXPERIMENT publish-attempt user=91004 order=2128189967911559168
+app-1  | 2026-12-02T18:10:07.958699799Z FAULT_EXPERIMENT observer-confirm-suppressed user=91004 order=2128189967911559168
+app-1  | 2026-12-02T18:10:09.675098625Z 2026-12-03 02:10:09.674 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-1] [INFO ] [4616efe151484805] c.e.voucher.mq.OrderCreateConsumer - 异步下单落库成功，orderId=2128189967911559168
+app-1  | 2026-12-02T18:10:09.694671594Z 2026-12-03 02:10:09.694 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-1] [INFO ] [ff50ae2fd0364384] c.e.voucher.mq.OrderCreateConsumer - 异步下单落库成功，orderId=2128189971975839744
+app-1  | 2026-12-02T18:10:09.712567907Z 2026-12-03 02:10:09.712 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-1] [INFO ] [72e11d12a79446cc] c.e.voucher.mq.OrderCreateConsumer - 异步下单落库成功，orderId=2128189973401903104
+app-1  | 2026-12-02T18:10:09.733325575Z 2026-12-03 02:10:09.733 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-1] [INFO ] [3f21131935664c46] c.e.voucher.mq.OrderCreateConsumer - 异步下单落库成功，orderId=2128189974874103808
+app-1  | 2026-12-02T18:10:09.733615214Z FAULT_EXPERIMENT delivery user=91003 order=2128189956658241536
+app-1  | 2026-12-02T18:10:09.820605304Z 2026-12-03 02:10:09.820 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-1] [WARN ] [6f27401f07b3466d] c.e.voucher.mq.OrderCreateConsumer - 检测到重复消费消息，直接幂等跳过，orderId=2128189956658241536
+app-1  | 2026-12-02T18:10:09.820854248Z FAULT_EXPERIMENT delivery user=91004 order=2128189967911559168
+app-1  | 2026-12-02T18:10:09.823063343Z 2026-12-03 02:10:09.822 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-1] [WARN ] [4616efe151484805] c.e.voucher.mq.OrderCreateConsumer - 检测到重复消费消息，直接幂等跳过，orderId=2128189967911559168
+app-1  | 2026-12-02T18:10:09.836482270Z 2026-12-03 02:10:09.836 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-1] [INFO ] [0685e7393a1c4130] c.e.voucher.mq.OrderCreateConsumer - 异步下单落库成功，orderId=2128189997015834624
+app-1  | 2026-12-02T18:10:12.983541386Z FAULT_EXPERIMENT publish-attempt user=91004 order=2128189967911559168
+app-1  | 2026-12-02T18:10:12.986833820Z FAULT_EXPERIMENT delivery user=91004 order=2128189967911559168
+app-1  | 2026-12-02T18:10:12.994446095Z 2026-12-03 02:10:12.994 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-1] [WARN ] [4616efe151484805] c.e.voucher.mq.OrderCreateConsumer - 检测到重复消费消息，直接幂等跳过，orderId=2128189967911559168
