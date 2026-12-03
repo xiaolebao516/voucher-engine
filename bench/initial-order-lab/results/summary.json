@@ -1,0 +1,1332 @@
+{
+  "normal": {
+    "rounds": {
+      "A1": {
+        "revision": "86dbf35e314dcd4e128261acd76de47263ad03f4",
+        "offered": 3000,
+        "accepted": 2970,
+        "committed": 2970,
+        "commit_tps_window": 146.9,
+        "commit_tps_through_drain": 147.919,
+        "http_p99_ms": 2.186,
+        "arrival_lag_p99_ms": 1.165,
+        "commit_observed_p99_ms": 287.679,
+        "after_http_commit_observed_p99_ms": 286.491,
+        "create_ready_max": 0,
+        "create_unacked_max": 5,
+        "dlq_ready_max": 0,
+        "pending_max": 0,
+        "invariants_ok": true,
+        "http_outcomes": {
+          "accepted": 2970,
+          "\u6bcf\u4eba\u9650\u9886\u4e00\u5f20\uff0c\u8bf7\u52ff\u91cd\u590d\u62a2\u8d2d": 30
+        },
+        "admission_by_dispatch_second": {
+          "0": {
+            "accepted": 148,
+            "order_clock_offset_ms": 0.0
+          },
+          "1": {
+            "accepted": 149,
+            "order_clock_offset_ms": 0.0
+          },
+          "2": {
+            "accepted": 148,
+            "order_clock_offset_ms": 0.1
+          },
+          "3": {
+            "accepted": 149,
+            "order_clock_offset_ms": -0.1
+          },
+          "4": {
+            "accepted": 148,
+            "order_clock_offset_ms": -0.1
+          },
+          "5": {
+            "accepted": 149,
+            "order_clock_offset_ms": -0.2
+          },
+          "6": {
+            "accepted": 148,
+            "order_clock_offset_ms": -0.2
+          },
+          "7": {
+            "accepted": 149,
+            "order_clock_offset_ms": -0.3
+          },
+          "8": {
+            "accepted": 148,
+            "order_clock_offset_ms": -0.3
+          },
+          "9": {
+            "accepted": 149,
+            "order_clock_offset_ms": -0.1
+          },
+          "10": {
+            "accepted": 148,
+            "order_clock_offset_ms": -0.3
+          },
+          "11": {
+            "accepted": 149,
+            "order_clock_offset_ms": -0.2
+          },
+          "12": {
+            "accepted": 148,
+            "order_clock_offset_ms": -0.1
+          },
+          "13": {
+            "accepted": 149,
+            "order_clock_offset_ms": -0.2
+          },
+          "14": {
+            "accepted": 148,
+            "order_clock_offset_ms": -0.3
+          },
+          "15": {
+            "accepted": 149,
+            "order_clock_offset_ms": -0.2
+          },
+          "16": {
+            "accepted": 148,
+            "order_clock_offset_ms": -0.3
+          },
+          "17": {
+            "accepted": 149,
+            "order_clock_offset_ms": -0.3
+          },
+          "18": {
+            "accepted": 148,
+            "order_clock_offset_ms": -0.3
+          },
+          "19": {
+            "accepted": 149,
+            "order_clock_offset_ms": -0.2
+          }
+        },
+        "resources": {
+          "app": {
+            "samples": 5,
+            "cpu_percent_mean": 67.21,
+            "cpu_percent_max": 91.98,
+            "memory_mib_max": 650.6
+          },
+          "mysql": {
+            "samples": 5,
+            "cpu_percent_mean": 27.4,
+            "cpu_percent_max": 31.36,
+            "memory_mib_max": 446.4
+          },
+          "rabbitmq": {
+            "samples": 5,
+            "cpu_percent_mean": 114.02,
+            "cpu_percent_max": 475.77,
+            "memory_mib_max": 223.2
+          },
+          "redis": {
+            "samples": 5,
+            "cpu_percent_mean": 3.38,
+            "cpu_percent_max": 4.55,
+            "memory_mib_max": 5.07
+          }
+        }
+      },
+      "B1": {
+        "revision": "e01b20c1ea1c260bfdf850d19329cf3c57835d2e",
+        "offered": 3000,
+        "accepted": 2970,
+        "committed": 2970,
+        "commit_tps_window": 147.35,
+        "commit_tps_through_drain": 147.431,
+        "http_p99_ms": 1.97,
+        "arrival_lag_p99_ms": 1.186,
+        "commit_observed_p99_ms": 289.052,
+        "after_http_commit_observed_p99_ms": 288.007,
+        "create_ready_max": 0,
+        "create_unacked_max": 13,
+        "dlq_ready_max": 0,
+        "pending_max": 2,
+        "invariants_ok": true,
+        "http_outcomes": {
+          "accepted": 2970,
+          "\u6bcf\u4eba\u9650\u9886\u4e00\u5f20\uff0c\u8bf7\u52ff\u91cd\u590d\u62a2\u8d2d": 30
+        },
+        "admission_by_dispatch_second": {
+          "0": {
+            "accepted": 148,
+            "order_clock_offset_ms": 0.0
+          },
+          "1": {
+            "accepted": 149,
+            "order_clock_offset_ms": 0.0
+          },
+          "2": {
+            "accepted": 148,
+            "order_clock_offset_ms": 0.0
+          },
+          "3": {
+            "accepted": 149,
+            "order_clock_offset_ms": -0.1
+          },
+          "4": {
+            "accepted": 148,
+            "order_clock_offset_ms": -0.2
+          },
+          "5": {
+            "accepted": 149,
+            "order_clock_offset_ms": -0.0
+          },
+          "6": {
+            "accepted": 148,
+            "order_clock_offset_ms": -0.1
+          },
+          "7": {
+            "accepted": 149,
+            "order_clock_offset_ms": -0.1
+          },
+          "8": {
+            "accepted": 148,
+            "order_clock_offset_ms": -0.1
+          },
+          "9": {
+            "accepted": 149,
+            "order_clock_offset_ms": -0.1
+          },
+          "10": {
+            "accepted": 148,
+            "order_clock_offset_ms": -0.2
+          },
+          "11": {
+            "accepted": 149,
+            "order_clock_offset_ms": -0.2
+          },
+          "12": {
+            "accepted": 148,
+            "order_clock_offset_ms": -0.1
+          },
+          "13": {
+            "accepted": 149,
+            "order_clock_offset_ms": -0.2
+          },
+          "14": {
+            "accepted": 148,
+            "order_clock_offset_ms": -0.2
+          },
+          "15": {
+            "accepted": 149,
+            "order_clock_offset_ms": -0.2
+          },
+          "16": {
+            "accepted": 148,
+            "order_clock_offset_ms": -0.2
+          },
+          "17": {
+            "accepted": 149,
+            "order_clock_offset_ms": 1940.0
+          },
+          "18": {
+            "accepted": 148,
+            "order_clock_offset_ms": 1940.2
+          },
+          "19": {
+            "accepted": 149,
+            "order_clock_offset_ms": 1940.2
+          }
+        },
+        "resources": {
+          "app": {
+            "samples": 5,
+            "cpu_percent_mean": 58.73,
+            "cpu_percent_max": 82.13,
+            "memory_mib_max": 667.4
+          },
+          "mysql": {
+            "samples": 5,
+            "cpu_percent_mean": 27.2,
+            "cpu_percent_max": 29.67,
+            "memory_mib_max": 459.6
+          },
+          "rabbitmq": {
+            "samples": 5,
+            "cpu_percent_mean": 188.56,
+            "cpu_percent_max": 474.85,
+            "memory_mib_max": 191.4
+          },
+          "redis": {
+            "samples": 5,
+            "cpu_percent_mean": 4.23,
+            "cpu_percent_max": 5.55,
+            "memory_mib_max": 5.53
+          }
+        }
+      },
+      "B2": {
+        "revision": "e01b20c1ea1c260bfdf850d19329cf3c57835d2e",
+        "offered": 3000,
+        "accepted": 2970,
+        "committed": 2970,
+        "commit_tps_window": 147.75,
+        "commit_tps_through_drain": 146.986,
+        "http_p99_ms": 2.193,
+        "arrival_lag_p99_ms": 1.175,
+        "commit_observed_p99_ms": 291.556,
+        "after_http_commit_observed_p99_ms": 290.508,
+        "create_ready_max": 0,
+        "create_unacked_max": 5,
+        "dlq_ready_max": 0,
+        "pending_max": 3,
+        "invariants_ok": true,
+        "http_outcomes": {
+          "accepted": 2970,
+          "\u6bcf\u4eba\u9650\u9886\u4e00\u5f20\uff0c\u8bf7\u52ff\u91cd\u590d\u62a2\u8d2d": 30
+        },
+        "admission_by_dispatch_second": {
+          "0": {
+            "accepted": 148,
+            "order_clock_offset_ms": 0.0
+          },
+          "1": {
+            "accepted": 149,
+            "order_clock_offset_ms": -0.1
+          },
+          "2": {
+            "accepted": 148,
+            "order_clock_offset_ms": -0.0
+          },
+          "3": {
+            "accepted": 149,
+            "order_clock_offset_ms": -0.2
+          },
+          "4": {
+            "accepted": 148,
+            "order_clock_offset_ms": -0.2
+          },
+          "5": {
+            "accepted": 149,
+            "order_clock_offset_ms": -0.2
+          },
+          "6": {
+            "accepted": 148,
+            "order_clock_offset_ms": -0.2
+          },
+          "7": {
+            "accepted": 149,
+            "order_clock_offset_ms": -0.2
+          },
+          "8": {
+            "accepted": 148,
+            "order_clock_offset_ms": -0.3
+          },
+          "9": {
+            "accepted": 149,
+            "order_clock_offset_ms": -0.1
+          },
+          "10": {
+            "accepted": 148,
+            "order_clock_offset_ms": -0.4
+          },
+          "11": {
+            "accepted": 149,
+            "order_clock_offset_ms": -0.1
+          },
+          "12": {
+            "accepted": 148,
+            "order_clock_offset_ms": 1948.9
+          },
+          "13": {
+            "accepted": 149,
+            "order_clock_offset_ms": 1948.6
+          },
+          "14": {
+            "accepted": 148,
+            "order_clock_offset_ms": 1948.6
+          },
+          "15": {
+            "accepted": 149,
+            "order_clock_offset_ms": 1948.7
+          },
+          "16": {
+            "accepted": 148,
+            "order_clock_offset_ms": 1948.6
+          },
+          "17": {
+            "accepted": 149,
+            "order_clock_offset_ms": 1948.7
+          },
+          "18": {
+            "accepted": 148,
+            "order_clock_offset_ms": 1948.7
+          },
+          "19": {
+            "accepted": 149,
+            "order_clock_offset_ms": 1948.7
+          }
+        },
+        "resources": {
+          "app": {
+            "samples": 5,
+            "cpu_percent_mean": 60.61,
+            "cpu_percent_max": 81.83,
+            "memory_mib_max": 668.7
+          },
+          "mysql": {
+            "samples": 5,
+            "cpu_percent_mean": 27.99,
+            "cpu_percent_max": 31.47,
+            "memory_mib_max": 463.1
+          },
+          "rabbitmq": {
+            "samples": 5,
+            "cpu_percent_mean": 199.48,
+            "cpu_percent_max": 512.23,
+            "memory_mib_max": 263.5
+          },
+          "redis": {
+            "samples": 5,
+            "cpu_percent_mean": 3.88,
+            "cpu_percent_max": 5.84,
+            "memory_mib_max": 6.33
+          }
+        }
+      },
+      "A2": {
+        "revision": "86dbf35e314dcd4e128261acd76de47263ad03f4",
+        "offered": 3000,
+        "accepted": 2970,
+        "committed": 2970,
+        "commit_tps_window": 148.2,
+        "commit_tps_through_drain": 146.629,
+        "http_p99_ms": 2.167,
+        "arrival_lag_p99_ms": 1.158,
+        "commit_observed_p99_ms": 294.523,
+        "after_http_commit_observed_p99_ms": 293.328,
+        "create_ready_max": 0,
+        "create_unacked_max": 5,
+        "dlq_ready_max": 0,
+        "pending_max": 0,
+        "invariants_ok": true,
+        "http_outcomes": {
+          "accepted": 2970,
+          "\u6bcf\u4eba\u9650\u9886\u4e00\u5f20\uff0c\u8bf7\u52ff\u91cd\u590d\u62a2\u8d2d": 30
+        },
+        "admission_by_dispatch_second": {
+          "0": {
+            "accepted": 148,
+            "order_clock_offset_ms": 0.0
+          },
+          "1": {
+            "accepted": 149,
+            "order_clock_offset_ms": -0.1
+          },
+          "2": {
+            "accepted": 148,
+            "order_clock_offset_ms": -0.1
+          },
+          "3": {
+            "accepted": 149,
+            "order_clock_offset_ms": -0.1
+          },
+          "4": {
+            "accepted": 148,
+            "order_clock_offset_ms": 833.9
+          },
+          "5": {
+            "accepted": 149,
+            "order_clock_offset_ms": 1967.7
+          },
+          "6": {
+            "accepted": 148,
+            "order_clock_offset_ms": 1967.7
+          },
+          "7": {
+            "accepted": 149,
+            "order_clock_offset_ms": 1967.7
+          },
+          "8": {
+            "accepted": 148,
+            "order_clock_offset_ms": 1967.7
+          },
+          "9": {
+            "accepted": 149,
+            "order_clock_offset_ms": 1967.6
+          },
+          "10": {
+            "accepted": 148,
+            "order_clock_offset_ms": 1967.7
+          },
+          "11": {
+            "accepted": 149,
+            "order_clock_offset_ms": 1967.6
+          },
+          "12": {
+            "accepted": 148,
+            "order_clock_offset_ms": 1967.6
+          },
+          "13": {
+            "accepted": 149,
+            "order_clock_offset_ms": 1967.5
+          },
+          "14": {
+            "accepted": 148,
+            "order_clock_offset_ms": 1967.6
+          },
+          "15": {
+            "accepted": 149,
+            "order_clock_offset_ms": 1967.5
+          },
+          "16": {
+            "accepted": 148,
+            "order_clock_offset_ms": 1967.6
+          },
+          "17": {
+            "accepted": 149,
+            "order_clock_offset_ms": 1967.6
+          },
+          "18": {
+            "accepted": 148,
+            "order_clock_offset_ms": 1967.5
+          },
+          "19": {
+            "accepted": 149,
+            "order_clock_offset_ms": 1967.5
+          }
+        },
+        "resources": {
+          "app": {
+            "samples": 5,
+            "cpu_percent_mean": 76.08,
+            "cpu_percent_max": 101.98,
+            "memory_mib_max": 632.2
+          },
+          "mysql": {
+            "samples": 5,
+            "cpu_percent_mean": 30.42,
+            "cpu_percent_max": 34.61,
+            "memory_mib_max": 471.1
+          },
+          "rabbitmq": {
+            "samples": 5,
+            "cpu_percent_mean": 198.24,
+            "cpu_percent_max": 506.71,
+            "memory_mib_max": 194.5
+          },
+          "redis": {
+            "samples": 5,
+            "cpu_percent_mean": 3.05,
+            "cpu_percent_max": 4.34,
+            "memory_mib_max": 6.55
+          }
+        }
+      }
+    },
+    "candidate_sensitivity": {
+      "revision": "e01b20c1ea1c260bfdf850d19329cf3c57835d2e",
+      "offered": 3000,
+      "accepted": 2970,
+      "committed": 2970,
+      "commit_tps_window": 146.55,
+      "commit_tps_through_drain": 148.204,
+      "http_p99_ms": 2.232,
+      "arrival_lag_p99_ms": 1.223,
+      "commit_observed_p99_ms": 294.95,
+      "after_http_commit_observed_p99_ms": 293.844,
+      "create_ready_max": 0,
+      "create_unacked_max": 5,
+      "dlq_ready_max": 0,
+      "pending_max": 3,
+      "invariants_ok": true,
+      "http_outcomes": {
+        "accepted": 2970,
+        "\u6bcf\u4eba\u9650\u9886\u4e00\u5f20\uff0c\u8bf7\u52ff\u91cd\u590d\u62a2\u8d2d": 30
+      },
+      "admission_by_dispatch_second": {
+        "0": {
+          "accepted": 148,
+          "order_clock_offset_ms": 0.0
+        },
+        "1": {
+          "accepted": 149,
+          "order_clock_offset_ms": -0.1
+        },
+        "2": {
+          "accepted": 148,
+          "order_clock_offset_ms": 0.0
+        },
+        "3": {
+          "accepted": 149,
+          "order_clock_offset_ms": 0.0
+        },
+        "4": {
+          "accepted": 148,
+          "order_clock_offset_ms": -0.2
+        },
+        "5": {
+          "accepted": 149,
+          "order_clock_offset_ms": -0.3
+        },
+        "6": {
+          "accepted": 148,
+          "order_clock_offset_ms": -0.3
+        },
+        "7": {
+          "accepted": 149,
+          "order_clock_offset_ms": -0.4
+        },
+        "8": {
+          "accepted": 148,
+          "order_clock_offset_ms": -0.4
+        },
+        "9": {
+          "accepted": 149,
+          "order_clock_offset_ms": -0.3
+        },
+        "10": {
+          "accepted": 148,
+          "order_clock_offset_ms": -0.4
+        },
+        "11": {
+          "accepted": 149,
+          "order_clock_offset_ms": -0.4
+        },
+        "12": {
+          "accepted": 148,
+          "order_clock_offset_ms": -0.4
+        },
+        "13": {
+          "accepted": 149,
+          "order_clock_offset_ms": -0.2
+        },
+        "14": {
+          "accepted": 148,
+          "order_clock_offset_ms": -0.4
+        },
+        "15": {
+          "accepted": 149,
+          "order_clock_offset_ms": -0.3
+        },
+        "16": {
+          "accepted": 148,
+          "order_clock_offset_ms": -0.3
+        },
+        "17": {
+          "accepted": 149,
+          "order_clock_offset_ms": -0.2
+        },
+        "18": {
+          "accepted": 148,
+          "order_clock_offset_ms": 2562.0
+        },
+        "19": {
+          "accepted": 149,
+          "order_clock_offset_ms": 2562.1
+        }
+      },
+      "resources": {
+        "app": {
+          "samples": 5,
+          "cpu_percent_mean": 66.04,
+          "cpu_percent_max": 99.6,
+          "memory_mib_max": 662.3
+        },
+        "mysql": {
+          "samples": 5,
+          "cpu_percent_mean": 32.3,
+          "cpu_percent_max": 37.64,
+          "memory_mib_max": 493.8
+        },
+        "rabbitmq": {
+          "samples": 5,
+          "cpu_percent_mean": 153.67,
+          "cpu_percent_max": 500.09,
+          "memory_mib_max": 261.7
+        },
+        "redis": {
+          "samples": 5,
+          "cpu_percent_mean": 4.53,
+          "cpu_percent_max": 6.9,
+          "memory_mib_max": 7.66
+        }
+      }
+    },
+    "mean_window_tps_delta_percent": 0.0,
+    "within_ten_percent": true,
+    "mean_through_drain_tps_delta_percent": -0.04,
+    "candidate_accepted_p99_below_100ms": true
+  },
+  "peak": {
+    "rounds": {
+      "A1": {
+        "revision": "86dbf35e314dcd4e128261acd76de47263ad03f4",
+        "offered": 20000,
+        "accepted": 3796,
+        "committed": 3796,
+        "commit_tps_window": 188.4,
+        "commit_tps_through_drain": 188.073,
+        "http_p99_ms": 2.106,
+        "arrival_lag_p99_ms": 1.528,
+        "commit_observed_p99_ms": 1286.254,
+        "after_http_commit_observed_p99_ms": 1285.522,
+        "create_ready_max": 0,
+        "create_unacked_max": 172,
+        "dlq_ready_max": 0,
+        "pending_max": 0,
+        "invariants_ok": true,
+        "http_outcomes": {
+          "accepted": 3796,
+          "\u6bcf\u4eba\u9650\u9886\u4e00\u5f20\uff0c\u8bf7\u52ff\u91cd\u590d\u62a2\u8d2d": 3,
+          "429": 16201
+        },
+        "admission_by_dispatch_second": {
+          "0": {
+            "accepted": 375,
+            "order_clock_offset_ms": 0.0
+          },
+          "1": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.1
+          },
+          "2": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.1
+          },
+          "3": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.1
+          },
+          "4": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.1
+          },
+          "5": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.0
+          },
+          "6": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.0
+          },
+          "7": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.0
+          },
+          "8": {
+            "accepted": 180,
+            "order_clock_offset_ms": -0.0
+          },
+          "9": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.0
+          },
+          "10": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.1
+          },
+          "11": {
+            "accepted": 180,
+            "order_clock_offset_ms": -0.0
+          },
+          "12": {
+            "accepted": 180,
+            "order_clock_offset_ms": -0.0
+          },
+          "13": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.0
+          },
+          "14": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.1
+          },
+          "15": {
+            "accepted": 180,
+            "order_clock_offset_ms": -0.0
+          },
+          "16": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.0
+          },
+          "17": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.0
+          },
+          "18": {
+            "accepted": 180,
+            "order_clock_offset_ms": -0.0
+          },
+          "19": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.0
+          },
+          "20": {
+            "accepted": 1,
+            "order_clock_offset_ms": 0.1
+          }
+        },
+        "resources": {
+          "app": {
+            "samples": 4,
+            "cpu_percent_mean": 76.47,
+            "cpu_percent_max": 103.67,
+            "memory_mib_max": 686.3
+          },
+          "mysql": {
+            "samples": 4,
+            "cpu_percent_mean": 33.46,
+            "cpu_percent_max": 35.61,
+            "memory_mib_max": 454.8
+          },
+          "rabbitmq": {
+            "samples": 4,
+            "cpu_percent_mean": 176.28,
+            "cpu_percent_max": 474.35,
+            "memory_mib_max": 257.9
+          },
+          "redis": {
+            "samples": 4,
+            "cpu_percent_mean": 8.87,
+            "cpu_percent_max": 9.95,
+            "memory_mib_max": 6.33
+          }
+        }
+      },
+      "B1": {
+        "revision": "e01b20c1ea1c260bfdf850d19329cf3c57835d2e",
+        "offered": 20000,
+        "accepted": 3796,
+        "committed": 3796,
+        "commit_tps_window": 189.25,
+        "commit_tps_through_drain": 187.342,
+        "http_p99_ms": 2.555,
+        "arrival_lag_p99_ms": 1.716,
+        "commit_observed_p99_ms": 1310.957,
+        "after_http_commit_observed_p99_ms": 1310.319,
+        "create_ready_max": 0,
+        "create_unacked_max": 185,
+        "dlq_ready_max": 0,
+        "pending_max": 17,
+        "invariants_ok": true,
+        "http_outcomes": {
+          "accepted": 3796,
+          "\u6bcf\u4eba\u9650\u9886\u4e00\u5f20\uff0c\u8bf7\u52ff\u91cd\u590d\u62a2\u8d2d": 3,
+          "429": 16201
+        },
+        "admission_by_dispatch_second": {
+          "0": {
+            "accepted": 376,
+            "order_clock_offset_ms": 0.0
+          },
+          "1": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.0
+          },
+          "2": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.0
+          },
+          "3": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.1
+          },
+          "4": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.1
+          },
+          "5": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.0
+          },
+          "6": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.1
+          },
+          "7": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.1
+          },
+          "8": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.1
+          },
+          "9": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.1
+          },
+          "10": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.1
+          },
+          "11": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.1
+          },
+          "12": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.1
+          },
+          "13": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.1
+          },
+          "14": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.1
+          },
+          "15": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.1
+          },
+          "16": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.1
+          },
+          "17": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.1
+          },
+          "18": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.1
+          },
+          "19": {
+            "accepted": 179,
+            "order_clock_offset_ms": 0.1
+          },
+          "20": {
+            "accepted": 1,
+            "order_clock_offset_ms": -0.1
+          }
+        },
+        "resources": {
+          "app": {
+            "samples": 5,
+            "cpu_percent_mean": 94.75,
+            "cpu_percent_max": 121.29,
+            "memory_mib_max": 717.3
+          },
+          "mysql": {
+            "samples": 5,
+            "cpu_percent_mean": 31.76,
+            "cpu_percent_max": 34.56,
+            "memory_mib_max": 460.5
+          },
+          "rabbitmq": {
+            "samples": 5,
+            "cpu_percent_mean": 192.05,
+            "cpu_percent_max": 479.97,
+            "memory_mib_max": 241.9
+          },
+          "redis": {
+            "samples": 5,
+            "cpu_percent_mean": 8.58,
+            "cpu_percent_max": 10.89,
+            "memory_mib_max": 6.49
+          }
+        }
+      },
+      "B2": {
+        "revision": "e01b20c1ea1c260bfdf850d19329cf3c57835d2e",
+        "offered": 20000,
+        "accepted": 4140,
+        "committed": 4140,
+        "commit_tps_window": 190.2,
+        "commit_tps_through_drain": 191.22,
+        "http_p99_ms": 2.217,
+        "arrival_lag_p99_ms": 1.573,
+        "commit_observed_p99_ms": 1881.817,
+        "after_http_commit_observed_p99_ms": 1881.204,
+        "create_ready_max": 0,
+        "create_unacked_max": 170,
+        "dlq_ready_max": 0,
+        "pending_max": 11,
+        "invariants_ok": true,
+        "http_outcomes": {
+          "accepted": 4140,
+          "\u6bcf\u4eba\u9650\u9886\u4e00\u5f20\uff0c\u8bf7\u52ff\u91cd\u590d\u62a2\u8d2d": 8,
+          "429": 15852
+        },
+        "admission_by_dispatch_second": {
+          "0": {
+            "accepted": 376,
+            "order_clock_offset_ms": 0.0
+          },
+          "1": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.1
+          },
+          "2": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.1
+          },
+          "3": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.1
+          },
+          "4": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.1
+          },
+          "5": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.1
+          },
+          "6": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.1
+          },
+          "7": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.1
+          },
+          "8": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.1
+          },
+          "9": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.1
+          },
+          "10": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.1
+          },
+          "11": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.1
+          },
+          "12": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.1
+          },
+          "13": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.2
+          },
+          "14": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.2
+          },
+          "15": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.2
+          },
+          "16": {
+            "accepted": 180,
+            "order_clock_offset_ms": 0.2
+          },
+          "17": {
+            "accepted": 523,
+            "order_clock_offset_ms": 1963.8
+          },
+          "18": {
+            "accepted": 180,
+            "order_clock_offset_ms": 1964.3
+          },
+          "19": {
+            "accepted": 180,
+            "order_clock_offset_ms": 1964.4
+          },
+          "20": {
+            "accepted": 1,
+            "order_clock_offset_ms": 1964.4
+          }
+        },
+        "resources": {
+          "app": {
+            "samples": 5,
+            "cpu_percent_mean": 61.45,
+            "cpu_percent_max": 96.37,
+            "memory_mib_max": 705.9
+          },
+          "mysql": {
+            "samples": 5,
+            "cpu_percent_mean": 33.95,
+            "cpu_percent_max": 36.22,
+            "memory_mib_max": 467.7
+          },
+          "rabbitmq": {
+            "samples": 5,
+            "cpu_percent_mean": 192.82,
+            "cpu_percent_max": 504.9,
+            "memory_mib_max": 244.4
+          },
+          "redis": {
+            "samples": 5,
+            "cpu_percent_mean": 10.84,
+            "cpu_percent_max": 11.71,
+            "memory_mib_max": 6.74
+          }
+        }
+      },
+      "A2": {
+        "revision": "86dbf35e314dcd4e128261acd76de47263ad03f4",
+        "offered": 20000,
+        "accepted": 4129,
+        "committed": 4129,
+        "commit_tps_window": 193.55,
+        "commit_tps_through_drain": 195.175,
+        "http_p99_ms": 1.858,
+        "arrival_lag_p99_ms": 1.371,
+        "commit_observed_p99_ms": 2120.78,
+        "after_http_commit_observed_p99_ms": 2119.99,
+        "create_ready_max": 0,
+        "create_unacked_max": 353,
+        "dlq_ready_max": 0,
+        "pending_max": 0,
+        "invariants_ok": true,
+        "http_outcomes": {
+          "accepted": 4129,
+          "\u6bcf\u4eba\u9650\u9886\u4e00\u5f20\uff0c\u8bf7\u52ff\u91cd\u590d\u62a2\u8d2d": 8,
+          "429": 15863
+        },
+        "admission_by_dispatch_second": {
+          "0": {
+            "accepted": 376,
+            "order_clock_offset_ms": 0.0
+          },
+          "1": {
+            "accepted": 180,
+            "order_clock_offset_ms": -0.2
+          },
+          "2": {
+            "accepted": 180,
+            "order_clock_offset_ms": -0.2
+          },
+          "3": {
+            "accepted": 180,
+            "order_clock_offset_ms": -0.1
+          },
+          "4": {
+            "accepted": 180,
+            "order_clock_offset_ms": -0.2
+          },
+          "5": {
+            "accepted": 180,
+            "order_clock_offset_ms": -0.1
+          },
+          "6": {
+            "accepted": 180,
+            "order_clock_offset_ms": -0.2
+          },
+          "7": {
+            "accepted": 180,
+            "order_clock_offset_ms": -0.1
+          },
+          "8": {
+            "accepted": 180,
+            "order_clock_offset_ms": -0.1
+          },
+          "9": {
+            "accepted": 180,
+            "order_clock_offset_ms": -0.1
+          },
+          "10": {
+            "accepted": 513,
+            "order_clock_offset_ms": 1897.9
+          },
+          "11": {
+            "accepted": 180,
+            "order_clock_offset_ms": 1898.2
+          },
+          "12": {
+            "accepted": 180,
+            "order_clock_offset_ms": 1898.4
+          },
+          "13": {
+            "accepted": 180,
+            "order_clock_offset_ms": 1898.2
+          },
+          "14": {
+            "accepted": 180,
+            "order_clock_offset_ms": 1898.4
+          },
+          "15": {
+            "accepted": 179,
+            "order_clock_offset_ms": 1898.3
+          },
+          "16": {
+            "accepted": 181,
+            "order_clock_offset_ms": 1898.1
+          },
+          "17": {
+            "accepted": 180,
+            "order_clock_offset_ms": 1898.4
+          },
+          "18": {
+            "accepted": 180,
+            "order_clock_offset_ms": 1898.2
+          },
+          "19": {
+            "accepted": 179,
+            "order_clock_offset_ms": 1898.3
+          },
+          "20": {
+            "accepted": 1,
+            "order_clock_offset_ms": 1898.9
+          }
+        },
+        "resources": {
+          "app": {
+            "samples": 5,
+            "cpu_percent_mean": 67.63,
+            "cpu_percent_max": 132.15,
+            "memory_mib_max": 668.1
+          },
+          "mysql": {
+            "samples": 5,
+            "cpu_percent_mean": 37.23,
+            "cpu_percent_max": 39.21,
+            "memory_mib_max": 473.6
+          },
+          "rabbitmq": {
+            "samples": 5,
+            "cpu_percent_mean": 288.73,
+            "cpu_percent_max": 532.29,
+            "memory_mib_max": 215.2
+          },
+          "redis": {
+            "samples": 5,
+            "cpu_percent_mean": 7.37,
+            "cpu_percent_max": 10.43,
+            "memory_mib_max": 7.07
+          }
+        }
+      }
+    },
+    "candidate_sensitivity": {
+      "revision": "e01b20c1ea1c260bfdf850d19329cf3c57835d2e",
+      "offered": 20000,
+      "accepted": 3797,
+      "committed": 3797,
+      "commit_tps_window": 188.35,
+      "commit_tps_through_drain": 188.438,
+      "http_p99_ms": 1.708,
+      "arrival_lag_p99_ms": 1.512,
+      "commit_observed_p99_ms": 1163.476,
+      "after_http_commit_observed_p99_ms": 1162.442,
+      "create_ready_max": 0,
+      "create_unacked_max": 174,
+      "dlq_ready_max": 0,
+      "pending_max": 8,
+      "invariants_ok": true,
+      "http_outcomes": {
+        "accepted": 3797,
+        "\u6bcf\u4eba\u9650\u9886\u4e00\u5f20\uff0c\u8bf7\u52ff\u91cd\u590d\u62a2\u8d2d": 3,
+        "429": 16200
+      },
+      "admission_by_dispatch_second": {
+        "0": {
+          "accepted": 376,
+          "order_clock_offset_ms": 0.0
+        },
+        "1": {
+          "accepted": 180,
+          "order_clock_offset_ms": -0.1
+        },
+        "2": {
+          "accepted": 180,
+          "order_clock_offset_ms": -0.1
+        },
+        "3": {
+          "accepted": 180,
+          "order_clock_offset_ms": -0.2
+        },
+        "4": {
+          "accepted": 180,
+          "order_clock_offset_ms": -0.1
+        },
+        "5": {
+          "accepted": 180,
+          "order_clock_offset_ms": -0.1
+        },
+        "6": {
+          "accepted": 180,
+          "order_clock_offset_ms": -0.1
+        },
+        "7": {
+          "accepted": 180,
+          "order_clock_offset_ms": -0.1
+        },
+        "8": {
+          "accepted": 180,
+          "order_clock_offset_ms": -0.1
+        },
+        "9": {
+          "accepted": 180,
+          "order_clock_offset_ms": -0.1
+        },
+        "10": {
+          "accepted": 180,
+          "order_clock_offset_ms": -0.0
+        },
+        "11": {
+          "accepted": 180,
+          "order_clock_offset_ms": -0.1
+        },
+        "12": {
+          "accepted": 180,
+          "order_clock_offset_ms": -0.1
+        },
+        "13": {
+          "accepted": 180,
+          "order_clock_offset_ms": -0.1
+        },
+        "14": {
+          "accepted": 180,
+          "order_clock_offset_ms": -0.1
+        },
+        "15": {
+          "accepted": 180,
+          "order_clock_offset_ms": -0.0
+        },
+        "16": {
+          "accepted": 180,
+          "order_clock_offset_ms": -0.1
+        },
+        "17": {
+          "accepted": 180,
+          "order_clock_offset_ms": -0.0
+        },
+        "18": {
+          "accepted": 180,
+          "order_clock_offset_ms": -0.1
+        },
+        "19": {
+          "accepted": 180,
+          "order_clock_offset_ms": -0.0
+        },
+        "20": {
+          "accepted": 1,
+          "order_clock_offset_ms": 0.2
+        }
+      },
+      "resources": {
+        "app": {
+          "samples": 4,
+          "cpu_percent_mean": 76.74,
+          "cpu_percent_max": 99.41,
+          "memory_mib_max": 699.3
+        },
+        "mysql": {
+          "samples": 4,
+          "cpu_percent_mean": 37.53,
+          "cpu_percent_max": 44.52,
+          "memory_mib_max": 495.2
+        },
+        "rabbitmq": {
+          "samples": 4,
+          "cpu_percent_mean": 70.55,
+          "cpu_percent_max": 229.19,
+          "memory_mib_max": 270.2
+        },
+        "redis": {
+          "samples": 4,
+          "cpu_percent_mean": 10.77,
+          "cpu_percent_max": 12.26,
+          "memory_mib_max": 7.96
+        }
+      }
+    },
+    "mean_window_tps_delta_percent": -0.65,
+    "within_ten_percent": true,
+    "mean_through_drain_tps_delta_percent": -1.22
+  }
+}

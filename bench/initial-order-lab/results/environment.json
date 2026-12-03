@@ -1,0 +1,23 @@
+{
+  "project": "voucher-initial-order-ab-20261203",
+  "docker_engine": "29.8.1",
+  "docker_vm_cpus": 32,
+  "docker_vm_memory_bytes": 31536971776,
+  "baseline": {
+    "revision": "86dbf35e314dcd4e128261acd76de47263ad03f4",
+    "jar_sha256": "e5a1fdc5de401386a99a1d73d703f512b7745fef3b9d1b126bd8dd55856f6441"
+  },
+  "candidate": {
+    "revision": "e01b20c1ea1c260bfdf850d19329cf3c57835d2e",
+    "jar_sha256": "e493ed115635556ef02d5caffa429aa8c19f7074b30b0aa85f792e6d4b7b6498"
+  },
+  "images": {
+    "mysql": "mysql@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b",
+    "redis": "redis@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe",
+    "rabbitmq": "rabbitmq@sha256:606d8c0d6b3c18d1da9afc53bc7cdb2a8d5486df91b5a9830e9e07626c9ae281",
+    "app": "eclipse-temurin@sha256:d5ba8a33c5ed157816c148ec3010926438430d197cd435324c9ef17fd86df75f",
+    "build": "maven@sha256:f58d59b6273e785ac0a4477f6e9b5ba1d7731c75b906c0f7b34076f1851318cc",
+    "client_base": "python@sha256:2f17fc044b579bab302c2e8054d3a686e2cb9a83de48e70534b94cd8ebbe06a9",
+    "client_local_id": "sha256:6bf581e65098fdbe528cd3570ea645e6f3ef75a14e979be779d8f69468125405"
+  }
+}
