@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import re
 import signal
 import subprocess
 import sys
@@ -174,8 +175,27 @@ def check_comp_keys(expected_present: list[int], expected_absent: list[int]) -> 
     }
 
 
+def audit_s4_state() -> dict[str, Any]:
+    expected_pairs = {(400_001 + i, 500_001 + i, (500_001 + i) % h.BUCKETS) for i in range(100)}
+    rows = h.sql("SELECT id,user_id,stock_bucket_id FROM tb_voucher_order WHERE voucher_id=1")
+    actual_pairs = {tuple(map(int, ln.split("\t"))) for ln in rows.splitlines() if ln.strip()}
+    expected_buckets = h.bucket_plan("unique", S4_INITIAL_STOCK)
+    for _, _, bucket in expected_pairs:
+        expected_buckets[bucket] -= 1
+    actual_buckets = h.bucket_stocks_map()
+    return {
+        "order_user_bucket_exact": actual_pairs == expected_pairs,
+        "bucket_stock_exact": actual_buckets == dict(enumerate(expected_buckets)),
+        "bucket_stocks": actual_buckets,
+        "refund_set_empty": h.redis("SCARD", "seckill:refund:1") == "0",
+    }
+
+
 def run_s4a_intrabatch() -> tuple[int, dict[str, Any], dict | None]:
     """S4a: Intra-batch mixed conflict (100 new + 50 dup orderId + 50 dup userId new orderId)."""
+    # Reusing old compensation markers would invalidate a new synthetic run.
+    if not check_comp_keys([], list(range(400_001, 400_101)) + list(range(400_501, 400_551)))["ok"]:
+        h.refuse("S4a synthetic compensation IDs already exist; require a fresh fault scene")
     h.stop_app()
     reset_synthetic_voucher(S4_INITIAL_STOCK, S4_BUCKETS, redis_stock=S4_INITIAL_STOCK - 150)
 
@@ -204,8 +224,11 @@ def run_s4a_intrabatch() -> tuple[int, dict[str, Any], dict | None]:
     post_snap = wait_queues_drained(120)
 
     log_ok, app_logs = read_app_logs_since(t_start_iso)
-    intra_dup_id_hits = sum(1 for ln in app_logs.splitlines() if "批内检测到重复消息 orderId=" in ln)
-    comp_log_hits = sum(1 for ln in app_logs.splitlines() if "用户重复下单，已回滚DB并原子补偿Redis库存" in ln)
+    intra_dup_ids = {int(x) for x in re.findall(r"批内检测到重复消息 orderId=(\d+)", app_logs)}
+    comp_log_ids = [int(x) for x in re.findall(r"用户重复下单，已回滚DB并原子补偿Redis库存，orderId=(\d+)", app_logs)]
+    intra_dup_id_hits = len(intra_dup_ids & set(dup_order_ids))
+    comp_log_hits = len(comp_log_ids)
+    state_audit = audit_s4_state()
 
     db_ids = fetch_order_ids()
     buckets_after = h.bucket_stocks_map()
@@ -222,6 +245,11 @@ def run_s4a_intrabatch() -> tuple[int, dict[str, Any], dict | None]:
         log_ok
         and intra_dup_id_hits > 0
         and comp_log_hits == len(dup_user_new_ids)
+        and set(comp_log_ids) == set(dup_user_new_ids)
+        and intra_dup_ids <= set(dup_order_ids)
+        and state_audit["order_user_bucket_exact"]
+        and state_audit["bucket_stock_exact"]
+        and state_audit["refund_set_empty"]
         and db_ids == set(new_ids)
         and len(db_ids.intersection(set(dup_user_new_ids))) == 0
         and neg_buckets == 0
@@ -241,6 +269,9 @@ def run_s4a_intrabatch() -> tuple[int, dict[str, Any], dict | None]:
         "post_snap": post_snap,
         "app_log_read_ok": log_ok,
         "intra_batch_dup_id_log_hits": intra_dup_id_hits,
+        "intra_batch_observed_order_ids": sorted(intra_dup_ids),
+        "evidence_scope": "mixed workload; observed intra-batch orderId dedup, not proof that all userId conflicts occurred in a single batch",
+        "state_audit": state_audit,
         "comp_log_hits": comp_log_hits,
         "db_order_count": len(db_ids),
         "db_exact_match": db_ids == set(new_ids),
@@ -265,11 +296,17 @@ def run_s4b_crossbatch() -> tuple[int, dict[str, Any], dict | None]:
     db_stock_before = sum(buckets_before.values())
     redis_stock_before = int(h.redis("GET", "seckill:stock:1") or "-1")
     redis_users_before = fetch_redis_set_ints("seckill:order:1")
+    state_before = audit_s4_state()
+    prior_comp = check_comp_keys(list(range(400_501, 400_551)), list(range(400_001, 400_101)) + list(range(400_601, 400_651)))
     if (
         db_ids_before != set(new_ids)
         or db_stock_before != S4_INITIAL_STOCK - 100
         or redis_stock_before != S4_INITIAL_STOCK - 100
         or redis_users_before != expected_users
+        or not state_before["order_user_bucket_exact"]
+        or not state_before["bucket_stock_exact"]
+        or not state_before["refund_set_empty"]
+        or not prior_comp["ok"]
     ):
         h.refuse(
             f"S4b requires clean S4a post-state (100 orders, stock=900, 100 redis users); "
@@ -291,8 +328,11 @@ def run_s4b_crossbatch() -> tuple[int, dict[str, Any], dict | None]:
     post_snap = wait_queues_drained(120)
 
     log_ok, app_logs = read_app_logs_since(t_start_iso)
-    cross_dup_id_hits = sum(1 for ln in app_logs.splitlines() if "检测到重复消费消息，直接幂等跳过，orderId=" in ln)
-    comp_log_hits = sum(1 for ln in app_logs.splitlines() if "用户重复下单，已回滚DB并原子补偿Redis库存" in ln)
+    cross_dup_ids = {int(x) for x in re.findall(r"检测到重复消费消息，直接幂等跳过，orderId=(\d+)", app_logs)}
+    comp_log_ids = [int(x) for x in re.findall(r"用户重复下单，已回滚DB并原子补偿Redis库存，orderId=(\d+)", app_logs)]
+    cross_dup_id_hits = len(cross_dup_ids & set(redeliver_ids))
+    comp_log_hits = len(comp_log_ids)
+    state_after = audit_s4_state()
 
     db_ids_after = fetch_order_ids()
     buckets_after = h.bucket_stocks_map()
@@ -307,7 +347,12 @@ def run_s4b_crossbatch() -> tuple[int, dict[str, Any], dict | None]:
     ok = (
         log_ok
         and cross_dup_id_hits > 0
+        and set(redeliver_ids) <= cross_dup_ids
         and comp_log_hits == len(cross_dup_user_ids)
+        and set(comp_log_ids) == set(cross_dup_user_ids)
+        and state_after["order_user_bucket_exact"]
+        and state_after["bucket_stock_exact"]
+        and state_after["refund_set_empty"]
         and db_ids_after == set(new_ids)
         and len(db_ids_after.intersection(set(cross_dup_user_ids))) == 0
         and buckets_after == buckets_before
@@ -325,6 +370,8 @@ def run_s4b_crossbatch() -> tuple[int, dict[str, Any], dict | None]:
         "post_snap": post_snap,
         "app_log_read_ok": log_ok,
         "cross_batch_dup_id_log_hits": cross_dup_id_hits,
+        "state_before": state_before,
+        "state_after": state_after,
         "comp_log_hits": comp_log_hits,
         "db_order_count": len(db_ids_after),
         "db_exact_match": db_ids_after == set(new_ids),
@@ -388,7 +435,14 @@ def run_s5_restart() -> tuple[int, dict[str, Any], dict | None]:
         load_proc.wait(timeout=30)
         return h.EXIT_INVALID, {"scenario": "s5-restart", "verdict": "INVALID", "reason": "no_inflight_window"}, app_meta
 
-    h.stop_app()
+    h.assert_world(require_app=True)
+    app_cid = h.BOUND["ve-p0v2-app"]
+    app_before_info = h.docker_inspect("ve-p0v2-app")
+    h.mark_scene_mutated(f"s5_normal_stop:{app_cid[:12]}")
+    h.run(["docker", "stop", app_cid], timeout=60)
+    app_stopped = h.docker_inspect("ve-p0v2-app")
+    if not app_stopped or app_stopped["Id"] != app_cid or app_stopped["State"]["Status"] != "exited":
+        h.hold_scene("S5 normal stop not established", {"app_id": app_cid})
     load_stdout, load_stderr = load_proc.communicate(timeout=30)
     if load_proc.returncode != 0 or not ok_ledger.is_file() or not unc_ledger.is_file():
         h.hold_scene("S5 client or ledger incomplete", {"load_rc": load_proc.returncode, "stderr": load_stderr[-2000:]})
@@ -398,7 +452,24 @@ def run_s5_restart() -> tuple[int, dict[str, Any], dict | None]:
     post_stop_pending = (
         post_stop_snap["order.create.queue"]["ready"] + post_stop_snap["order.create.queue"]["unacked"]
     )
-    app_after = h.start_app("p0")
+    orders_before_restart = h.sql_int("SELECT COUNT(*) FROM tb_voucher_order WHERE voucher_id=1")
+    if h.docker_inspect("ve-p0v2-app")["Id"] != app_cid:
+        h.refuse("S5 app ID drifted before restart")
+    h.mark_scene_mutated(f"s5_normal_start:{app_cid[:12]}")
+    h.run(["docker", "start", app_cid], timeout=60)
+    ready_deadline = time.monotonic() + 120
+    while not h.app_ready():
+        if time.monotonic() >= ready_deadline:
+            h.hold_scene("S5 application failed to become ready after restart", {"app_id": app_cid})
+        time.sleep(1)
+    h.assert_world(require_app=True)
+    restarted = h.docker_inspect("ve-p0v2-app")
+    same_app_restarted = (
+        restarted["Id"] == app_cid
+        and restarted["State"]["Status"] == "running"
+        and restarted["State"]["StartedAt"] != app_before_info["State"]["StartedAt"]
+    )
+    app_after = {"container_id": app_cid, "same_app_restarted": same_app_restarted}
     post_snap = wait_queues_drained(180)
 
     ok_lines = [line.strip() for line in ok_ledger.read_text(encoding="utf-8").splitlines() if line.strip()]
@@ -442,11 +513,14 @@ def run_s5_restart() -> tuple[int, dict[str, Any], dict | None]:
     dlq_cnt = post_snap["order.dlq.queue"]["ready"] + post_snap["order.timeout.dlq"]["ready"]
 
     recovery_evidence_ok = (
-        isinstance(redeliver_delta, int)
-        and redeliver_delta > 0
-        and len(db_ids) > window_hit["orders_now"]
-        and (post_stop_pending > 0 or window_hit["queue_snap"]["unacked"] > 0)
+        same_app_restarted
+        and post_stop_snap["order.create.queue"]["consumers"] == 0
+        and post_stop_pending > 0
+        and len(db_ids) > orders_before_restart
     )
+    # A normal graceful stop may drain all unacked messages. Do not infer redelivery
+    # from recovery alone, or treat an absent starting counter as zero.
+    redelivery_proven = isinstance(redeliver_delta, int) and redeliver_delta > 0
 
     confirmed_order_integrity = (
         len(missing_confirmed) == 0
@@ -483,6 +557,9 @@ def run_s5_restart() -> tuple[int, dict[str, Any], dict | None]:
         "scenario": "s5-restart",
         "verdict": verdict,
         "recovery_evidence_ok": recovery_evidence_ok,
+        "evidence_scope": "normal_restart_backlog_recovery",
+        "redelivery_proven": redelivery_proven,
+        "orders_before_restart": orders_before_restart,
         "confirmed_order_integrity": confirmed_order_integrity,
         "stock_full_parity": stock_full_parity,
         "window_hit": window_hit,
@@ -548,6 +625,7 @@ def run_s6a_timeout_batch() -> tuple[int, dict[str, Any], dict | None]:
             break
         time.sleep(0.5)
     t_done = time.monotonic()
+    final_queues = wait_queues_drained(30)
 
     timed_out_ids = {
         int(x.strip())
@@ -584,6 +662,7 @@ def run_s6a_timeout_batch() -> tuple[int, dict[str, Any], dict | None]:
         "scenario": "s6a-timeout-batch",
         "verdict": "PASS" if ok else "FAIL",
         "app": app_meta,
+        "final_queues": final_queues,
         "elapsed_from_before_start_sec": round(t_done - t_before_start, 3),
         "elapsed_from_app_ready_sec": round(t_done - t_app_ready, 3),
         "timed_out_exact_match": timed_out_ids == set(seed_ids),
@@ -604,6 +683,16 @@ def run_s6b_refund_replay() -> tuple[int, dict[str, Any], dict | None]:
     """S6b: Flip 100 designated S6a status=1 REDIS_REFUND rows back to status=0 and verify idempotent replay."""
     expected_s6a_ids = set(range(600_001, 600_001 + S6_BATCH_ORDERS))
     designated_biz_ids = list(range(600_001, 600_001 + S6_REPLAY_ROWS))
+    expected_buckets = dict.fromkeys(range(h.BUCKETS), S6_PER_BUCKET)
+    before_sent_ids = {int(x) for x in h.sql("SELECT biz_id FROM tb_local_message WHERE biz_type='REDIS_REFUND' AND status=1").splitlines() if x.strip()}
+    before_expired_ids = {int(x) for x in h.sql("SELECT id FROM tb_voucher_order WHERE voucher_id=1 AND status=3").splitlines() if x.strip()}
+    if (before_sent_ids != expected_s6a_ids or before_expired_ids != expected_s6a_ids
+            or fetch_order_ids() != expected_s6a_ids
+            or h.bucket_stocks_map() != expected_buckets
+            or fetch_redis_set_ints("seckill:refund:1") != expected_s6a_ids
+            or h.redis("GET", "seckill:stock:1") != str(S6_BATCH_ORDERS)
+            or h.redis("SCARD", "seckill:order:1") != "0"):
+        h.refuse("S6b requires intact S6a post-state")
     biz_in_clause = ", ".join(f"'{bid}'" for bid in designated_biz_ids)
     rows_raw = h.sql(
         f"SELECT id, biz_id FROM tb_local_message "
@@ -637,7 +726,10 @@ def run_s6b_refund_replay() -> tuple[int, dict[str, Any], dict | None]:
             break
         time.sleep(0.5)
 
+    final_queues = wait_queues_drained(30)
     rem_after = S6_REPLAY_ROWS - h.sql_int(f"SELECT COUNT(*) FROM tb_local_message WHERE id IN ({id_list}) AND status=1")
+    after_sent_ids = {int(x) for x in h.sql("SELECT biz_id FROM tb_local_message WHERE biz_type='REDIS_REFUND' AND status=1").splitlines() if x.strip()}
+    after_expired_ids = {int(x) for x in h.sql("SELECT id FROM tb_voucher_order WHERE voucher_id=1 AND status=3").splitlines() if x.strip()}
     redis_stock = int(h.redis("GET", "seckill:stock:1") or "-1")
     order_scard = int(h.redis("SCARD", "seckill:order:1") or "-1")
     refund_ids_after = fetch_redis_set_ints("seckill:refund:1")
@@ -649,12 +741,20 @@ def run_s6b_refund_replay() -> tuple[int, dict[str, Any], dict | None]:
         and redis_stock == S6_BATCH_ORDERS
         and order_scard == 0
         and refund_ids_after == expected_s6a_ids
+        and after_sent_ids == expected_s6a_ids
+        and after_expired_ids == expected_s6a_ids
+        and fetch_order_ids() == expected_s6a_ids
+        and bucket_after == expected_buckets
         and bad_buckets == 0
     )
     report = {
         "scenario": "s6b-refund-replay",
         "verdict": "PASS" if ok else "FAIL",
         "designated_biz_id_range": [designated_biz_ids[0], designated_biz_ids[-1]],
+        "replayed_pairs": replay_pairs,
+        "final_queues": final_queues,
+        "outbox_ids_exact": after_sent_ids == expected_s6a_ids,
+        "expired_ids_exact": after_expired_ids == expected_s6a_ids,
         "replayed_row_count": len(replay_ids),
         "remaining_non_sent": rem_after,
         "redis_stock": redis_stock,
@@ -702,49 +802,55 @@ def run_s6c_redis_outage() -> tuple[int, dict[str, Any], dict | None]:
     redis_before = verify_dedicated_redis_identity(require_running=True)
     redis_cid = redis_before["id"]
     h.mark_scene_mutated(f"s6c_stop_redis:{redis_cid[:12]}")
-    t_stop_iso = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    h.run(["docker", "stop", redis_cid], check=True, timeout=60)
-    redis_stopped = verify_dedicated_redis_identity(require_running=False)
-    if redis_stopped["status"] == "running":
-        h.refuse("ve-p0v2-redis remained running after docker stop")
+    try:
+        h.run(["docker", "stop", redis_cid], check=True, timeout=60)
+        redis_stopped = verify_dedicated_redis_identity(require_running=False)
+        if redis_stopped["status"] == "running":
+            h.refuse("ve-p0v2-redis remained running after docker stop")
 
-    vals = []
-    for i in range(S6C_OUTAGE_ROWS):
-        oid = 800_001 + i
-        uid = 900_001 + i
-        payload = json.dumps({"voucherId": 1, "userId": uid, "orderId": oid}, separators=(",", ":"))
-        payload_sql = payload.replace("'", "''")
-        vals.append(f"({oid}, 'REDIS_REFUND', '{oid}', '', '', '{payload_sql}', 0, 0, NOW(), NOW(), NOW())")
-    h.sql(
-        "INSERT INTO tb_local_message (id, biz_type, biz_id, exchange, routing_key, payload, status, retry_count, next_retry_time, create_time, update_time) VALUES "
-        + ", ".join(vals),
-        mutate=True,
-    )
+        t_stop_iso = dt.datetime.now(dt.timezone.utc).isoformat()
+        vals = []
+        for i in range(S6C_OUTAGE_ROWS):
+            oid = 800_001 + i
+            uid = 900_001 + i
+            payload = json.dumps({"voucherId": 1, "userId": uid, "orderId": oid}, separators=(",", ":"))
+            payload_sql = payload.replace("'", "''")
+            vals.append(f"({oid}, 'REDIS_REFUND', '{oid}', '', '', '{payload_sql}', 0, 0, NOW(), NOW(), NOW())")
+        h.sql(
+            "INSERT INTO tb_local_message (id, biz_type, biz_id, exchange, routing_key, payload, status, retry_count, next_retry_time, create_time, update_time) VALUES "
+            + ", ".join(vals),
+            mutate=True,
+        )
 
-    time.sleep(S6C_STOP_HOLD_SECONDS)
-    pending_during_outage = h.sql_int(
-        "SELECT COUNT(*) FROM tb_local_message WHERE biz_type='REDIS_REFUND' AND status=0"
-    )
-    t_start_iso = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    log_ok, outage_logs = read_app_logs_since(t_stop_iso, until_iso=t_start_iso)
-    error_markers = (
-        "REDIS_REFUND_PIPELINE_FALLBACK",
-        "REDIS_REFUND_RETRY",
-        "ORDER_TIMEOUT_SCAN_ERROR",
-        "Unable to connect to Redis",
-        "RedisConnectionException",
-    )
-    matched_markers = [m for m in error_markers if m in outage_logs]
+        time.sleep(S6C_STOP_HOLD_SECONDS)
+        pending_during_outage = h.sql_int(
+            "SELECT COUNT(*) FROM tb_local_message WHERE biz_type='REDIS_REFUND' AND status=0"
+        )
+        t_start_iso = dt.datetime.now(dt.timezone.utc).isoformat()
+        log_ok, outage_logs = read_app_logs_since(t_stop_iso, until_iso=t_start_iso)
+        error_marker = "[ALERT][REDIS_REFUND_RELAY_ERROR]"
+        matched_markers = [error_marker] if error_marker in outage_logs else []
 
-    h.mark_scene_mutated(f"s6c_start_redis:{redis_cid[:12]}")
-    h.run(["docker", "start", redis_cid], check=True, timeout=60)
+    finally:
+        # Recover only the originally verified dedicated Redis, even on failure.
+        # Never clear HOLD or continue another scenario from here.
+        current = verify_dedicated_redis_identity(require_running=False)
+        if current["id"] != redis_cid:
+            h.refuse("S6c recovery target identity drift")
+        if current["status"] != "running":
+            h.mark_scene_mutated(f"s6c_start_redis:{redis_cid[:12]}")
+            h.run(["docker", "start", redis_cid], check=True, timeout=60)
     redis_after = verify_dedicated_redis_identity(require_running=True)
     same_redis_restarted = (
         redis_after["id"] == redis_cid
         and redis_after["status"] == "running"
         and redis_after["started_at"] != redis_before["started_at"]
     )
+    ping_deadline = time.monotonic() + 30
     redis_ping_after = h.redis("PING")
+    while redis_ping_after != "PONG" and time.monotonic() < ping_deadline:
+        time.sleep(0.5)
+        redis_ping_after = h.redis("PING")
 
     deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
@@ -762,9 +868,13 @@ def run_s6c_redis_outage() -> tuple[int, dict[str, Any], dict | None]:
     redis_stock = int(h.redis("GET", "seckill:stock:1") or "-1")
     order_scard = int(h.redis("SCARD", "seckill:order:1") or "-1")
     refund_ids_after = fetch_redis_set_ints("seckill:refund:1")
+    final_queues = wait_queues_drained(30)
+    buckets_unchanged = h.bucket_stocks_map() == dict(enumerate(h.bucket_plan("unique", S6_BATCH_ORDERS)))
+    h.assert_world(require_app=True)
 
     ok = (
         log_ok
+        and buckets_unchanged
         and same_redis_restarted
         and redis_ping_after == "PONG"
         and pending_during_outage == S6C_OUTAGE_ROWS
@@ -780,6 +890,8 @@ def run_s6c_redis_outage() -> tuple[int, dict[str, Any], dict | None]:
         "verdict": "PASS" if ok else "FAIL",
         "app": app_meta,
         "redis_before": redis_before,
+        "final_queues": final_queues,
+        "buckets_unchanged": buckets_unchanged,
         "redis_stopped_status": redis_stopped["status"],
         "redis_after": redis_after,
         "same_redis_restarted": same_redis_restarted,
