@@ -2,9 +2,13 @@ package com.engine.voucher.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.engine.voucher.entity.VoucherOrder;
+import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
+
+import java.util.List;
 
 @Mapper
 public interface VoucherOrderMapper extends BaseMapper<VoucherOrder> {
@@ -15,4 +19,55 @@ public interface VoucherOrderMapper extends BaseMapper<VoucherOrder> {
     // 状态机：0(待核销) -> 3(已过期退还)
     @Update("UPDATE tb_voucher_order SET status = 3, refund_time = NOW() WHERE id = #{orderId} AND status = 0")
     int timeoutOrder(@Param("orderId") Long orderId);
+
+    /**
+     * P0 批量幂等落单：利用主键 id（防消息重投）和 uk_user_voucher（防一人多单）做唯一性兜底。
+     * 返回实际新插入的行数。
+     */
+    @Insert("""
+            <script>
+            INSERT IGNORE INTO tb_voucher_order (id, user_id, voucher_id, stock_bucket_id, status, create_time)
+            VALUES
+            <foreach collection="orders" item="o" separator=",">
+                (#{o.id}, #{o.userId}, #{o.voucherId}, #{o.stockBucketId}, #{o.status}, #{o.createTime})
+            </foreach>
+            </script>
+            """)
+    int insertIgnoreBatch(@Param("orders") List<VoucherOrder> orders);
+
+    /** 仅在批次出现冲突时用于区分「消息重投(已有 orderId)」与「用户重复下单(uk_user_voucher)」。 */
+    @Select("""
+            <script>
+            SELECT id FROM tb_voucher_order WHERE id IN
+            <foreach collection="ids" item="id" open="(" separator="," close=")">
+                #{id}
+            </foreach>
+            </script>
+            """)
+    List<Long> selectExistingIds(@Param("ids") List<Long> ids);
+
+    /** P0 覆盖索引扫描已到期的待核销订单。 */
+    @Select("""
+            SELECT o.id, o.user_id, o.voucher_id, o.stock_bucket_id
+            FROM tb_voucher_order o
+            INNER JOIN tb_voucher v ON v.id = o.voucher_id
+            WHERE o.status = 0
+              AND o.create_time <= DATE_SUB(NOW(), INTERVAL v.expire_seconds SECOND)
+            ORDER BY o.create_time ASC
+            LIMIT #{limit}
+            """)
+    List<VoucherOrder> selectExpiredOrders(@Param("limit") int limit);
+
+    /** 批量 CAS 将待核销订单置为已过期退还。 */
+    @Update("""
+            <script>
+            UPDATE tb_voucher_order
+            SET status = 3, refund_time = NOW()
+            WHERE status = 0 AND id IN
+            <foreach collection="ids" item="id" open="(" separator="," close=")">
+                #{id}
+            </foreach>
+            </script>
+            """)
+    int batchTimeoutOrders(@Param("ids") List<Long> ids);
 }

@@ -9,21 +9,31 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.connection.ReturnType;
+import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 
-/** 退款已提交后独立执行 Redis 补偿；不持有退款事务或数据库连接等待 Redis。 */
+/**
+ * 退款已提交后独立执行 Redis 补偿；不持有退款事务或数据库连接等待 Redis。
+ * P0 改造：
+ * 1. 每轮支持多批次排空（默认 500 条/批 × 最多 20 轮/tick，500ms 间隔）；
+ * 2. 使用 Redis Pipeline + EVALSHA 批量执行幂等退库脚本；
+ * 3. 成功记录合并为单条 batchMarkSent SQL，突破原 33.3/s 退库上限。
+ */
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class RedisRefundRelayTask {
 
-    private static final int BATCH_SIZE = 100;
     private static final DefaultRedisScript<Long> REFUND_SCRIPT =
             LuaScripts.loadLong("lua/seckill_refund_outbox.lua");
 
@@ -31,7 +41,15 @@ public class RedisRefundRelayTask {
     private final StringRedisTemplate redis;
     private final RedissonClient redissonClient;
 
-    @Scheduled(fixedDelay = 3000)
+    @Value("${seckill.refund-relay.batch-size:500}")
+    private int batchSize;
+
+    @Value("${seckill.refund-relay.max-rounds-per-tick:20}")
+    private int maxRoundsPerTick;
+
+    private record ParsedRefund(LocalMessage msg, Long voucherId, Long userId, Long orderId) {}
+
+    @Scheduled(fixedDelayString = "${seckill.refund-relay.fixed-delay-ms:500}")
     public void relay() {
         RLock lock = redissonClient.getLock("lock:local_message:redis_refund");
         boolean acquired = false;
@@ -41,11 +59,9 @@ public class RedisRefundRelayTask {
             if (!acquired) {
                 return;
             }
-            List<LocalMessage> batch = localMessageMapper.selectPendingRedisRefunds(
-                    LocalDateTime.now(), BATCH_SIZE);
-            for (LocalMessage msg : batch) {
-                if (!dispatch(msg)) {
-                    // 外部调用异常可能意味着 Redis/DB 整体不可用，避免每条任务都阻塞超时。
+            for (int round = 0; round < maxRoundsPerTick; round++) {
+                int processed = relayOneBatch();
+                if (processed < batchSize) {
                     break;
                 }
             }
@@ -64,40 +80,149 @@ public class RedisRefundRelayTask {
         }
     }
 
-    private boolean dispatch(LocalMessage msg) {
-        try {
-            JSONObject payload = JSONUtil.parseObj(msg.getPayload());
-            Long voucherId = payload.getLong("voucherId");
-            Long userId = payload.getLong("userId");
-            Long orderId = Long.valueOf(msg.getBizId());
-            if (voucherId == null || userId == null) {
-                throw new IllegalArgumentException("补偿任务缺少 voucherId/userId");
+    /** 供定时任务与测试调用：拉取并流水线补偿最多一个批次。 */
+    public int relayOneBatch() {
+        List<LocalMessage> batch = localMessageMapper.selectPendingRedisRefunds(
+                LocalDateTime.now(), batchSize);
+        if (batch.isEmpty()) {
+            return 0;
+        }
+
+        List<ParsedRefund> valid = new ArrayList<>(batch.size());
+        for (LocalMessage msg : batch) {
+            try {
+                JSONObject payload = JSONUtil.parseObj(msg.getPayload());
+                Long voucherId = payload.getLong("voucherId");
+                Long userId = payload.getLong("userId");
+                Long orderId = Long.valueOf(msg.getBizId());
+                if (voucherId == null || userId == null) {
+                    throw new IllegalArgumentException("补偿任务缺少 voucherId/userId");
+                }
+                valid.add(new ParsedRefund(msg, voucherId, userId, orderId));
+            } catch (Exception parseEx) {
+                retry(msg);
+                log.warn("[ALERT][REDIS_REFUND_RETRY] 补偿任务载荷非法，msgId={}, orderId={}",
+                        msg.getId(), msg.getBizId(), parseEx);
             }
-            Long result = redis.execute(REFUND_SCRIPT,
-                    List.of("seckill:stock:" + voucherId,
-                            "seckill:order:" + voucherId,
-                            "seckill:refund:" + voucherId),
-                    userId.toString(), orderId.toString());
-            if (Long.valueOf(0).equals(result) || Long.valueOf(1).equals(result)) {
-                // Redis 已执行成功但 DB 更新失败时，重放同一订单ID不会多加库存。
-                localMessageMapper.markSent(msg.getId());
+        }
+        if (valid.isEmpty()) {
+            return batch.size();
+        }
+
+        List<Object> results;
+        try {
+            results = executePipelinedEval(valid);
+        } catch (Exception pipeEx) {
+            // 可能是 Redis 重启后脚本缓存清空（NOSCRIPT）或连接中断：尝试加载脚本后重试一次，仍失败则回退逐条
+            if (isNoScript(pipeEx)) {
+                try {
+                    loadRefundScript();
+                    results = executePipelinedEval(valid);
+                } catch (Exception retryEx) {
+                    log.warn("[ALERT][REDIS_REFUND_PIPELINE_FALLBACK] 流水线重试失败，回退逐条执行", retryEx);
+                    fallbackSequential(valid);
+                    return batch.size();
+                }
+            } else {
+                log.warn("[ALERT][REDIS_REFUND_PIPELINE_FALLBACK] 流水线执行异常，回退逐条执行", pipeEx);
+                fallbackSequential(valid);
+                return batch.size();
+            }
+        }
+
+        if (results == null || results.size() != valid.size()) {
+            fallbackSequential(valid);
+            return batch.size();
+        }
+
+        List<Long> succeededIds = new ArrayList<>(valid.size());
+        for (int i = 0; i < valid.size(); i++) {
+            ParsedRefund item = valid.get(i);
+            Object raw = results.get(i);
+            if (raw instanceof Long code && (code == 0L || code == 1L)) {
+                succeededIds.add(item.msg().getId());
+            } else if (raw instanceof Long code) {
+                // 库存/成员缺失可能是下架或数据丢失，绝不自动重建、猜测成功。
+                retry(item.msg());
+                log.warn("[ALERT][REDIS_REFUND_RECONCILE] 补偿未执行，msgId={}, orderId={}, code={}",
+                        item.msg().getId(), item.orderId(), code);
+            } else {
+                // 单条结果异常（如管道内个别命令报错）
+                retry(item.msg());
+                log.warn("[ALERT][REDIS_REFUND_RETRY] 流水线单条补偿返回异常，msgId={}, orderId={}, raw={}",
+                        item.msg().getId(), item.orderId(), raw);
+            }
+        }
+
+        if (!succeededIds.isEmpty()) {
+            localMessageMapper.batchMarkSent(succeededIds);
+        }
+        return batch.size();
+    }
+
+    private List<Object> executePipelinedEval(List<ParsedRefund> items) {
+        byte[] sha1 = REFUND_SCRIPT.getSha1().getBytes(StandardCharsets.UTF_8);
+        return redis.executePipelined((RedisCallback<Object>) connection -> {
+            for (ParsedRefund item : items) {
+                byte[] stockKey = ("seckill:stock:" + item.voucherId()).getBytes(StandardCharsets.UTF_8);
+                byte[] orderKey = ("seckill:order:" + item.voucherId()).getBytes(StandardCharsets.UTF_8);
+                byte[] refundKey = ("seckill:refund:" + item.voucherId()).getBytes(StandardCharsets.UTF_8);
+                byte[] userArg = item.userId().toString().getBytes(StandardCharsets.UTF_8);
+                byte[] orderArg = item.orderId().toString().getBytes(StandardCharsets.UTF_8);
+                connection.scriptingCommands().evalSha(sha1, ReturnType.INTEGER, 3,
+                        stockKey, orderKey, refundKey, userArg, orderArg);
+            }
+            return null;
+        });
+    }
+
+    private void loadRefundScript() {
+        byte[] scriptBytes = REFUND_SCRIPT.getScriptAsString().getBytes(StandardCharsets.UTF_8);
+        redis.execute((RedisCallback<String>) connection -> connection.scriptingCommands().scriptLoad(scriptBytes));
+    }
+
+    private boolean isNoScript(Throwable t) {
+        Throwable cur = t;
+        while (cur != null) {
+            if (cur.getMessage() != null && cur.getMessage().contains("NOSCRIPT")) {
                 return true;
             }
-            // 库存/成员缺失可能是下架或数据丢失，绝不自动重建、猜测成功。
-            retry(msg);
-            log.warn("[ALERT][REDIS_REFUND_RECONCILE] 补偿未执行，msgId={}, orderId={}, code={}",
-                    msg.getId(), orderId, result);
-            return true;
-        } catch (Exception e) {
+            cur = cur.getCause();
+        }
+        return false;
+    }
+
+    private void fallbackSequential(List<ParsedRefund> items) {
+        List<Long> succeededIds = new ArrayList<>();
+        for (ParsedRefund item : items) {
             try {
-                retry(msg);
-            } catch (Exception stateEx) {
-                log.error("[ALERT][REDIS_REFUND_RETRY_STATE] 退避状态写入失败，任务仍待处理，msgId={}",
-                        msg.getId(), stateEx);
+                Long result = redis.execute(REFUND_SCRIPT,
+                        List.of("seckill:stock:" + item.voucherId(),
+                                "seckill:order:" + item.voucherId(),
+                                "seckill:refund:" + item.voucherId()),
+                        item.userId().toString(), item.orderId().toString());
+                if (Long.valueOf(0L).equals(result) || Long.valueOf(1L).equals(result)) {
+                    succeededIds.add(item.msg().getId());
+                } else {
+                    retry(item.msg());
+                    log.warn("[ALERT][REDIS_REFUND_RECONCILE] 补偿未执行，msgId={}, orderId={}, code={}",
+                            item.msg().getId(), item.orderId(), result);
+                }
+            } catch (Exception e) {
+                try {
+                    retry(item.msg());
+                } catch (Exception stateEx) {
+                    log.error("[ALERT][REDIS_REFUND_RETRY_STATE] 退避状态写入失败，任务仍待处理，msgId={}",
+                            item.msg().getId(), stateEx);
+                }
+                log.warn("[ALERT][REDIS_REFUND_RETRY] 补偿异常，msgId={}, orderId={}",
+                        item.msg().getId(), item.orderId(), e);
+                // 外部调用异常可能意味着 Redis/DB 整体不可用，避免每条任务都阻塞超时。
+                break;
             }
-            log.warn("[ALERT][REDIS_REFUND_RETRY] 补偿异常，msgId={}, orderId={}",
-                    msg.getId(), msg.getBizId(), e);
-            return false;
+        }
+        if (!succeededIds.isEmpty()) {
+            localMessageMapper.batchMarkSent(succeededIds);
         }
     }
 

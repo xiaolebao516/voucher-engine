@@ -29,4 +29,10 @@ public class VoucherMetrics {
     public void recordCommitted() {
         committed.increment();
     }
+
+    public void recordCommitted(int count) {
+        if (count > 0) {
+            committed.increment(count);
+        }
+    }
 }

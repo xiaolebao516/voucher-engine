@@ -4,8 +4,8 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.engine.voucher.entity.Voucher;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
-import org.apache.ibatis.annotations.Update;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 @Mapper
 public interface VoucherMapper extends BaseMapper<Voucher> {
@@ -17,10 +17,15 @@ public interface VoucherMapper extends BaseMapper<Voucher> {
     @Update("UPDATE tb_voucher SET stock = stock - 1, version = version + 1 WHERE id = #{id} AND stock > 0")
     int deductStock(@Param("id") Long id);
 
+    @Update("UPDATE tb_voucher SET stock = stock - #{delta}, version = version + 1 WHERE id = #{id} AND stock >= #{delta}")
+    int deductStockByDelta(@Param("id") Long id, @Param("delta") int delta);
+
     @Select("SELECT stock_bucket_count FROM tb_voucher WHERE id = #{id}")
     Integer selectStockBucketCount(@Param("id") Long id);
 
     @Update("UPDATE tb_voucher SET stock = stock + 1 WHERE id = #{id}")
     int refundStock(@Param("id") Long id);
 
+    @Update("UPDATE tb_voucher SET stock = stock + #{delta} WHERE id = #{id}")
+    int refundStockByDelta(@Param("id") Long id, @Param("delta") int delta);
 }

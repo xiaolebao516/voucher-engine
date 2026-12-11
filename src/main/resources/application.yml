@@ -3,14 +3,12 @@ server:
 
 spring:
   datasource:
-    url: jdbc:mysql://127.0.0.1:3307/voucher_engine?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
+    url: jdbc:mysql://127.0.0.1:3307/voucher_engine?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&rewriteBatchedStatements=true
     username: root
     password: root
     driver-class-name: com.mysql.cj.jdbc.Driver
     hikari:
-      # 最终定稿 10：8 个消费者 + 发布确认回调里的 markSent 各自借连接，
-      # 实测 16 消费者时池 10 已饱和、池 20 又把瓶颈推到库存桶行锁（见 spec 实验记录）。
-      # 显式写出，避免依赖框架默认值漂移。
+      # 保持 10 连接池，不增加硬件/连接开销；P0 靠批量消费大幅降低单单持锁与连接占用。
       maximum-pool-size: 10
   data:
     redis:
@@ -32,10 +30,8 @@ spring:
   task:
     scheduling:
       pool:
-        # 默认只有 1 个调度线程，三个 @Scheduled 任务会互相排队：
-        # 数据清理一旦跑上几分钟，每 3 秒一次的本地消息投递就会被完全阻塞。
-        # 这里给到 4，保证清理任务和投递任务互不干扰。
-        size: 4
+        # 调度线程池 5：数据清理、MQ relay、Redis 退款 relay、P0 超时扫表、缓存刷新互不阻塞
+        size: 5
 
 mybatis-plus:
   configuration:
@@ -44,17 +40,28 @@ mybatis-plus:
 
 seckill:
   order-consumer:
-    # 最终定稿 8：固定 16 桶下纯排空 TPS 最优且最稳（231 TPS）；
-    # 16 消费者需同时扩大连接池才不降速，且会把瓶颈转移到桶行锁。
-    concurrency: 8
+    # P0 批量消费：4 消费者 × 250 批大小，单事务合批落库，将 MySQL 刷盘与行锁分摊 250 倍
+    concurrency: 4
+    batch-size: 250
+    receive-timeout-ms: 10
+    prefetch: 500
+  timeout-scan:
+    # P0 超时扫描替代逐单延迟队列与本地消息表写入
+    enabled: true
+    batch-size: 1000
+    fixed-delay-ms: 1000
+  refund-relay:
+    # P0 退款补偿流水线排空，突破原 33.3/s 上限
+    batch-size: 500
+    max-rounds-per-tick: 20
+    fixed-delay-ms: 500
   rate-limit:
     # 压测开关：关闭后限流直接放行，用于「开启/关闭限流」两轮对照压测
     enabled: true
     # 用户级：容量 5，每秒补 2 个令牌（单个用户最多连抢 5 次，之后每 0.5s 一次）
     user-capacity: 5
     user-rate: 2
-    # 全局级：容量 200，每秒补 180 个令牌。放行速率与 8 消费者约 200~260 TPS
-    # 的排空能力匹配，超出的流量在入口就以 429 拒绝，不灌进 MQ 形成积压。
+    # 全局级默认维持保守值，P0 压测脚本可通过启动参数放开或关闭限流以测出真实落库极限
     global-capacity: 200
     global-rate: 180
 

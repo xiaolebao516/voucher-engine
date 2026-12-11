@@ -35,10 +35,11 @@ CREATE TABLE `tb_voucher_order` (
   `use_time` DATETIME NULL COMMENT '核销时间',
   `refund_time` DATETIME NULL COMMENT '过期退还时间',
   PRIMARY KEY (`id`),
-  UNIQUE KEY `uk_user_voucher` (`user_id`, `voucher_id`)
+  UNIQUE KEY `uk_user_voucher` (`user_id`, `voucher_id`),
+  KEY `idx_status_create_time` (`status`, `create_time`, `id`, `voucher_id`, `user_id`, `stock_bucket_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='优惠券订单表';
 
--- 3. MQ 消费幂等防重表
+-- 3. MQ 消费幂等防重表（P0 下单链路已改由 tb_voucher_order 主键 + uk_user_voucher 兜底，保留表结构兼容历史清理任务）
 CREATE TABLE `tb_mq_consume_log` (
   `msg_id` VARCHAR(64) NOT NULL COMMENT 'MQ消息唯一ID',
   `biz_type` VARCHAR(32) NOT NULL COMMENT '业务类型',

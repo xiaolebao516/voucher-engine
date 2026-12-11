@@ -1,6 +1,9 @@
 package com.engine.voucher.config;
 
 import org.springframework.amqp.core.*;
+import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory;
+import org.springframework.amqp.rabbit.connection.ConnectionFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -12,7 +15,7 @@ public class RabbitMqConfig {
     public static final String ORDER_CREATE_QUEUE = "order.create.queue";
     public static final String ORDER_CREATE_ROUTING_KEY = "order.create";
 
-    // 2. 延迟队列（存待核销订单，过期后自动转入死信交换机）
+    // 2. 延迟队列（保留兼容历史在途消息；P0 新订单改由 OrderTimeoutScanTask 批量扫描退库）
     public static final String ORDER_DELAY_EXCHANGE = "order.delay.exchange";
     public static final String ORDER_DELAY_QUEUE = "order.delay.queue";
     public static final String ORDER_DELAY_ROUTING_KEY = "order.delay";
@@ -31,6 +34,27 @@ public class RabbitMqConfig {
 
     public static final String ORDER_DLQ_QUEUE = "order.dlq.queue";
     public static final String ORDER_DLQ_ROUTING_KEY = "order.dlq";
+
+    /**
+     * P0 批量消费容器工厂：手动 ACK + 消费者侧微批聚合（最多攒够 batchSize 条或等待 receiveTimeoutMs 毫秒）。
+     */
+    @Bean("batchRabbitListenerContainerFactory")
+    public SimpleRabbitListenerContainerFactory batchRabbitListenerContainerFactory(
+            ConnectionFactory connectionFactory,
+            @Value("${seckill.order-consumer.batch-size:250}") int batchSize,
+            @Value("${seckill.order-consumer.receive-timeout-ms:10}") long receiveTimeoutMs,
+            @Value("${seckill.order-consumer.prefetch:500}") int prefetch) {
+        SimpleRabbitListenerContainerFactory factory = new SimpleRabbitListenerContainerFactory();
+        factory.setConnectionFactory(connectionFactory);
+        factory.setAcknowledgeMode(AcknowledgeMode.MANUAL);
+        factory.setBatchListener(true);
+        factory.setConsumerBatchEnabled(true);
+        factory.setDeBatchingEnabled(true);
+        factory.setBatchSize(batchSize);
+        factory.setReceiveTimeout(receiveTimeoutMs);
+        factory.setPrefetchCount(Math.max(prefetch, batchSize));
+        return factory;
+    }
 
     @Bean
     public DirectExchange orderRetryExchange() {
@@ -74,6 +98,7 @@ public class RabbitMqConfig {
     public Binding orderDlqBinding() {
         return BindingBuilder.bind(orderDlqQueue()).to(orderDlxExchange()).with(ORDER_DLQ_ROUTING_KEY);
     }
+
     @Bean
     public DirectExchange orderExchange() {
         return new DirectExchange(ORDER_EXCHANGE, true, false);
@@ -100,7 +125,6 @@ public class RabbitMqConfig {
     @Bean
     public Queue orderDelayQueue() {
         return QueueBuilder.durable(ORDER_DELAY_QUEUE)
-                // 为了方便等会儿测试验收，这里先设 30 秒过期（生产环境改成 900000 即 15 分钟）
                 .ttl(900000)
                 .deadLetterExchange(ORDER_DLX_EXCHANGE)
                 .deadLetterRoutingKey(ORDER_TIMEOUT_ROUTING_KEY)
