@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import signal
 import subprocess
 import sys
 import time
@@ -92,50 +93,30 @@ def publish_mq_messages(messages: list[dict[str, Any]]) -> None:
         raise RuntimeError(f"publish_mq_messages failed: {proc.stderr.strip()}")
 
 
-def reset_synthetic_voucher(stock: int, buckets: int = h.BUCKETS) -> None:
-    """Reset synthetic voucher_id=1 tables and Redis keys for fault scenarios."""
-    h.assert_world(require_app=False)
-    h.mark_scene_mutated(f"reset_synthetic_voucher:stock={stock}")
-    per_bucket, rem = divmod(stock, buckets)
-    bucket_rows = []
-    for i in range(buckets):
-        cnt = per_bucket + (1 if i < rem else 0)
-        bucket_rows.append(f"(1, {i}, {cnt})")
-    sql_script = (
-        "TRUNCATE TABLE tb_voucher_order;\n"
-        "TRUNCATE TABLE tb_local_message;\n"
-        "TRUNCATE TABLE tb_mq_consume_log;\n"
-        "DELETE FROM tb_seckill_stock_bucket WHERE voucher_id = 1;\n"
-        f"INSERT INTO tb_seckill_stock_bucket (voucher_id, bucket_no, stock) VALUES {', '.join(bucket_rows)};\n"
-        f"UPDATE tb_seckill_voucher SET stock = {stock} WHERE voucher_id = 1;\n"
-    )
-    h.sql(sql_script, mutate=True)
-    h.redis("FLUSHDB")
-    h.redis("SET", "seckill:stock:1", str(stock))
+def reset_synthetic_voucher(stock: int, buckets: int = h.BUCKETS, *, expire_seconds: int = 86400, redis_stock: int | None = None) -> None:
+    """Reuse the reviewed P0 reset, including all-queue/outbox guards; no FLUSHDB."""
+    if buckets != h.BUCKETS:
+        h.refuse("fault scenarios require the fixed P0 bucket count")
+    h.reset_state(stock, h.bucket_plan("unique", stock), expire_seconds=expire_seconds, redis_stock=redis_stock)
 
 
 def queue_snapshot() -> dict[str, dict[str, Any]]:
-    snap: dict[str, dict[str, Any]] = {}
-    for q in h.QUEUES:
-        info = h.mq_json(f"/queues/{h.VHOST}/{q}")
-        mstats = info.get("message_stats") or {}
-        snap[q] = {
-            "ready": int(info.get("messages_ready", 0)),
-            "unacked": int(info.get("messages_unacknowledged", 0)),
-            "consumers": int(info.get("consumers", 0)),
-            "redeliver": mstats.get("redeliver"),
-        }
+    snap = h.all_queues_state()
+    for name, state in snap.items():
+        if state.get("error") or state.get("fields_complete") is not True or state.get("durable") is not True:
+            h.hold_scene("fault queue observation incomplete", {"queue": name, "state": state})
     return snap
 
 
 def wait_queues_drained(timeout_sec: int = 120) -> dict[str, dict[str, Any]]:
-    deadline = time.monotonic() + timeout_sec
-    while time.monotonic() < deadline:
-        snap = queue_snapshot()
-        if all(v["ready"] == 0 and v["unacked"] == 0 for v in snap.values()):
-            return snap
-        time.sleep(0.5)
-    raise RuntimeError(f"queues did not drain within {timeout_sec}s: {queue_snapshot()}")
+    _, _, capped = h.drain(cap=timeout_sec)
+    if capped:
+        h.hold_scene("fault queues did not reach stable drain", {"queues": queue_snapshot()})
+    snap = queue_snapshot()
+    ok, issues = h.queues_empty_check(snap)
+    if not ok:
+        h.hold_scene("fault queue state changed after drain", {"issues": issues, "queues": snap})
+    return snap
 
 
 def fetch_order_ids() -> set[int]:
@@ -197,6 +178,7 @@ def run_s4a_intrabatch() -> tuple[int, dict[str, Any], dict | None]:
             msgs.append({"orderId": dup_order_ids[i], "userId": uid, "voucherId": 1, "bucketNo": i % S4_BUCKETS})
             msgs.append({"orderId": dup_user_new_ids[i], "userId": uid, "voucherId": 1, "bucketNo": i % S4_BUCKETS})
 
+    h.redis("SADD", "seckill:order:1", *[str(500_001 + i) for i in range(100)])
     publish_mq_messages(msgs)
     pre_snap = queue_snapshot()
     oc = pre_snap["order.create.queue"]
@@ -207,7 +189,7 @@ def run_s4a_intrabatch() -> tuple[int, dict[str, Any], dict | None]:
     post_snap = wait_queues_drained(120)
 
     db_ids = fetch_order_ids()
-    db_stock = h.sql_int("SELECT SUM(stock) FROM tb_seckill_stock_bucket WHERE voucher_id = 1")
+    db_stock = h.sql_int("SELECT SUM(stock) FROM tb_voucher_stock_bucket WHERE voucher_id = 1")
     redis_stock = int(h.redis("GET", "seckill:stock:1") or "-1")
     outbox_cnt = h.sql_int("SELECT COUNT(*) FROM tb_local_message WHERE biz_type = 'REDIS_REFUND'")
     consume_log_cnt = h.sql_int("SELECT COUNT(*) FROM tb_mq_consume_log")
@@ -263,7 +245,7 @@ def run_s4b_crossbatch() -> tuple[int, dict[str, Any], dict | None]:
     post_snap = wait_queues_drained(120)
 
     db_ids_after = fetch_order_ids()
-    db_stock = h.sql_int("SELECT SUM(stock) FROM tb_seckill_stock_bucket WHERE voucher_id = 1")
+    db_stock = h.sql_int("SELECT SUM(stock) FROM tb_voucher_stock_bucket WHERE voucher_id = 1")
     redis_stock = int(h.redis("GET", "seckill:stock:1") or "-1")
     outbox_cnt = h.sql_int("SELECT COUNT(*) FROM tb_local_message WHERE biz_type = 'REDIS_REFUND'")
     consume_log_cnt = h.sql_int("SELECT COUNT(*) FROM tb_mq_consume_log")
@@ -318,12 +300,9 @@ def run_s5_restart() -> tuple[int, dict[str, Any], dict | None]:
             "-e", "TARGET_PORT=8081",
             "ve-p0v2-probe",
             "python", "/work/load_ids.py",
-            "--mode", "unique",
-            "--concurrency", "16",
-            "--seconds", "15",
-            "--respect-conn-close", "1",
-            "--ok-out", f"/work/{ok_ledger.relative_to(h.RUN)}",
-            "--uncertain-out", f"/work/{unc_ledger.relative_to(h.RUN)}",
+            "16", "15", "--duration", "--users=unique", "--proc-id=0",
+            "--ids-out", f"/work/{ok_ledger.relative_to(h.RUN).as_posix()}",
+            "--uncertain-out", f"/work/{unc_ledger.relative_to(h.RUN).as_posix()}",
         ],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -348,28 +327,31 @@ def run_s5_restart() -> tuple[int, dict[str, Any], dict | None]:
         return h.EXIT_INVALID, {"scenario": "s5-restart", "verdict": "INVALID", "reason": "no_inflight_window"}, app_meta
 
     h.stop_app()
-    load_proc.communicate(timeout=30)
+    load_stdout, load_stderr = load_proc.communicate(timeout=30)
+    if load_proc.returncode != 0 or not ok_ledger.is_file() or not unc_ledger.is_file():
+        h.hold_scene("S5 client or ledger incomplete", {"load_rc": load_proc.returncode, "stderr": load_stderr[-2000:]})
+    load_report = json.loads([line for line in load_stdout.splitlines() if line.startswith("{")][-1])
     app_after = h.start_app("p0")
     post_snap = wait_queues_drained(180)
 
-    ok_ids: set[int] = set()
-    if ok_ledger.exists():
-        for ln in ok_ledger.read_text(encoding="utf-8").splitlines():
-            ln = ln.strip()
-            if ln and ln.isdigit():
-                ok_ids.add(int(ln))
-    uncertain_users: set[int] = set()
-    if unc_ledger.exists():
-        for ln in unc_ledger.read_text(encoding="utf-8").splitlines():
-            ln = ln.strip()
-            if ln and ln.isdigit():
-                uncertain_users.add(int(ln))
+    ok_lines = [line.strip() for line in ok_ledger.read_text(encoding="utf-8").splitlines() if line.strip()]
+    unc_lines = [line.strip() for line in unc_ledger.read_text(encoding="utf-8").splitlines() if line.strip()]
+    if (not ok_lines or any(not line.isdigit() for line in ok_lines)
+            or any(not line.split("\t", 1)[0].isdigit() for line in unc_lines)):
+        h.hold_scene("S5 invalid or empty ledger", {"confirmed_rows": len(ok_lines), "uncertain_rows": len(unc_lines)})
+    ok_ids = {int(line) for line in ok_lines}
+    uncertain_users = {int(line.split("\t", 1)[0]) for line in unc_lines}
+    if (len(ok_ids) != len(ok_lines) or len(uncertain_users) != len(unc_lines)
+            or load_report.get("confirmed_ids") != len(ok_lines)
+            or load_report.get("cats", {}).get("success") != len(ok_lines)
+            or load_report.get("uncertain") != len(unc_lines)):
+        h.hold_scene("S5 client summary and ledger disagree", {"confirmed_rows": len(ok_lines), "uncertain_rows": len(unc_lines)})
 
     db_ids = fetch_order_ids()
     db_users = fetch_order_user_ids()
     redis_users = fetch_redis_set_ints("seckill:order:1")
-    db_stock = h.sql_int("SELECT SUM(stock) FROM tb_seckill_stock_bucket WHERE voucher_id = 1")
-    neg_buckets = h.sql_int("SELECT COUNT(*) FROM tb_seckill_stock_bucket WHERE voucher_id = 1 AND stock < 0")
+    db_stock = h.sql_int("SELECT SUM(stock) FROM tb_voucher_stock_bucket WHERE voucher_id = 1")
+    neg_buckets = h.sql_int("SELECT COUNT(*) FROM tb_voucher_stock_bucket WHERE voucher_id = 1 AND stock < 0")
     dup_pairs = h.sql_int(
         "SELECT COUNT(*) FROM (SELECT user_id, voucher_id FROM tb_voucher_order "
         "WHERE voucher_id = 1 GROUP BY user_id, voucher_id HAVING COUNT(*) > 1) t"
@@ -377,6 +359,11 @@ def run_s5_restart() -> tuple[int, dict[str, Any], dict | None]:
     redis_stock = int(h.redis("GET", "seckill:stock:1") or "-1")
 
     missing_confirmed = sorted(ok_ids - db_ids)
+    extra_orders = db_ids - ok_ids
+    db_pairs = {tuple(map(int, line.split("\t"))) for line in h.sql(
+        "SELECT id,user_id FROM tb_voucher_order WHERE voucher_id=1"
+    ).splitlines() if line.strip()}
+    unexplained_extra_orders = sorted(oid for oid, uid in db_pairs if oid in extra_orders and uid not in uncertain_users)
     redis_only_users = sorted(redis_users - db_users)
     unexplained_redis_only = sorted(set(redis_only_users) - uncertain_users)
     db_only_users = sorted(db_users - redis_users)
@@ -389,6 +376,7 @@ def run_s5_restart() -> tuple[int, dict[str, Any], dict | None]:
 
     confirmed_order_integrity = (
         len(missing_confirmed) == 0
+        and not unexplained_extra_orders
         and dup_pairs == 0
         and neg_buckets == 0
         and db_stock == h.STOCK - len(db_ids)
@@ -401,9 +389,10 @@ def run_s5_restart() -> tuple[int, dict[str, Any], dict | None]:
         confirmed_order_integrity
         and redis_db_gap == 0
         and len(redis_only_users) == 0
+        and redis_stock == h.STOCK - len(redis_users)
     )
 
-    if stock_full_parity:
+    if stock_full_parity and isinstance(redeliver_delta, int) and redeliver_delta > 0:
         verdict = "PASS"
         rc = h.EXIT_PASS
     elif confirmed_order_integrity and redis_db_gap > 0:
@@ -426,6 +415,8 @@ def run_s5_restart() -> tuple[int, dict[str, Any], dict | None]:
         "ok_ledger_count": len(ok_ids),
         "uncertain_user_count": len(uncertain_users),
         "missing_confirmed_count": len(missing_confirmed),
+        "unexplained_extra_order_count": len(unexplained_extra_orders),
+        "unexplained_extra_order_ids": unexplained_extra_orders,
         "dup_pairs": dup_pairs,
         "neg_buckets": neg_buckets,
         "db_stock": db_stock,
@@ -443,7 +434,7 @@ def run_s5_restart() -> tuple[int, dict[str, Any], dict | None]:
 def run_s6a_timeout_batch() -> tuple[int, dict[str, Any], dict | None]:
     """S6a: 10,000-order batch timeout refund (records t_before_start and t_app_ready separately)."""
     h.stop_app()
-    reset_synthetic_voucher(0, h.BUCKETS)
+    reset_synthetic_voucher(0, h.BUCKETS, expire_seconds=60)
 
     seed_ids = list(range(600_001, 600_001 + S6_BATCH_ORDERS))
     chunk = 1000
@@ -454,10 +445,10 @@ def run_s6a_timeout_batch() -> tuple[int, dict[str, Any], dict | None]:
             uid = 700_001 + idx
             bno = idx % h.BUCKETS
             vals.append(
-                f"({oid}, {uid}, 1, 0, {bno}, DATE_SUB(NOW(), INTERVAL 1200 SECOND), DATE_SUB(NOW(), INTERVAL 1200 SECOND))"
+                f"({oid}, {uid}, 1, 0, {bno}, DATE_SUB(NOW(), INTERVAL 1200 SECOND))"
             )
         h.sql(
-            "INSERT INTO tb_voucher_order (id, user_id, voucher_id, status, stock_bucket_id, create_time, update_time) VALUES "
+            "INSERT INTO tb_voucher_order (id, user_id, voucher_id, status, stock_bucket_id, create_time) VALUES "
             + ", ".join(vals),
             mutate=True,
         )
@@ -483,9 +474,11 @@ def run_s6a_timeout_batch() -> tuple[int, dict[str, Any], dict | None]:
         for x in h.sql("SELECT id FROM tb_voucher_order WHERE voucher_id=1 AND status=3").splitlines()
         if x.strip()
     }
-    bad_buckets = h.sql_int(
-        f"SELECT COUNT(*) FROM tb_seckill_stock_bucket WHERE voucher_id=1 AND stock != {S6_PER_BUCKET}"
-    )
+    bucket_after = h.bucket_stocks_map()
+    bad_buckets = sum(bucket_after.get(i) != S6_PER_BUCKET for i in range(h.BUCKETS))
+    exact_buckets = set(bucket_after) == set(range(h.BUCKETS))
+    refund_ids = fetch_redis_set_ints("seckill:refund:1")
+    sent_biz_ids = {int(x) for x in h.sql("SELECT biz_id FROM tb_local_message WHERE biz_type='REDIS_REFUND' AND status=1").splitlines() if x.strip()}
     redis_stock = int(h.redis("GET", "seckill:stock:1") or "-1")
     order_scard = int(h.redis("SCARD", "seckill:order:1") or "-1")
     refund_scard = int(h.redis("SCARD", "seckill:refund:1") or "-1")
@@ -495,6 +488,9 @@ def run_s6a_timeout_batch() -> tuple[int, dict[str, Any], dict | None]:
     ok = (
         timed_out_ids == set(seed_ids)
         and bad_buckets == 0
+        and exact_buckets
+        and refund_ids == set(seed_ids)
+        and sent_biz_ids == set(seed_ids)
         and redis_stock == S6_BATCH_ORDERS
         and order_scard == 0
         and refund_scard == S6_BATCH_ORDERS
@@ -509,6 +505,9 @@ def run_s6a_timeout_batch() -> tuple[int, dict[str, Any], dict | None]:
         "elapsed_from_app_ready_sec": round(t_done - t_app_ready, 3),
         "timed_out_exact_match": timed_out_ids == set(seed_ids),
         "bad_buckets": bad_buckets,
+        "exact_buckets": exact_buckets,
+        "refund_ids_exact": refund_ids == set(seed_ids),
+        "outbox_biz_ids_exact": sent_biz_ids == set(seed_ids),
         "redis_stock": redis_stock,
         "order_scard": order_scard,
         "refund_scard": refund_scard,
@@ -541,7 +540,7 @@ def run_s6b_refund_replay() -> tuple[int, dict[str, Any], dict | None]:
             break
         time.sleep(0.5)
 
-    rem_after = h.sql_int(f"SELECT COUNT(*) FROM tb_local_message WHERE id IN ({id_list}) AND status != 1")
+    rem_after = S6_REPLAY_ROWS - h.sql_int(f"SELECT COUNT(*) FROM tb_local_message WHERE id IN ({id_list}) AND status=1")
     redis_stock = int(h.redis("GET", "seckill:stock:1") or "-1")
     refund_scard = int(h.redis("SCARD", "seckill:refund:1") or "-1")
 
@@ -574,7 +573,7 @@ def verify_dedicated_redis_identity() -> str:
 def run_s6c_redis_outage() -> tuple[int, dict[str, Any], dict | None]:
     """S6c: Temporary dedicated Redis container stop/start & RedisRefundRelayTask recovery."""
     h.stop_app()
-    reset_synthetic_voucher(S6_BATCH_ORDERS - S6C_OUTAGE_ROWS, h.BUCKETS)
+    reset_synthetic_voucher(S6_BATCH_ORDERS, h.BUCKETS, redis_stock=S6_BATCH_ORDERS - S6C_OUTAGE_ROWS)
     vals = []
     users = []
     for i in range(S6C_OUTAGE_ROWS):
@@ -583,9 +582,9 @@ def run_s6c_redis_outage() -> tuple[int, dict[str, Any], dict | None]:
         users.append(str(uid))
         payload = json.dumps({"voucherId": 1, "userId": uid, "orderId": oid}, separators=(",", ":"))
         payload_sql = payload.replace("'", "''")
-        vals.append(f"('REDIS_REFUND', '{oid}', '{payload_sql}', 0, 0, NOW(), NOW(), NOW())")
+        vals.append(f"({oid}, 'REDIS_REFUND', '{oid}', '', '', '{payload_sql}', 0, 0, NOW(), NOW(), NOW())")
     h.sql(
-        "INSERT INTO tb_local_message (biz_type, biz_key, payload, status, retry_count, next_retry_time, create_time, update_time) VALUES "
+        "INSERT INTO tb_local_message (id, biz_type, biz_id, exchange, routing_key, payload, status, retry_count, next_retry_time, create_time, update_time) VALUES "
         + ", ".join(vals),
         mutate=True,
     )
@@ -682,6 +681,10 @@ def main(argv: list[str]) -> int:
         h.refuse(f"SCENE_HOLD is active at {h.HOLD}; inspect and clear manually before running {scenario}")
 
     batch_info = h.init_batch(scenario)
+    if hasattr(signal, "SIGTERM"):
+        def on_sigterm(signum, _frame):
+            raise h.SignalInterrupt(signum)
+        signal.signal(signal.SIGTERM, on_sigterm)
     try:
         fault_hash_meta = verify_fault_harness_hash()
         preflight_meta = h.verify_preflight(require_version="p0", write_report=True)

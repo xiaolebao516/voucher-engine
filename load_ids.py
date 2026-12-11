@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Load client that runs only inside ve-p0v-net against ve-p0v-app:8081."""
+"""Load client that runs only inside ve-p0v2-net against ve-p0v2-app:8081."""
 import asyncio
 import json
 import os
@@ -267,7 +267,7 @@ async def run_client(cfg):
 def parse_config(argv, environ):
     host = environ.get("TARGET_HOST", "")
     port = int(environ.get("TARGET_PORT", "0"))
-    if host != "ve-p0v-app" or port != 8081:
+    if host != "ve-p0v2-app" or port != 8081:
         print("refusing target %s:%s" % (host, port), file=sys.stderr)
         raise SystemExit(2)
     return {
