@@ -90,3 +90,14 @@
    - 要求 `mq_before` 与 `mq_after` 均满足 `error is None`、`stats_present is True` 且 `publish`/`ack` 为整数；
    - 出现计数重置（`publish`/`ack`/`redeliver` 下降，或 `orders > 0` 但 `ack_delta == 0`）、`redeliver` 字段从有变无（`before_present and not after_present`）或观测不足时，**绝不推定零**，统一标 `INCONCLUSIVE`（`inconclusive_mq_stats_unavailable`）并使 `indirect_batch_path_consistent = False`；
    - 仅当（a）前后均为整数且有效增量为 `0`（`observed_zero_delta`），或（b）前后均完整输出 `message_stats` 且前后同样省略零值 `redeliver` 键（`consistent_absent_both_before_and_after`）时，才支持间接证据。
+---
+
+## 6. 相对 `9efbc2976129c5e46b4749c2759de4f428acd5ed` 的第四轮最小修订（响应独立 Chat 第四轮复审）
+
+1. **现场修改追踪（`SCENE_MUTATED` / `SCENE_MUTATIONS` / `mark_scene_mutated()`）**：
+   - 在全部会修改现场状态的操作前显式登记（`stop_app()` 删除容器、`ensure_index()` 增删索引、`start_app()` 重建 `ve-p0v-app`、`reset_state()` 清表重置库存与 Redis、`ensure_deadlock_metric_enabled()`、`run_load()` 启动压测、`load_ids()` 写入核对表）；只读 `inspect` / `preflight` 不触发该标记。
+2. **修改现场后主动 `refuse()`、非零 `SystemExit` 及可捕获中断（`KeyboardInterrupt` / `SIGTERM`）均强制保留现场**：
+   - 当 `SCENE_MUTATED` 为真时，`refuse()` 不再仅抛出 `SystemExit(3)` 透传退出，而是通过 `hold_scene(..., exit_code=EXIT_REFUSED)` 记录 `scene_mutations` 与拒绝原因并写 `SCENE_HOLD`；
+   - `main()` 与 `__main__` 兜底捕获 `KeyboardInterrupt`、`SignalInterrupt`（`SIGTERM`，并在 `run_load()` 中先清理压测子进程）以及任意非零 `SystemExit`，凡已修改现场且尚无 `SCENE_HOLD` 者一律写入 `SCENE_HOLD` 后非零退出；修改现场前的拒绝或中断不写伪 `SCENE_HOLD`。
+3. **原子创建且绝不覆盖已有 `SCENE_HOLD`（`hold_scene()`）**：
+   - `hold_scene()` 改用 `os.open(..., O_CREAT | O_EXCL | O_WRONLY)` 原子创建全局 `SCENE_HOLD`；若 `SCENE_HOLD` 已存在（`FileExistsError`），严格保留既有 `SCENE_HOLD` 原文不覆盖。
