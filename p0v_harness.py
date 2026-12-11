@@ -13,8 +13,7 @@ Key guardrails enforced in this revision:
 - Never purges RabbitMQ queues to pass: pre-checks all 6 queues are empty; if
   non-empty, preserves the scene and halts with SCENE_HOLD.
 - Every entrypoint enforces SCENE_HOLD check, full preflight, and durability checks.
-  PASS exits 0; HOLD/FAIL/MISMATCH exits 2; REFUSED exits 3; INVALID exits 4;
-  INFO_ONLY (`inspect`) exits 10.
+  PASS exits 0; HOLD/FAIL/MISMATCH exits 2; REFUSED exits 3; INVALID exits 4.
 - Every invocation writes to a fresh, non-overwriting batch directory under
   `batches/<batch_id>/{results,logs,ledgers}` and refuses to overwrite files.
 - S4-S6 (fault-mixed, fault-kill, fault-refund) are explicitly disabled in this
@@ -22,6 +21,7 @@ Key guardrails enforced in this revision:
 """
 from __future__ import annotations
 
+import atexit
 import base64
 import datetime as dt
 import hashlib
@@ -32,6 +32,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 from pathlib import Path
 
 RUN = Path(__file__).resolve().parent
@@ -69,8 +70,11 @@ PROBE = {"n": 0, "on": False}
 BATCH: dict[str, Path | str] = {}
 
 HOLD = RUN / "SCENE_HOLD"
+RUN_LOCK = RUN / ".p0v_harness.lock"
 BATCHES = RUN / "batches"
 JARS = RUN / "jars"
+_LOCK_HANDLE = None
+_LOCK_ACQUIRED = False
 
 OFFICIAL_SECONDS = 20
 OFFICIAL_REPS = 3
@@ -216,6 +220,72 @@ def hold_scene(reason: str, evidence: dict, exit_code: int = EXIT_HOLD_OR_FAIL) 
             write_json(hold_copy, payload)
     print("SCENE_HOLD: " + reason, flush=True)
     raise SystemExit(exit_code)
+
+
+def release_exclusive_run_lock() -> None:
+    global _LOCK_HANDLE, _LOCK_ACQUIRED
+    handle = _LOCK_HANDLE
+    _LOCK_HANDLE = None
+    _LOCK_ACQUIRED = False
+    if handle is None:
+        return
+    try:
+        try:
+            import fcntl
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        except ImportError:
+            import msvcrt
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+    except Exception:
+        pass
+    try:
+        handle.close()
+    except Exception:
+        pass
+
+
+def acquire_exclusive_run_lock(step: str) -> None:
+    """Acquire non-blocking exclusive process lock to prevent concurrent harness runs."""
+    global _LOCK_HANDLE, _LOCK_ACQUIRED
+    if _LOCK_ACQUIRED:
+        return
+    RUN_LOCK.parent.mkdir(parents=True, exist_ok=True)
+    handle = RUN_LOCK.open("a+", encoding="utf-8")
+    try:
+        try:
+            import fcntl
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except ImportError:
+            import msvcrt
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+    except OSError:
+        try:
+            handle.seek(0)
+            holder = handle.read().strip()
+        except Exception:
+            holder = "<unreadable>"
+        try:
+            handle.close()
+        except Exception:
+            pass
+        refuse(
+            f"another p0v_harness process holds exclusive lock {RUN_LOCK} "
+            f"(holder={holder!r}); refusing concurrent execution"
+        )
+    handle.seek(0)
+    handle.truncate()
+    handle.write(json.dumps({
+        "pid": os.getpid(),
+        "step": step,
+        "batch_id": str(BATCH.get("id", "")),
+        "acquired_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+    }, ensure_ascii=False) + "\n")
+    handle.flush()
+    _LOCK_HANDLE = handle
+    _LOCK_ACQUIRED = True
+    atexit.register(release_exclusive_run_lock)
 
 
 def docker_inspect(name: str) -> dict | None:
@@ -1187,7 +1257,6 @@ def reset_state(
     """Reset synthetic DB/Redis state after verifying all 6 queues are already empty.
 
     Never purges queues. If any business, retry, or DLQ queue is non-empty,
-    or if unfinished Outbox rows or active concurrent writers exist,
     preserves the scene and halts with SCENE_HOLD.
     """
     if check_sum and sum(buckets) != stock:
@@ -1536,8 +1605,21 @@ def inspect_fallback_path(
     tx_per_order_approx = round(max(commits - probe, 0) / orders, 4) if orders else None
     rollback_per_order_approx = round(max(rollbacks, 0) / orders, 4) if orders else None
 
-    # Evaluate MQ stats availability explicitly: RabbitMQ omits `redeliver` key when a broker
-    # has never redelivered, but `message_stats` with integer `publish` & `ack` MUST be present.
+    # Evaluate MQ stats availability & monotonic continuity strictly:
+    # - Both before & after MUST have error=None, stats_present=True, and integer publish & ack.
+    # - Counter reset (publish/ack/redeliver decreased) or redeliver field disappearing
+    #   (present before, absent after) is NEVER treated as zero; marked INCONCLUSIVE.
+    # - Only two cases support indirect zero-redeliver evidence:
+    #   (a) Both before & after have integer redeliver and delta == 0 (with non-decreasing publish/ack);
+    #   (b) Both before & after have complete message_stats (non-decreasing publish, ack_delta > 0 when orders > 0)
+    #       AND both before & after omit the `redeliver` key consistently on the same zero-redeliver broker.
+    mq_before_stats_ok = (
+        isinstance(mq_before, dict)
+        and not mq_before.get("error")
+        and bool(mq_before.get("stats_present"))
+        and isinstance(mq_before.get("publish"), int)
+        and isinstance(mq_before.get("ack"), int)
+    )
     mq_after_stats_ok = (
         isinstance(mq_after, dict)
         and not mq_after.get("error")
@@ -1545,22 +1627,50 @@ def inspect_fallback_path(
         and isinstance(mq_after.get("publish"), int)
         and isinstance(mq_after.get("ack"), int)
     )
-    mq_before_ok = isinstance(mq_before, dict) and not mq_before.get("error")
+    mq_redeliver_before_present = bool(mq_before.get("redeliver_field_present")) if isinstance(mq_before, dict) else False
     mq_redeliver_after_present = bool(mq_after.get("redeliver_field_present")) if isinstance(mq_after, dict) else False
+    mq_redeliver_before_val = mq_before.get("redeliver") if isinstance(mq_before, dict) else None
     mq_redeliver_after_val = mq_after.get("redeliver") if isinstance(mq_after, dict) else None
-    if not (mq_before_ok and mq_after_stats_ok):
-        mq_redeliver_status = "unavailable"
+
+    if not (mq_before_stats_ok and mq_after_stats_ok):
+        mq_redeliver_status = "unavailable_insufficient_stats"
         mq_redeliver_zero_ok = False
-    elif isinstance(mq_redeliver_delta, int):
-        mq_redeliver_status = "observed_delta"
-        mq_redeliver_zero_ok = (mq_redeliver_delta == 0)
-    elif (not mq_redeliver_after_present) and (mq_redeliver_after_val is None):
-        # Broker reports message_stats (publish/ack present) and has never recorded a redelivery
-        mq_redeliver_status = "absent_on_zero_redeliver_broker"
-        mq_redeliver_zero_ok = True
     else:
-        mq_redeliver_status = "ambiguous_missing_before"
-        mq_redeliver_zero_ok = False
+        pub_delta = mq_after["publish"] - mq_before["publish"]
+        ack_delta = mq_after["ack"] - mq_before["ack"]
+        if pub_delta < 0 or ack_delta < 0 or (orders > 0 and ack_delta == 0):
+            mq_redeliver_status = "counter_reset_or_inconsistent_stats"
+            mq_redeliver_zero_ok = False
+        elif mq_redeliver_before_present and mq_redeliver_after_present:
+            if isinstance(mq_redeliver_before_val, int) and isinstance(mq_redeliver_after_val, int):
+                delta = mq_redeliver_after_val - mq_redeliver_before_val
+                if delta < 0:
+                    mq_redeliver_status = "redeliver_counter_reset"
+                    mq_redeliver_zero_ok = False
+                elif delta == 0:
+                    mq_redeliver_status = "observed_zero_delta"
+                    mq_redeliver_zero_ok = True
+                else:
+                    mq_redeliver_status = "observed_positive_redeliver"
+                    mq_redeliver_zero_ok = False
+            else:
+                mq_redeliver_status = "invalid_redeliver_type"
+                mq_redeliver_zero_ok = False
+        elif (not mq_redeliver_before_present) and (not mq_redeliver_after_present):
+            if mq_redeliver_before_val is None and mq_redeliver_after_val is None:
+                mq_redeliver_status = "consistent_absent_both_before_and_after"
+                mq_redeliver_zero_ok = True
+            else:
+                mq_redeliver_status = "inconsistent_absent_flag"
+                mq_redeliver_zero_ok = False
+        elif mq_redeliver_before_present and not mq_redeliver_after_present:
+            mq_redeliver_status = "redeliver_field_disappeared_or_reset"
+            mq_redeliver_zero_ok = False
+        else:
+            # Absent before, present after: cannot assume zero unless explicitly checked;
+            # positive after value is caught as redeliver, zero after value is still ambiguous transition.
+            mq_redeliver_status = "redeliver_field_appeared_after"
+            mq_redeliver_zero_ok = False
 
     if version != "p0":
         path_class = "baseline_single_row"
@@ -2112,6 +2222,8 @@ def summary(preflight_report: dict, app_meta: dict | None = None, stop_reason: s
     for name, cid in PROTECTED_IDS.items():
         info = docker_inspect(name)
         protected_ok[name] = bool(info and info["Id"] == cid and info["State"]["Status"] == "running")
+    failed_protected = [name for name, ok in protected_ok.items() if not ok]
+    protected_all_ok = bool(protected_ok) and (len(failed_protected) == 0)
     report = {
         "batch_id": str(BATCH.get("id", "")),
         "p0_sha": preflight_report.get("p0_sha"),
@@ -2119,11 +2231,18 @@ def summary(preflight_report: dict, app_meta: dict | None = None, stop_reason: s
         "runtime_hashes": preflight_report.get("runtime_hashes"),
         "app_meta": app_meta,
         "protected_unchanged": protected_ok,
-        "stop_reason": stop_reason,
-        "scene_hold": HOLD.exists(),
+        "protected_all_ok": protected_all_ok,
+        "stop_reason": stop_reason if protected_all_ok else (stop_reason or f"protected_service_drifted={failed_protected}"),
+        "scene_hold": HOLD.exists() or (not protected_all_ok),
     }
     write_json(Path(BATCH["results"]) / "summary-meta.json", report)
     print(json.dumps(report, ensure_ascii=False, indent=2), flush=True)
+    if not protected_all_ok:
+        hold_scene(
+            f"protected service final check failed: {failed_protected or 'no_protected_ids_bound'}",
+            {"protected_unchanged": protected_ok, "failed_protected": failed_protected},
+            exit_code=EXIT_HOLD_OR_FAIL,
+        )
 
 
 def parse_batch_id_flag(argv: list[str]) -> str | None:
@@ -2181,6 +2300,7 @@ def main() -> None:
         refuse(f"SCENE_HOLD exists at {HOLD}; inspect evidence and clear manually before running")
 
     if step == "preflight":
+        acquire_exclusive_run_lock(step)
         init_batch("preflight", custom_batch_id)
         report = verify_preflight(require_version=None, write_report=True, info_only_inspect=False)
         print(json.dumps(report, ensure_ascii=False, indent=2), flush=True)
@@ -2194,14 +2314,51 @@ def main() -> None:
         conc = int(pos[2])
         reps = int(pos[3]) if len(pos) > 3 else OFFICIAL_REPS
         seconds = int(pos[4]) if len(pos) > 4 else OFFICIAL_SECONDS
+        acquire_exclusive_run_lock(step)
         init_batch(f"{step}-{version}-c{conc}", custom_batch_id)
-        code = run_single_scenario(
-            version, scenario, conc, reps=reps, seconds=seconds, ignore_conn_close=ignore_conn_close
-        )
+        try:
+            code = run_single_scenario(
+                version, scenario, conc, reps=reps, seconds=seconds, ignore_conn_close=ignore_conn_close
+            )
+        except SystemExit:
+            raise
+        except Exception as exc:
+            hold_scene(
+                f"unexpected exception during {step}: {type(exc).__name__}: {exc}",
+                {
+                    "step": step,
+                    "version": version,
+                    "scenario": scenario,
+                    "exception_type": type(exc).__name__,
+                    "exception": str(exc),
+                    "traceback": traceback.format_exc()[-4000:],
+                },
+                exit_code=EXIT_HOLD_OR_FAIL,
+            )
         raise SystemExit(code)
 
     refuse(f"unknown or disabled subcommand: {step!r}")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except SystemExit:
+        raise
+    except Exception as exc:
+        # Top-level safety net: if a non-inspect invocation fails unexpectedly,
+        # preserve the scene with SCENE_HOLD instead of exiting silently without a hold.
+        step_arg = next((a for a in sys.argv[1:] if not a.startswith("--")), "")
+        if step_arg != "inspect":
+            hold_scene(
+                f"unhandled top-level exception: {type(exc).__name__}: {exc}",
+                {
+                    "argv": sys.argv[1:],
+                    "exception_type": type(exc).__name__,
+                    "exception": str(exc),
+                    "traceback": traceback.format_exc()[-4000:],
+                },
+                exit_code=EXIT_HOLD_OR_FAIL,
+            )
+        print(f"ERROR (inspect): {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+        raise SystemExit(EXIT_HOLD_OR_FAIL)
