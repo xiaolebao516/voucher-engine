@@ -1,0 +1,75 @@
+name: ve-p0v-20261211
+
+# Redacted stand-in for the compose file the run used.
+# The harness still opens compose.yml, and that file is not in this branch.
+# Do not point this example at a shared MySQL, Redis, or RabbitMQ.
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: ve-p0v-mysql
+    labels:
+      p0v.run: ve-p0v-20261211
+    ports:
+      - "127.0.0.1:13317:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: ${P0V_MYSQL_PASSWORD:?set P0V_MYSQL_PASSWORD}
+      MYSQL_DATABASE: voucher_p0v
+      P0V_MYSQL_USER: ${P0V_MYSQL_USER:?set P0V_MYSQL_USER}
+      P0V_MYSQL_PASSWORD: ${P0V_MYSQL_PASSWORD:?set P0V_MYSQL_PASSWORD}
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --innodb-buffer-pool-size=256M
+      - --innodb-flush-log-at-trx-commit=1
+      - --sync-binlog=1
+    volumes:
+      - ve-p0v-mysql-data:/var/lib/mysql
+      - ./init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    networks: [p0v]
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u\"$$P0V_MYSQL_USER\" -p\"$$P0V_MYSQL_PASSWORD\""]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    container_name: ve-p0v-redis
+    labels:
+      p0v.run: ve-p0v-20261211
+    ports:
+      - "127.0.0.1:16379:6379"
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy noeviction
+    volumes:
+      - ve-p0v-redis-data:/data
+    networks: [p0v]
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: ve-p0v-mq
+    labels:
+      p0v.run: ve-p0v-20261211
+    ports:
+      - "127.0.0.1:15673:5672"
+      - "127.0.0.1:25673:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: ${P0V_RABBIT_USER:?set P0V_RABBIT_USER}
+      RABBITMQ_DEFAULT_PASS: ${P0V_RABBIT_PASSWORD:?set P0V_RABBIT_PASSWORD}
+      RABBITMQ_DEFAULT_VHOST: p0v
+    volumes:
+      - ve-p0v-mq-data:/var/lib/rabbitmq
+      - ./rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+    networks: [p0v]
+
+networks:
+  p0v:
+    name: ve-p0v-net
+
+volumes:
+  ve-p0v-mysql-data:
+    name: ve-p0v-20261211-mysql
+  ve-p0v-redis-data:
+    name: ve-p0v-20261211-redis
+  ve-p0v-mq-data:
+    name: ve-p0v-20261211-mq
