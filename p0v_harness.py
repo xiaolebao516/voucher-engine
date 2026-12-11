@@ -13,7 +13,8 @@ Key guardrails enforced in this revision:
 - Never purges RabbitMQ queues to pass: pre-checks all 6 queues are empty; if
   non-empty, preserves the scene and halts with SCENE_HOLD.
 - Every entrypoint enforces SCENE_HOLD check, full preflight, and durability checks.
-  PASS exits 0; HOLD/FAIL/MISMATCH exits 2; REFUSED exits 3; INVALID exits 4.
+  PASS exits 0; HOLD/FAIL/MISMATCH exits 2; REFUSED exits 3; INVALID exits 4;
+  INFO_ONLY (`inspect`) exits 10.
 - Every invocation writes to a fresh, non-overwriting batch directory under
   `batches/<batch_id>/{results,logs,ledgers}` and refuses to overwrite files.
 - S4-S6 (fault-mixed, fault-kill, fault-refund) are explicitly disabled in this
@@ -57,11 +58,13 @@ EXIT_PASS = 0
 EXIT_HOLD_OR_FAIL = 2
 EXIT_REFUSED = 3
 EXIT_INVALID = 4
+EXIT_INFO_ONLY = 10
 
 BOUND: dict[str, str] = {}
 BOUND_META: dict[str, dict] = {}
 PROTECTED_IDS: dict[str, str] = {}
 PROTECTED_META: dict[str, dict] = {}
+EXPECTED_STACK_IDENTITY: dict | None = None
 PROBE = {"n": 0, "on": False}
 BATCH: dict[str, Path | str] = {}
 
@@ -205,6 +208,7 @@ def hold_scene(reason: str, evidence: dict, exit_code: int = EXIT_HOLD_OR_FAIL) 
         "evidence": evidence,
         "at": time.time(),
     }
+    # Global SCENE_HOLD lock (blocks any subsequent entrypoint until manually cleared)
     HOLD.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     if "dir" in BATCH:
         hold_copy = Path(BATCH["dir"]) / "SCENE_HOLD.json"
@@ -230,27 +234,117 @@ def docker_image_inspect(image_id: str) -> dict | None:
     return data[0] if data else None
 
 
-def image_matches_expected(expected: str, config_image: str, repo_tags: list[str]) -> bool:
+def load_expected_stack_identity(required: bool = True) -> dict | None:
+    """Load independently verified EE317 isolated stack identity (JSON file or env).
+
+    Expected schema:
+    {
+      "protected_mysql_id": "<full 64-hex container id>",
+      "network_id": "<full 64-hex network id>",
+      "containers": {
+        "ve-p0v-mysql": {"id": "<64-hex>", "image_id": "sha256:...", "volumes": ["<exact volume name>", ...]},
+        "ve-p0v-redis": {"id": "<64-hex>", "image_id": "sha256:...", "volumes": [...]},
+        "ve-p0v-mq":    {"id": "<64-hex>", "image_id": "sha256:...", "volumes": [...]},
+        "ve-p0v-probe": {"id": "<64-hex>", "image_id": "sha256:...", "volumes": [...]}
+      },
+      "app_image_id": "sha256:..."  (optional; verified whenever present)
+    }
+    """
+    raw_json = os.environ.get("P0V_EXPECTED_STACK_IDENTITY_JSON", "").strip()
+    file_path = os.environ.get("P0V_EXPECTED_STACK_IDENTITY_FILE", "").strip()
+    if raw_json and file_path:
+        refuse("set only one of P0V_EXPECTED_STACK_IDENTITY_FILE or P0V_EXPECTED_STACK_IDENTITY_JSON")
+    if not raw_json and not file_path:
+        if required:
+            refuse(
+                "missing P0V_EXPECTED_STACK_IDENTITY_FILE (or P0V_EXPECTED_STACK_IDENTITY_JSON); "
+                "official preflight/run requires independently verified EE317 stack identity "
+                "(use read-only `inspect` first to collect values for independent review)"
+            )
+        return None
+    try:
+        if file_path:
+            p = Path(file_path)
+            if not p.exists():
+                refuse(f"P0V_EXPECTED_STACK_IDENTITY_FILE not found: {p}")
+            data = json.loads(p.read_text(encoding="utf-8"))
+        else:
+            data = json.loads(raw_json)
+    except Exception as exc:
+        refuse(f"invalid expected stack identity JSON: {exc}")
+    if not isinstance(data, dict):
+        refuse("expected stack identity must be a JSON object")
+    if not str(data.get("protected_mysql_id", "")).strip():
+        refuse("expected stack identity missing 'protected_mysql_id'")
+    if not str(data.get("network_id", "")).strip():
+        refuse("expected stack identity missing 'network_id'")
+    containers = data.get("containers")
+    if not isinstance(containers, dict):
+        refuse("expected stack identity missing 'containers' mapping")
+    for cname in REQUIRED_INFRA:
+        entry = containers.get(cname)
+        if not isinstance(entry, dict):
+            refuse(f"expected stack identity missing container entry for {cname!r}")
+        if not str(entry.get("id", "")).strip() or not str(entry.get("image_id", "")).strip():
+            refuse(f"expected stack identity for {cname!r} must include non-empty 'id' and 'image_id'")
+        if not isinstance(entry.get("volumes"), list):
+            refuse(f"expected stack identity for {cname!r} must include 'volumes' list (may be empty)")
+    return data
+
+
+def image_matches_expected(
+    expected: str,
+    config_image: str,
+    repo_tags: list[str],
+    image_id: str = "",
+    img_info_present: bool = True,
+    expected_image_id: str | None = None,
+) -> bool:
+    """Require Config.Image AND RepoTags to match expected tag (no OR bypass).
+
+    If expected_image_id is provided, image_id must also match it exactly.
+    """
+    if not img_info_present or not image_id:
+        return False
     accepted = {expected, f"library/{expected}", f"docker.io/library/{expected}"}
-    if config_image in accepted:
-        return True
-    return any(tag in accepted for tag in (repo_tags or []))
+    config_ok = (config_image in accepted) or (config_image == image_id)
+    tags_ok = any(tag in accepted for tag in (repo_tags or []))
+    if not (config_ok and tags_ok):
+        return False
+    if expected_image_id and image_id != expected_image_id:
+        return False
+    return True
 
 
-def verify_container_image(name: str, info: dict) -> dict:
+def verify_container_image(name: str, info: dict, expected_identity: dict | None = None) -> dict:
     expected = ALLOWED[name]
     cfg_img = str(info.get("Config", {}).get("Image", ""))
     img_id = str(info.get("Image", ""))
     img_info = docker_image_inspect(img_id) if img_id else None
     repo_tags = list((img_info or {}).get("RepoTags") or [])
     repo_digests = list((img_info or {}).get("RepoDigests") or [])
-    if not image_matches_expected(expected, cfg_img, repo_tags):
+    ident = expected_identity if expected_identity is not None else EXPECTED_STACK_IDENTITY
+    expected_img_id = None
+    if ident:
+        if name == "ve-p0v-app":
+            expected_img_id = str(ident.get("app_image_id", "")).strip() or None
+        else:
+            expected_img_id = str((ident.get("containers") or {}).get(name, {}).get("image_id", "")).strip() or None
+    if not image_matches_expected(
+        expected,
+        cfg_img,
+        repo_tags,
+        image_id=img_id,
+        img_info_present=(img_info is not None),
+        expected_image_id=expected_img_id,
+    ):
         refuse(
-            f"image mismatch on {name}: expected {expected!r}, "
-            f"config_image={cfg_img!r}, repo_tags={repo_tags!r}"
+            f"image mismatch on {name}: expected={expected!r}, expected_image_id={expected_img_id!r}, "
+            f"config_image={cfg_img!r}, image_id={img_id!r}, repo_tags={repo_tags!r}"
         )
     return {
         "expected": expected,
+        "expected_image_id": expected_img_id,
         "config_image": cfg_img,
         "image_id": img_id,
         "repo_tags": repo_tags,
@@ -258,7 +352,17 @@ def verify_container_image(name: str, info: dict) -> dict:
     }
 
 
-def verify_container_network_and_mounts(name: str, info: dict) -> dict:
+def volume_name_looks_isolated(mname: str) -> bool:
+    """Strict prefix/naming check used even before pinned identity is loaded."""
+    low = mname.lower()
+    return bool(re.fullmatch(r"(ve[-_]?p0v[-_].+|p0v[-_].+)", low))
+
+
+def verify_container_network_and_mounts(
+    name: str,
+    info: dict,
+    expected_identity: dict | None = None,
+) -> dict:
     networks = info.get("NetworkSettings", {}).get("Networks") or {}
     net_names = sorted(networks.keys())
     if net_names != [ISOLATED_NETWORK]:
@@ -266,7 +370,15 @@ def verify_container_network_and_mounts(name: str, info: dict) -> dict:
             f"network isolation violation on {name}: attached={net_names!r}, "
             f"expected only [{ISOLATED_NETWORK!r}]"
         )
+    ident = expected_identity if expected_identity is not None else EXPECTED_STACK_IDENTITY
+    actual_net_id = networks[ISOLATED_NETWORK].get("NetworkID")
+    if ident and ident.get("network_id") and actual_net_id != ident["network_id"]:
+        refuse(
+            f"isolated network ID mismatch on {name}: actual={actual_net_id!r} "
+            f"expected={ident['network_id']!r}"
+        )
     mounts_summary = []
+    volume_names = []
     run_resolved = str(RUN.resolve())
     probe_work_ok = False
     for m in info.get("Mounts") or []:
@@ -283,7 +395,8 @@ def verify_container_network_and_mounts(name: str, info: dict) -> dict:
             "rw": mrw,
         })
         if mtype == "volume":
-            if "p0v" not in mname.lower():
+            volume_names.append(mname)
+            if not volume_name_looks_isolated(mname):
                 refuse(f"non-isolated volume mounted on {name}: {mname!r} -> {mdst!r}")
         elif mtype == "bind":
             src_res = str(Path(msrc).resolve()) if msrc else ""
@@ -293,22 +406,38 @@ def verify_container_network_and_mounts(name: str, info: dict) -> dict:
                 probe_work_ok = True
             elif not (src_res == run_resolved or src_res.startswith(run_resolved + os.sep)):
                 refuse(f"unexpected bind mount outside isolated run dir on {name}: {msrc!r} -> {mdst!r}")
+        elif mtype == "tmpfs":
+            continue
+        else:
+            refuse(f"unexpected mount type {mtype!r} on {name}: {msrc!r} -> {mdst!r}")
     if name == "ve-p0v-probe" and not probe_work_ok:
         refuse("ve-p0v-probe missing /work bind mount to isolated run directory")
+    if ident and name in REQUIRED_INFRA:
+        expected_vols = sorted(str(v) for v in (ident.get("containers") or {}).get(name, {}).get("volumes", []))
+        actual_vols = sorted(volume_names)
+        if actual_vols != expected_vols:
+            refuse(
+                f"volume set mismatch on {name}: actual={actual_vols!r} expected={expected_vols!r}"
+            )
     return {
         "networks": net_names,
-        "network_id": networks[ISOLATED_NETWORK].get("NetworkID"),
+        "network_id": actual_net_id,
         "ip_address": networks[ISOLATED_NETWORK].get("IPAddress"),
+        "volumes": sorted(volume_names),
         "mounts": mounts_summary,
     }
 
 
-def verify_isolated_network_members() -> dict:
+def verify_isolated_network_members(expected_identity: dict | None = None) -> dict:
     proc = run(["docker", "network", "inspect", ISOLATED_NETWORK], check=False, timeout=30)
     if proc.returncode != 0:
         refuse(f"isolated network {ISOLATED_NETWORK} not found")
     data = json.loads(proc.stdout)
     net = data[0] if data else {}
+    net_id = net.get("Id")
+    ident = expected_identity if expected_identity is not None else EXPECTED_STACK_IDENTITY
+    if ident and ident.get("network_id") and net_id != ident["network_id"]:
+        refuse(f"isolated network ID mismatch: actual={net_id!r} expected={ident['network_id']!r}")
     containers = net.get("Containers") or {}
     attached = {}
     for cid, cmeta in containers.items():
@@ -316,7 +445,7 @@ def verify_isolated_network_members() -> dict:
         attached[cname] = cid[:12]
         if cname not in ALLOWED:
             refuse(f"non-allowlisted container {cname!r} attached to {ISOLATED_NETWORK}")
-    return {"network_id": net.get("Id"), "containers": attached}
+    return {"network_id": net_id, "containers": attached}
 
 
 def assert_world(require_app: bool = False) -> None:
@@ -336,6 +465,7 @@ def assert_world(require_app: bool = False) -> None:
         if labels.get("p0v.run") != RUN_ID:
             refuse(f"label mismatch on {name}")
         verify_container_image(name, info)
+        verify_container_network_and_mounts(name, info)
     for banned in PROTECTED_SHARED:
         if docker_inspect(banned) is not None:
             refuse(f"shared container is present: {banned}")
@@ -437,17 +567,31 @@ def queue_state(queue_name: str = "order.create.queue") -> dict:
         q = mq_json(f"/queues/{VHOST}/{queue_name}")
     except Exception as exc:
         return {"error": str(exc)}
-    stats = q.get("message_stats") or {}
+    if not isinstance(q, dict) or not q:
+        return {"error": "empty or non-object RabbitMQ queue response"}
+    missing = []
+    for field in ("messages_ready", "messages_unacknowledged", "consumers", "messages"):
+        val = q.get(field)
+        if not isinstance(val, int) or isinstance(val, bool):
+            missing.append(field)
+    if not isinstance(q.get("durable"), bool):
+        missing.append("durable")
+    stats = q.get("message_stats")
+    stats_dict = stats if isinstance(stats, dict) else {}
     return {
-        "ready": q.get("messages_ready", 0),
-        "unacked": q.get("messages_unacknowledged", 0),
-        "consumers": q.get("consumers", 0),
-        "messages": q.get("messages", 0),
+        "error": f"missing_or_invalid_fields={missing}" if missing else None,
+        "fields_complete": len(missing) == 0,
+        "ready": q.get("messages_ready"),
+        "unacked": q.get("messages_unacknowledged"),
+        "consumers": q.get("consumers"),
+        "messages": q.get("messages"),
         "durable": q.get("durable"),
-        "publish": stats.get("publish"),
-        "deliver_get": stats.get("deliver_get"),
-        "ack": stats.get("ack"),
-        "redeliver": stats.get("redeliver"),
+        "stats_present": isinstance(stats, dict),
+        "publish": stats_dict.get("publish"),
+        "deliver_get": stats_dict.get("deliver_get"),
+        "ack": stats_dict.get("ack"),
+        "redeliver": stats_dict.get("redeliver"),
+        "redeliver_field_present": ("redeliver" in stats_dict),
     }
 
 
@@ -455,39 +599,88 @@ def all_queues_state() -> dict[str, dict]:
     return {qname: queue_state(qname) for qname in QUEUES}
 
 
-def queues_empty_check(states: dict[str, dict]) -> tuple[bool, list[str]]:
+def queues_empty_check(states: dict[str, dict], require_durable: bool = True) -> tuple[bool, list[str]]:
     issues = []
     for qname, st in states.items():
-        if st.get("error"):
-            issues.append(f"{qname}: error={st['error']}")
+        if not isinstance(st, dict) or st.get("error"):
+            issues.append(f"{qname}: error={st.get('error') if isinstance(st, dict) else 'invalid_state'}")
             continue
-        if st.get("ready", 0) != 0 or st.get("unacked", 0) != 0 or st.get("messages", 0) != 0:
-            issues.append(
-                f"{qname}: ready={st.get('ready')} unacked={st.get('unacked')} messages={st.get('messages')}"
-            )
+        ready = st.get("ready")
+        unacked = st.get("unacked")
+        messages = st.get("messages")
+        if not all(isinstance(v, int) and not isinstance(v, bool) for v in (ready, unacked, messages)):
+            issues.append(f"{qname}: missing_numeric_counts ready={ready!r} unacked={unacked!r} messages={messages!r}")
+            continue
+        if require_durable and st.get("durable") is not True:
+            issues.append(f"{qname}: durable={st.get('durable')!r} (expected True)")
+        if ready != 0 or unacked != 0 or messages != 0:
+            issues.append(f"{qname}: ready={ready} unacked={unacked} messages={messages}")
     return len(issues) == 0, issues
 
 
 def assert_all_queues_empty(context: str) -> dict[str, dict]:
-    """Pre-check all business, retry, and DLQ queues are empty. Never purges."""
+    """Pre-check all business, retry, and DLQ queues are empty, complete, and durable. Never purges."""
     states = all_queues_state()
-    ok, issues = queues_empty_check(states)
+    ok, issues = queues_empty_check(states, require_durable=True)
     if not ok:
         hold_scene(
-            f"queues non-empty at {context} (preserving scene; purge disabled)",
+            f"queues non-empty, non-durable, or incomplete at {context} (preserving scene; purge disabled)",
             {"context": context, "issues": issues, "queues": states},
             exit_code=EXIT_HOLD_OR_FAIL,
         )
     return states
 
 
-def bind_stack_readonly() -> dict:
+def check_db_clean_and_idle(context: str, require_zero_pending_outbox: bool = True) -> dict:
+    """Check unfinished Outbox rows and active concurrent write queries without mutating state."""
+    pending_outbox = sql_int("SELECT COUNT(*) FROM tb_local_message WHERE status = 0")
+    total_outbox = sql_int("SELECT COUNT(*) FROM tb_local_message")
+    order_rows = sql_int("SELECT COUNT(*) FROM tb_voucher_order")
+    consume_log_rows = sql_int("SELECT COUNT(*) FROM tb_mq_consume_log")
+    active_writers_raw = sql(
+        "SELECT ID, USER, HOST, DB, COMMAND, TIME, STATE, LEFT(COALESCE(INFO,''), 120) "
+        "FROM information_schema.PROCESSLIST "
+        "WHERE ID <> CONNECTION_ID() "
+        "AND COMMAND <> 'Sleep' "
+        "AND USER NOT IN ('system user', 'event_scheduler') "
+        "AND (INFO IS NOT NULL AND INFO REGEXP '^(INSERT|UPDATE|DELETE|REPLACE|TRUNCATE|ALTER|CREATE|DROP)')"
+    )
+    active_writers = [ln for ln in active_writers_raw.splitlines() if ln.strip()]
+    snapshot = {
+        "context": context,
+        "pending_outbox_status0": pending_outbox,
+        "total_outbox_rows": total_outbox,
+        "order_rows": order_rows,
+        "consume_log_rows": consume_log_rows,
+        "active_concurrent_writers": active_writers,
+    }
+    if require_zero_pending_outbox and pending_outbox > 0:
+        hold_scene(
+            f"unfinished outbox rows (tb_local_message status=0 count={pending_outbox}) at {context}; preserving scene",
+            snapshot,
+            exit_code=EXIT_HOLD_OR_FAIL,
+        )
+    if active_writers:
+        hold_scene(
+            f"active concurrent MySQL writers detected at {context}; preserving scene",
+            snapshot,
+            exit_code=EXIT_HOLD_OR_FAIL,
+        )
+    return snapshot
+
+
+def bind_stack_readonly(require_pinned_identity: bool = True) -> dict:
     """Strictly read-only identity binding for the existing isolated stack.
 
     Never invokes docker compose up, docker run, or docker start.
     Verifies protected service, absence of shared containers, isolated
     container IDs, labels, images, ve-p0v-net network, and volumes/mounts.
+    When require_pinned_identity=True (all official preflight/run commands),
+    requires exact match against independently verified EE317 stack identity.
     """
+    global EXPECTED_STACK_IDENTITY
+    EXPECTED_STACK_IDENTITY = load_expected_stack_identity(required=require_pinned_identity)
+
     PROTECTED_IDS.clear()
     PROTECTED_META.clear()
     external = env_required("P0V_PROTECTED_MYSQL")
@@ -498,6 +691,11 @@ def bind_stack_readonly() -> dict:
     ports_str = json.dumps(ext_info["NetworkSettings"]["Ports"])
     if external_port not in ports_str:
         refuse(f"{external} is not bound to {external_port}")
+    if EXPECTED_STACK_IDENTITY and ext_info["Id"] != EXPECTED_STACK_IDENTITY["protected_mysql_id"]:
+        refuse(
+            f"protected container ID mismatch on {external}: actual={ext_info['Id']!r} "
+            f"expected={EXPECTED_STACK_IDENTITY['protected_mysql_id']!r}"
+        )
     PROTECTED_IDS[external] = ext_info["Id"]
     PROTECTED_META[external] = {
         "id": ext_info["Id"],
@@ -511,7 +709,7 @@ def bind_stack_readonly() -> dict:
         if docker_inspect(name) is not None:
             refuse(f"shared container exists and must stay untouched: {name}")
 
-    net_members = verify_isolated_network_members()
+    net_members = verify_isolated_network_members(EXPECTED_STACK_IDENTITY)
 
     BOUND.clear()
     BOUND_META.clear()
@@ -524,8 +722,12 @@ def bind_stack_readonly() -> dict:
             refuse(f"{name} missing or mismatched p0v.run label")
         if info["State"]["Status"] != "running":
             refuse(f"{name} is not running (status={info['State']['Status']!r})")
-        img_meta = verify_container_image(name, info)
-        net_mount_meta = verify_container_network_and_mounts(name, info)
+        if EXPECTED_STACK_IDENTITY:
+            exp_cid = EXPECTED_STACK_IDENTITY["containers"][name]["id"]
+            if info["Id"] != exp_cid:
+                refuse(f"container ID mismatch on {name}: actual={info['Id']!r} expected={exp_cid!r}")
+        img_meta = verify_container_image(name, info, EXPECTED_STACK_IDENTITY)
+        net_mount_meta = verify_container_network_and_mounts(name, info, EXPECTED_STACK_IDENTITY)
         BOUND[name] = info["Id"]
         BOUND_META[name] = {
             "id": info["Id"],
@@ -540,8 +742,8 @@ def bind_stack_readonly() -> dict:
         labels = app_info["Config"].get("Labels") or {}
         if labels.get("p0v.run") != RUN_ID:
             refuse("ve-p0v-app exists without this run label")
-        img_meta = verify_container_image("ve-p0v-app", app_info)
-        net_mount_meta = verify_container_network_and_mounts("ve-p0v-app", app_info)
+        img_meta = verify_container_image("ve-p0v-app", app_info, EXPECTED_STACK_IDENTITY)
+        net_mount_meta = verify_container_network_and_mounts("ve-p0v-app", app_info, EXPECTED_STACK_IDENTITY)
         BOUND["ve-p0v-app"] = app_info["Id"]
         BOUND_META["ve-p0v-app"] = {
             "id": app_info["Id"],
@@ -553,14 +755,23 @@ def bind_stack_readonly() -> dict:
 
     assert_world(require_app=False)
     return {
+        "pinned_identity_verified": EXPECTED_STACK_IDENTITY is not None,
         "protected": PROTECTED_META,
         "network": net_members,
         "bound": BOUND_META,
     }
 
 
-def verify_runtime_hashes(require_version: str | None = None) -> dict:
-    """Verify SHA-256 hashes of local runtime script, driver, JAR, and compose.yml."""
+def verify_runtime_hashes(
+    require_version: str | None = None,
+    require_pinned_hashes: bool = True,
+) -> dict:
+    """Verify SHA-256 hashes of local runtime script, driver, JAR, and compose.yml.
+
+    When require_pinned_hashes=True (official preflight and all benchmark entrypoints),
+    required files MUST exist and MUST match independently verified P0V_EXPECTED_*_SHA256
+    environment variables (never self-attesting with ad-hoc measured values).
+    """
     harness_path = Path(__file__).resolve()
     load_host_path = RUN / "load_ids.py"
     if not load_host_path.exists():
@@ -569,6 +780,7 @@ def verify_runtime_hashes(require_version: str | None = None) -> dict:
     harness_sha = sha256_file(harness_path)
     load_host_sha = sha256_file(load_host_path)
 
+    # Verify /work/load_ids.py inside ve-p0v-probe matches host byte-for-byte
     probe_hash_proc = dexec(
         "ve-p0v-probe",
         ["python", "-c", "import hashlib; print(hashlib.sha256(open('/work/load_ids.py','rb').read()).hexdigest())"],
@@ -580,30 +792,48 @@ def verify_runtime_hashes(require_version: str | None = None) -> dict:
 
     compose_path = RUN / "compose.yml"
     compose_sha = sha256_file(compose_path) if compose_path.exists() else None
+    if require_pinned_hashes and not compose_sha:
+        refuse(f"missing compose.yml at {compose_path}")
 
     p0_jar = JARS / "p0-50c1161.jar"
     base_jar = JARS / "baseline-86dbf35.jar"
     p0_jar_sha = sha256_file(p0_jar) if p0_jar.exists() else None
     base_jar_sha = sha256_file(base_jar) if base_jar.exists() else None
 
-    if require_version == "p0" and not p0_jar_sha:
+    need_p0_jar = (require_version in (None, "p0"))
+    need_base_jar = (require_version == "baseline")
+    if require_pinned_hashes and need_p0_jar and not p0_jar_sha:
         refuse(f"missing P0 jar at {p0_jar}")
-    if require_version == "baseline" and not base_jar_sha:
+    if need_base_jar and not base_jar_sha:
         refuse(f"missing baseline jar at {base_jar}")
 
     expected_checks = [
-        ("P0V_EXPECTED_HARNESS_SHA256", harness_sha, "p0v_harness.py"),
-        ("P0V_EXPECTED_LOAD_IDS_SHA256", load_host_sha, "load_ids.py"),
-        ("P0V_EXPECTED_P0_JAR_SHA256", p0_jar_sha, "p0-50c1161.jar"),
-        ("P0V_EXPECTED_BASE_JAR_SHA256", base_jar_sha, "baseline-86dbf35.jar"),
+        ("P0V_EXPECTED_HARNESS_SHA256", harness_sha, "p0v_harness.py", require_pinned_hashes),
+        ("P0V_EXPECTED_LOAD_IDS_SHA256", load_host_sha, "load_ids.py", require_pinned_hashes),
+        ("P0V_EXPECTED_COMPOSE_SHA256", compose_sha, "compose.yml", require_pinned_hashes),
+        ("P0V_EXPECTED_P0_JAR_SHA256", p0_jar_sha, "p0-50c1161.jar", require_pinned_hashes and need_p0_jar),
+        ("P0V_EXPECTED_BASE_JAR_SHA256", base_jar_sha, "baseline-86dbf35.jar", require_pinned_hashes and need_base_jar),
     ]
-    for env_name, actual, label in expected_checks:
+    verified_pinned: dict[str, bool] = {}
+    for env_name, actual, label, must_pin in expected_checks:
         expected = os.environ.get(env_name, "").strip().lower()
+        if must_pin and not expected:
+            refuse(
+                f"missing required pinned hash {env_name} for {label}; "
+                "refusing to self-attest with unverified local file"
+            )
         if expected:
+            if not re.fullmatch(r"[0-9a-f]{64}", expected):
+                refuse(f"invalid SHA-256 format in {env_name}: {expected!r}")
             if not actual or actual.lower() != expected:
                 refuse(f"{label} SHA-256 mismatch: expected={expected} actual={actual}")
+            verified_pinned[label] = True
+        else:
+            verified_pinned[label] = False
 
     return {
+        "pinned_hashes_enforced": require_pinned_hashes,
+        "verified_pinned": verified_pinned,
         "harness_path": str(harness_path),
         "harness_sha256": harness_sha,
         "load_ids_host_sha256": load_host_sha,
@@ -654,9 +884,18 @@ def ensure_deadlock_metric_enabled() -> str:
     return text
 
 
-def verify_preflight(require_version: str | None = None, write_report: bool = False) -> dict:
-    """Full strictly read-only preflight verification required before every run."""
-    if HOLD.exists():
+def verify_preflight(
+    require_version: str | None = None,
+    write_report: bool = False,
+    info_only_inspect: bool = False,
+) -> dict:
+    """Full strictly read-only preflight verification required before every run.
+
+    When info_only_inspect=True (`inspect` subcommand), collects read-only EE317
+    stack identity and runtime hashes without requiring pre-pinned env vars, and
+    ALWAYS marks verdict as INFO_ONLY_NOT_RUN_APPROVAL (exits non-zero).
+    """
+    if not info_only_inspect and HOLD.exists():
         refuse(f"SCENE_HOLD exists at {HOLD}; inspect evidence and clear manually before running")
 
     if diag_tomcat_max_keep_alive() is not None:
@@ -677,9 +916,14 @@ def verify_preflight(require_version: str | None = None, write_report: bool = Fa
         if git(b_repo, "status", "--porcelain", "--untracked-files=no"):
             refuse("baseline worktree is dirty")
 
-    stack_info = bind_stack_readonly()
-    runtime_hashes = verify_runtime_hashes(require_version=require_version)
+    enforce_pins = not info_only_inspect
+    stack_info = bind_stack_readonly(require_pinned_identity=enforce_pins)
+    runtime_hashes = verify_runtime_hashes(
+        require_version=require_version,
+        require_pinned_hashes=enforce_pins,
+    )
 
+    # Read-only DB sentinel & durability
     sentinel = sql("SELECT run_id FROM p0v_sentinel WHERE id=1")
     db = sql("SELECT DATABASE()")
     if sentinel != RUN_ID or db != DB:
@@ -695,16 +939,26 @@ def verify_preflight(require_version: str | None = None, write_report: bool = Fa
     if durability.get("redis_ping") != "PONG":
         refuse(f"redis ping failed: {durability.get('redis_ping')!r}")
 
+    # Read-only RabbitMQ overview & all 6 queues emptiness + durability + field completeness
     overview = mq_json("/overview")
     if "rabbitmq_version" not in overview:
         refuse("rabbit management overview did not return rabbitmq_version")
-    queues = assert_all_queues_empty("preflight")
-    non_durable = [q for q, st in queues.items() if st.get("durable") is not True]
-    if non_durable:
-        refuse(f"non-durable RabbitMQ queues detected: {non_durable}")
+    if info_only_inspect:
+        queues = all_queues_state()
+        db_idle = {
+            "pending_outbox_status0": sql_int("SELECT COUNT(*) FROM tb_local_message WHERE status = 0"),
+            "total_outbox_rows": sql_int("SELECT COUNT(*) FROM tb_local_message"),
+            "order_rows": sql_int("SELECT COUNT(*) FROM tb_voucher_order"),
+            "consume_log_rows": sql_int("SELECT COUNT(*) FROM tb_mq_consume_log"),
+        }
+    else:
+        queues = assert_all_queues_empty("preflight")
+        db_idle = check_db_clean_and_idle("preflight", require_zero_pending_outbox=True)
 
+    verdict = "INFO_ONLY_NOT_RUN_APPROVAL" if info_only_inspect else "PASS"
     report = {
-        "verdict": "PASS",
+        "verdict": verdict,
+        "run_approval": False if info_only_inspect else True,
         "readonly_preflight": True,
         "batch_id": str(BATCH.get("id", "")),
         "run_id": RUN_ID,
@@ -716,13 +970,19 @@ def verify_preflight(require_version: str | None = None, write_report: bool = Fa
         "rabbitmq_version": overview.get("rabbitmq_version"),
         "vhost": VHOST,
         "queues_preflight": queues,
+        "db_state_preflight": db_idle,
         "database": DB,
         "sentinel": sentinel,
         "scene_hold": HOLD.exists(),
-        "note": "strictly read-only preflight; no containers started, no queues purged, original bench scripts not executed",
+        "note": (
+            "INFO-ONLY read-only identity & hash inventory; NOT a run approval (exits non-zero)."
+            if info_only_inspect
+            else "strictly read-only preflight with pinned stack identity & artifact hashes; no containers started, no queues purged"
+        ),
     }
     if write_report and "results" in BATCH:
-        write_json(Path(BATCH["results"]) / "preflight.json", report)
+        fname = "inspect-readonly.json" if info_only_inspect else "preflight.json"
+        write_json(Path(BATCH["results"]) / fname, report)
     return report
 
 
@@ -793,14 +1053,19 @@ def app_cmd(version: str) -> list[str]:
 
 
 def stop_app() -> None:
+    assert_world(require_app=False)
     info = docker_inspect("ve-p0v-app")
     if info is None:
         BOUND.pop("ve-p0v-app", None)
         return
+    if "ve-p0v-app" in BOUND and info["Id"] != BOUND["ve-p0v-app"]:
+        refuse(f"refusing to stop ve-p0v-app: container ID drifted ({info['Id']!r} != {BOUND['ve-p0v-app']!r})")
     labels = info["Config"].get("Labels") or {}
     if labels.get("p0v.run") != RUN_ID:
         refuse("refusing to stop an app container without this run label")
-    run(["docker", "rm", "-f", "ve-p0v-app"], check=False, timeout=60)
+    verify_container_image("ve-p0v-app", info)
+    verify_container_network_and_mounts("ve-p0v-app", info)
+    run(["docker", "rm", "-f", info["Id"]], check=True, timeout=60)
     BOUND.pop("ve-p0v-app", None)
 
 
@@ -837,6 +1102,7 @@ def start_app(version: str) -> dict:
     net_mount_meta = verify_container_network_and_mounts("ve-p0v-app", info)
     BOUND["ve-p0v-app"] = info["Id"]
 
+    # Verify in-container /app/app.jar hash matches host JAR byte-for-byte
     in_jar_sha = dexec("ve-p0v-app", ["sha256sum", "/app/app.jar"], timeout=30).stdout.split()[0]
     if in_jar_sha != host_jar_sha:
         refuse(f"app jar hash mismatch host={host_jar_sha} vs container={in_jar_sha}")
@@ -873,6 +1139,7 @@ def start_app(version: str) -> dict:
         time.sleep(1)
     pid = docker_inspect("ve-p0v-app")["State"]["Pid"]
     top = run(["docker", "top", "ve-p0v-app"], check=False).stdout
+    # Redact password args before saving cmdline metadata
     redacted_cmd = [
         re.sub(r"(password=)[^\s]+", r"\1<REDACTED>", arg, flags=re.IGNORECASE)
         for arg in cmdline
@@ -920,11 +1187,13 @@ def reset_state(
     """Reset synthetic DB/Redis state after verifying all 6 queues are already empty.
 
     Never purges queues. If any business, retry, or DLQ queue is non-empty,
+    or if unfinished Outbox rows or active concurrent writers exist,
     preserves the scene and halts with SCENE_HOLD.
     """
     if check_sum and sum(buckets) != stock:
         refuse("bucket plan does not sum to stock")
     assert_all_queues_empty("before_reset")
+    check_db_clean_and_idle("before_reset", require_zero_pending_outbox=True)
     sql("TRUNCATE TABLE tb_voucher_order", mutate=True)
     sql("TRUNCATE TABLE tb_mq_consume_log", mutate=True)
     sql("TRUNCATE TABLE tb_local_message", mutate=True)
@@ -1020,13 +1289,41 @@ def run_load(
             encoding="utf-8", errors="replace",
         ))
     reports = []
-    for proc in procs:
-        out, err = proc.communicate(timeout=amount + 600 if by_duration else 600)
+    timeout_sec = amount + 600 if by_duration else 600
+    for idx, proc in enumerate(procs):
+        try:
+            out, err = proc.communicate(timeout=timeout_sec)
+        except subprocess.TimeoutExpired as exc:
+            for p_rem in procs:
+                if p_rem.poll() is None:
+                    try:
+                        p_rem.kill()
+                    except Exception:
+                        pass
+            for p_rem in procs:
+                try:
+                    p_rem.wait(timeout=10)
+                except Exception:
+                    pass
+            partial_out = (exc.stdout or "")[-2000:] if isinstance(exc.stdout, str) else ""
+            partial_err = (exc.stderr or "")[-2000:] if isinstance(exc.stderr, str) else ""
+            hold_scene(
+                f"load client timed out after {timeout_sec}s (proc={idx})",
+                {"tag": tag, "proc_index": idx, "timeout_sec": timeout_sec, "out": partial_out, "err": partial_err},
+                exit_code=EXIT_HOLD_OR_FAIL,
+            )
         if proc.returncode != 0:
-            hold_scene("load client failed", {"code": proc.returncode, "err": err[-2000:], "out": out[-2000:]})
+            for p_rem in procs:
+                if p_rem.poll() is None:
+                    try:
+                        p_rem.kill()
+                        p_rem.wait(timeout=10)
+                    except Exception:
+                        pass
+            hold_scene("load client failed", {"tag": tag, "proc_index": idx, "code": proc.returncode, "err": err[-2000:], "out": out[-2000:]})
         json_lines = [ln for ln in out.splitlines() if ln.startswith("{")]
         if not json_lines:
-            hold_scene("load client produced no JSON summary", {"out": out[-2000:], "err": err[-2000:]})
+            hold_scene("load client produced no JSON summary", {"tag": tag, "proc_index": idx, "out": out[-2000:], "err": err[-2000:]})
         reports.append(json.loads(json_lines[-1]))
     ids = []
     uncertain = []
@@ -1044,6 +1341,7 @@ def run_load(
     error_breakdown = {k: v for k, v in sorted(cats.items()) if is_error_cat(k)}
     error_total = sum(error_breakdown.values())
     rate_limited_anomaly = cats.get("rate_limited", 0)
+    duplicate_user_anomaly = cats.get("duplicate_user", 0)
     keepalive_reconnects = sum(int(r.get("keepalive_reconnects", 0)) for r in reports)
     respect_conn_close = all(bool(r.get("respect_conn_close", True)) for r in reports)
     elapsed = max(r["elapsed"] for r in reports)
@@ -1059,7 +1357,8 @@ def run_load(
         "error_breakdown": error_breakdown,
         "error_total": error_total,
         "rate_limited_anomaly": rate_limited_anomaly,
-        "anomaly_total": error_total + rate_limited_anomaly,
+        "duplicate_user_anomaly": duplicate_user_anomaly,
+        "anomaly_total": error_total + rate_limited_anomaly + duplicate_user_anomaly,
         "keepalive_reconnects": keepalive_reconnects,
         "respect_conn_close": respect_conn_close,
         "elapsed": elapsed,
@@ -1183,6 +1482,7 @@ def verify_buckets_per_order(
         )
 
     return {
+        "evidence_level": "direct_per_order_sql_proof",
         "scenario": scenario,
         "preferred_bucket_formula": f"MOD(user_id, {BUCKETS})",
         "preferred_bucket0_violations": preferred_bucket0_violations,
@@ -1204,10 +1504,19 @@ def inspect_fallback_path(
     rollbacks: int,
     probe: int,
     orders: int,
+    mq_before: dict,
+    mq_after: dict,
     mq_redeliver_delta: int | None,
 ) -> dict:
-    """Distinguish batch SQL fallback path from exception-driven per-order fallback."""
+    """Indirect evidence distinguishing batch SQL fallback from exception-driven per-order fallback.
+
+    Note: Per-order bucket shift is directly proven by bucket_audit (SQL).
+    This function provides indirect execution-path evidence (tx/rollback ratio, app logs,
+    and RabbitMQ redeliver stats) without modifying business code or adding instrumentation.
+    Missing logs (docker logs returncode != 0) or unavailable MQ stats NEVER pass as evidence.
+    """
     proc = run(["docker", "logs", "--since", round_start_iso, "ve-p0v-app"], check=False, timeout=30)
+    app_log_read_ok = (proc.returncode == 0)
     combined = (proc.stdout or "") + "\n" + (proc.stderr or "")
     log_path = Path(BATCH["logs"]) / f"{tag}-app.log"
     log_path.write_text(combined, encoding="utf-8")
@@ -1227,23 +1536,54 @@ def inspect_fallback_path(
     tx_per_order_approx = round(max(commits - probe, 0) / orders, 4) if orders else None
     rollback_per_order_approx = round(max(rollbacks, 0) / orders, 4) if orders else None
 
+    # Evaluate MQ stats availability explicitly: RabbitMQ omits `redeliver` key when a broker
+    # has never redelivered, but `message_stats` with integer `publish` & `ack` MUST be present.
+    mq_after_stats_ok = (
+        isinstance(mq_after, dict)
+        and not mq_after.get("error")
+        and bool(mq_after.get("stats_present"))
+        and isinstance(mq_after.get("publish"), int)
+        and isinstance(mq_after.get("ack"), int)
+    )
+    mq_before_ok = isinstance(mq_before, dict) and not mq_before.get("error")
+    mq_redeliver_after_present = bool(mq_after.get("redeliver_field_present")) if isinstance(mq_after, dict) else False
+    mq_redeliver_after_val = mq_after.get("redeliver") if isinstance(mq_after, dict) else None
+    if not (mq_before_ok and mq_after_stats_ok):
+        mq_redeliver_status = "unavailable"
+        mq_redeliver_zero_ok = False
+    elif isinstance(mq_redeliver_delta, int):
+        mq_redeliver_status = "observed_delta"
+        mq_redeliver_zero_ok = (mq_redeliver_delta == 0)
+    elif (not mq_redeliver_after_present) and (mq_redeliver_after_val is None):
+        # Broker reports message_stats (publish/ack present) and has never recorded a redelivery
+        mq_redeliver_status = "absent_on_zero_redeliver_broker"
+        mq_redeliver_zero_ok = True
+    else:
+        mq_redeliver_status = "ambiguous_missing_before"
+        mq_redeliver_zero_ok = False
+
     if version != "p0":
         path_class = "baseline_single_row"
     elif orders == 0:
         path_class = "no_orders"
+    elif not app_log_read_ok:
+        path_class = "inconclusive_log_read_failed"
     elif (
         len(single_fallback_hits) > 0
         or len(error_lines) > 0
         or (tx_per_order_approx is not None and tx_per_order_approx >= 0.5)
         or (rollback_per_order_approx is not None and rollback_per_order_approx >= 0.5)
         or (isinstance(mq_redeliver_delta, int) and mq_redeliver_delta > 0)
+        or (isinstance(mq_redeliver_after_val, int) and mq_redeliver_after_val > 0 and mq_redeliver_delta is None)
     ):
         path_class = "exception_single_fallback_detected"
+    elif not mq_redeliver_zero_ok:
+        path_class = "inconclusive_mq_stats_unavailable"
     elif (
         scenario == "fallback"
         and len(single_fallback_hits) == 0
         and len(error_lines) == 0
-        and (mq_redeliver_delta in (0, None))
+        and mq_redeliver_zero_ok
         and (tx_per_order_approx is not None and tx_per_order_approx < 0.25)
         and (rollback_per_order_approx is not None and rollback_per_order_approx < 0.25)
     ):
@@ -1252,7 +1592,7 @@ def inspect_fallback_path(
         rollbacks == 0
         and len(error_lines) == 0
         and len(single_fallback_hits) == 0
-        and (mq_redeliver_delta in (0, None))
+        and mq_redeliver_zero_ok
         and (tx_per_order_approx is not None and tx_per_order_approx < 0.25)
     ):
         path_class = "batch_fast_path"
@@ -1260,14 +1600,22 @@ def inspect_fallback_path(
         path_class = "inconclusive_review_required"
 
     return {
+        "evidence_level": "indirect_tx_log_mq_inference",
         "execution_path": path_class,
-        "batch_path_confirmed": (path_class == "batch_fallback_path") if (version == "p0" and scenario == "fallback") else None,
+        "indirect_batch_path_consistent": (
+            (path_class == "batch_fallback_path")
+            if (version == "p0" and scenario == "fallback")
+            else None
+        ),
         "tx_commit_delta": commits,
         "tx_rollback_delta": rollbacks,
         "tx_per_order_approx": tx_per_order_approx,
         "rollback_per_order_approx": rollback_per_order_approx,
-        "tx_per_order_note": "approximate: (Com_commit delta - harness probe_statements) / orders_persisted; includes background/pool commits",
+        "tx_per_order_note": "approximate indirect metric: (Com_commit delta - harness probe_statements) / orders_persisted; includes background/pool commits",
         "mq_redeliver_delta": mq_redeliver_delta,
+        "mq_redeliver_status": mq_redeliver_status,
+        "app_log_read_ok": app_log_read_ok,
+        "app_log_returncode": proc.returncode,
         "app_log_file": str(log_path.relative_to(RUN)),
         "app_log_warn_count": len(warn_lines),
         "app_log_error_count": len(error_lines),
@@ -1525,7 +1873,8 @@ def measure(
     queues_after = all_queues_state()
     all_queues_empty, queue_issues = queues_empty_check(queues_after)
     mq_after = queues_after.get("order.create.queue", {})
-    dlq_after = int(queues_after.get("order.dlq.queue", {}).get("messages", -1))
+    dlq_raw = queues_after.get("order.dlq.queue", {}).get("messages")
+    dlq_after = dlq_raw if isinstance(dlq_raw, int) and not isinstance(dlq_raw, bool) else -1
     jvm_snap, jvm_unavail = jvm_metrics_snapshot()
     io1 = cgroup_io()
     cpu1 = cgroup_cpu()
@@ -1544,7 +1893,10 @@ def measure(
     total_requests = sum(load["cats"].values())
     error_total = load["error_total"]
     rate_limited_anomaly = load["rate_limited_anomaly"]
+    duplicate_user_anomaly = load["duplicate_user_anomaly"]
     anomaly_total = load["anomaly_total"]
+    anomaly_rate = round(anomaly_total / total_requests, 6) if total_requests else 0.0
+    sold_out_count = load["cats"].get("sold_out", 0)
     commits = after["Com_commit"] - before["Com_commit"]
     rollbacks = after["Com_rollback"] - before["Com_rollback"]
     deadlocks_delta = after["lock_deadlocks"] - before["lock_deadlocks"]
@@ -1557,7 +1909,7 @@ def measure(
     }
     fallback_path_evidence = inspect_fallback_path(
         version, scenario, round_start_iso, tag,
-        commits, rollbacks, probe, orders, mq_stats_delta.get("redeliver"),
+        commits, rollbacks, probe, orders, mq_before, mq_after, mq_stats_delta.get("redeliver"),
     )
     redis_cmd_delta = None
     if isinstance(redis_before.get("total_commands_processed"), int) and isinstance(redis_after.get("total_commands_processed"), int):
@@ -1587,8 +1939,16 @@ def measure(
         failure_reasons.append(f"deadlocks_delta={deadlocks_delta}")
     if rate_limited_anomaly > 0:
         failure_reasons.append(f"rate_limited_anomaly_under_disabled_limiter={rate_limited_anomaly}")
-    if version == "p0" and scenario == "fallback" and fallback_path_evidence["batch_path_confirmed"] is not True:
-        failure_reasons.append(f"fallback_not_batch_path={fallback_path_evidence['execution_path']}")
+    if duplicate_user_anomaly > 0:
+        failure_reasons.append(f"duplicate_user_anomaly_under_unique_users={duplicate_user_anomaly}")
+    if drain_capped:
+        failure_reasons.append(f"drain_capped (drain_sec={drain_sec:.2f}s, capped={capped})")
+    if total_requests and anomaly_rate > 0.02:
+        failure_reasons.append(f"anomaly_rate_exceeded={anomaly_rate:.6f} > 0.02")
+    if sold_out_count > 0:
+        failure_reasons.append(f"stock_bound_sold_out={sold_out_count}")
+    if version == "p0" and scenario == "fallback" and fallback_path_evidence["indirect_batch_path_consistent"] is not True:
+        failure_reasons.append(f"fallback_indirect_path_not_batch={fallback_path_evidence['execution_path']}")
 
     if not positive_sample_ok:
         verdict = "INVALID"
@@ -1627,8 +1987,9 @@ def measure(
         "error_rate": round(error_total / total_requests, 6) if total_requests else 0.0,
         "error_breakdown": load["error_breakdown"],
         "rate_limited_anomaly": rate_limited_anomaly,
+        "duplicate_user_anomaly": duplicate_user_anomaly,
         "anomaly_total": anomaly_total,
-        "anomaly_rate": round(anomaly_total / total_requests, 6) if total_requests else 0.0,
+        "anomaly_rate": anomaly_rate,
         "entry_success_qps": round(http_success / inject, 2) if inject else 0,
         "orders_at_inject_end": orders_mid,
         "orders_persisted": orders,
@@ -1645,11 +2006,11 @@ def measure(
             "persisted_tps_including_verify": "orders_persisted / (inject_sec + drain_verify_sec)",
             "drain_only_tps": "drain_orders / drain_sec (null when drain_orders == 0)",
             "error_rate": "error_total / total_requests (includes err_*, http_*, http_503, success_no_id, uncertain_body, unclassified_200)",
-            "anomaly_rate": "(error_total + rate_limited_anomaly) / total_requests",
+            "anomaly_rate": "(error_total + rate_limited_anomaly + duplicate_user_anomaly) / total_requests",
         },
         "client_procs": load["procs"],
-        "mq_ready_max": max((p.get("ready", 0) for p in series), default=0),
-        "mq_unacked_max": max((p.get("unacked", 0) for p in series), default=0),
+        "mq_ready_max": max((p["ready"] for p in series if isinstance(p.get("ready"), int)), default=0),
+        "mq_unacked_max": max((p["unacked"] for p in series if isinstance(p.get("unacked"), int)), default=0),
         "mq_dlq_messages": dlq_after,
         "mq_all_queues_empty": all_queues_empty,
         "mq_queues_after": queues_after,
@@ -1714,17 +2075,20 @@ def run_single_scenario(
         refuse(f"unknown version {version!r}; expected 'baseline' or 'p0'")
     if scenario not in ("unique", "hot-bucket", "fallback"):
         refuse(f"unknown scenario {scenario!r}")
+    if conc < 1 or reps < 1 or seconds < 1:
+        refuse(f"invalid positive parameters required: conc={conc}, reps={reps}, seconds={seconds}")
 
     preflight_report = verify_preflight(require_version=version, write_report=True)
     app_meta = start_app(version)
     mode = "ignore-close" if ignore_conn_close else "respect-close"
     out_group = "single" if scenario == "unique" else scenario
 
-    stop_triggered = False
-    stop_reason = None
     for rep in range(1, reps + 1):
         tag = f"{version}-{scenario}-{mode}-c{conc}-r{rep}"
         print(f"[{scenario}] {tag} (batch={BATCH['id']})", flush=True)
+        # measure() enforces all gate & stop conditions (drain_capped, anomaly_rate > 0.02,
+        # sold_out > 0, duplicate_user > 0, consistency, per-order bucket audit) BEFORE returning.
+        # Any non-PASS round writes *-fail.json / *-invalid.json and halts via SCENE_HOLD.
         report = measure(
             version, scenario, conc, seconds, STOCK, tag,
             ignore_conn_close=ignore_conn_close,
@@ -1734,26 +2098,12 @@ def run_single_scenario(
             "batch_id", "verdict", "version", "scenario", "concurrency", "respect_conn_close",
             "entry_success_qps", "resp_p99_ms", "persisted_tps", "persisted_tps_including_verify",
             "drain_only_tps", "drain_sec", "drain_verify_sec", "error_total", "error_rate",
-            "rate_limited_anomaly", "error_breakdown", "keepalive_reconnects",
+            "rate_limited_anomaly", "duplicate_user_anomaly", "error_breakdown", "keepalive_reconnects",
             "bucket0_deducted", "row_lock_time_ms", "deadlocks_delta", "tx_per_order_approx",
             "consistency",
         )}, ensure_ascii=False), flush=True)
-        if report["drain_capped"]:
-            stop_triggered = True
-            stop_reason = f"drain_capped on rep {rep}"
-            break
-        if report["total_requests"] and report["anomaly_rate"] > 0.02:
-            stop_triggered = True
-            stop_reason = f"anomaly_rate={report['anomaly_rate']:.4f} > 0.02 on rep {rep}"
-            break
-        if report["http_cats"].get("sold_out", 0):
-            stop_triggered = True
-            stop_reason = f"stock_bound (sold_out > 0) on rep {rep}"
-            break
 
-    summary(preflight_report, app_meta, stop_reason=stop_reason)
-    if stop_triggered:
-        hold_scene(f"{scenario} stop condition hit: {stop_reason}", {"scenario": scenario, "reason": stop_reason}, exit_code=EXIT_HOLD_OR_FAIL)
+    summary(preflight_report, app_meta, stop_reason=None)
     return EXIT_PASS
 
 
@@ -1811,7 +2161,7 @@ def main() -> None:
     if not step:
         refuse(
             "explicit subcommand required (S0-S2 review scope; no auto-chaining): "
-            "preflight | hot-bucket | fallback | single"
+            "inspect | preflight | hot-bucket | fallback | single"
         )
     if step in ("fault-mixed", "fault-kill", "fault-refund"):
         refuse(
@@ -1821,12 +2171,18 @@ def main() -> None:
     if step in ("all", "secondary", "faults", "ladder"):
         refuse(f"auto-chained or out-of-scope subcommand disabled: {step!r}")
 
+    if step == "inspect":
+        init_batch("inspect", custom_batch_id)
+        report = verify_preflight(require_version=None, write_report=True, info_only_inspect=True)
+        print(json.dumps(report, ensure_ascii=False, indent=2), flush=True)
+        raise SystemExit(EXIT_INFO_ONLY)
+
     if HOLD.exists():
         refuse(f"SCENE_HOLD exists at {HOLD}; inspect evidence and clear manually before running")
 
     if step == "preflight":
         init_batch("preflight", custom_batch_id)
-        report = verify_preflight(require_version=None, write_report=True)
+        report = verify_preflight(require_version=None, write_report=True, info_only_inspect=False)
         print(json.dumps(report, ensure_ascii=False, indent=2), flush=True)
         raise SystemExit(EXIT_PASS)
 
