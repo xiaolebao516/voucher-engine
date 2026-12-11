@@ -1,0 +1,711 @@
+#!/usr/bin/env python3
+"""Standalone P0 fault & reliability acceptance harness for ve-p0v-20261212 (S4-S6).
+
+Strictly scoped to local synthetic-data isolated stack (ve-p0v2-*) reliability verification:
+- S4a (s4a-intrabatch):    Intra-batch duplicate orderId & duplicate userId transaction/Lua compensation.
+- S4b (s4b-crossbatch):    Cross-batch redelivered orderId & duplicate userId transaction/Lua compensation.
+- S5  (s5-restart):        Mid-consumption service restart, unacked redelivery & per-order set-diff audit.
+- S6a (s6a-timeout-batch): 10,000-order batch timeout refund with pre-start vs app-ready timing.
+- S6b (s6b-refund-replay): 100-row REDIS_REFUND outbox idempotent replay.
+- S6c (s6c-redis-outage):  Temporary dedicated Redis container stop/start & RedisRefundRelayTask recovery.
+
+Decoupled from S0-S2 (p0v_harness.py) so S4-S6 review never blocks hot-bucket/fallback execution.
+Reuses p0v_harness strict guardrails: read-only identity binding, SHA-256 verification, exclusive lock,
+no queue purging, SCENE_HOLD on failure/interrupt after mutation, and protected service post-check.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import subprocess
+import sys
+import time
+import traceback
+from pathlib import Path
+from typing import Any
+
+import p0v_harness as h
+
+FAULT_SCRIPT = Path(__file__).resolve()
+EXIT_DEGRADED_HOLD = h.EXIT_HOLD_OR_FAIL
+
+S4_INITIAL_STOCK = 1000
+S4_BUCKETS = 16
+S6_BATCH_ORDERS = 10_000
+S6_PER_BUCKET = S6_BATCH_ORDERS // h.BUCKETS  # 625
+S6_REPLAY_ROWS = 100
+S6C_OUTAGE_ROWS = 200
+S6C_STOP_HOLD_SECONDS = 8.0
+
+
+def verify_fault_harness_hash() -> dict[str, str]:
+    """Require an independently verified SHA-256 for this fault harness file."""
+    expected = h.env_required("P0V_EXPECTED_FAULT_HARNESS_SHA256").strip().lower()
+    if len(expected) != 64 or any(c not in "0123456789abcdef" for c in expected):
+        h.refuse("P0V_EXPECTED_FAULT_HARNESS_SHA256 must be a 64-hex SHA-256 digest")
+    actual = h.sha256_file(FAULT_SCRIPT)
+    if actual != expected:
+        h.refuse(f"p0v_fault_harness.py SHA-256 mismatch: actual={actual} expected={expected}")
+    return {"fault_harness_sha256": actual, "expected_fault_harness_sha256": expected}
+
+
+def publish_mq_messages(messages: list[dict[str, Any]]) -> None:
+    """Publish synthetic JSON messages to order.direct.exchange / routing_key=order.create."""
+    h.assert_world(require_app=False)
+    h.mark_scene_mutated(f"publish_mq:{len(messages)}")
+    payload_json = json.dumps(messages, separators=(",", ":"))
+    pub_script = (
+        "import base64, json, os, sys, urllib.request\n"
+        "msgs = json.loads(sys.stdin.read())\n"
+        "vhost = sys.argv[1]\n"
+        "user = os.environ['P0V_RABBIT_USER']\n"
+        "pwd = os.environ['P0V_RABBIT_PASSWORD']\n"
+        "auth = base64.b64encode(f'{user}:{pwd}'.encode()).decode()\n"
+        "url = f'http://rabbitmq:15672/api/exchanges/{vhost}/order.direct.exchange/publish'\n"
+        "for m in msgs:\n"
+        "    body = json.dumps({\n"
+        "        'properties': {'delivery_mode': 2, 'content_type': 'application/json'},\n"
+        "        'routing_key': 'order.create',\n"
+        "        'payload': json.dumps(m, separators=(',', ':')),\n"
+        "        'payload_encoding': 'string',\n"
+        "    }).encode()\n"
+        "    req = urllib.request.Request(url, data=body, headers={'Authorization': f'Basic {auth}', 'Content-Type': 'application/json'})\n"
+        "    with urllib.request.urlopen(req, timeout=10) as resp:\n"
+        "        res = json.loads(resp.read().decode())\n"
+        "        if not res.get('routed'):\n"
+        "            raise RuntimeError(f'unrouted message: {res}')\n"
+    )
+    proc = subprocess.run(
+        [
+            "docker", "exec", "-i",
+            "-e", f"P0V_RABBIT_USER={h.env_required('P0V_RABBIT_USER')}",
+            "-e", f"P0V_RABBIT_PASSWORD={h.env_required('P0V_RABBIT_PASSWORD')}",
+            "ve-p0v2-probe",
+            "python", "-c", pub_script, h.VHOST,
+        ],
+        input=payload_json,
+        text=True,
+        capture_output=True,
+        timeout=120,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"publish_mq_messages failed: {proc.stderr.strip()}")
+
+
+def reset_synthetic_voucher(stock: int, buckets: int = h.BUCKETS) -> None:
+    """Reset synthetic voucher_id=1 tables and Redis keys for fault scenarios."""
+    h.assert_world(require_app=False)
+    h.mark_scene_mutated(f"reset_synthetic_voucher:stock={stock}")
+    per_bucket, rem = divmod(stock, buckets)
+    bucket_rows = []
+    for i in range(buckets):
+        cnt = per_bucket + (1 if i < rem else 0)
+        bucket_rows.append(f"(1, {i}, {cnt})")
+    sql_script = (
+        "TRUNCATE TABLE tb_voucher_order;\n"
+        "TRUNCATE TABLE tb_local_message;\n"
+        "TRUNCATE TABLE tb_mq_consume_log;\n"
+        "DELETE FROM tb_seckill_stock_bucket WHERE voucher_id = 1;\n"
+        f"INSERT INTO tb_seckill_stock_bucket (voucher_id, bucket_no, stock) VALUES {', '.join(bucket_rows)};\n"
+        f"UPDATE tb_seckill_voucher SET stock = {stock} WHERE voucher_id = 1;\n"
+    )
+    h.sql(sql_script, mutate=True)
+    h.redis("FLUSHDB")
+    h.redis("SET", "seckill:stock:1", str(stock))
+
+
+def queue_snapshot() -> dict[str, dict[str, Any]]:
+    snap: dict[str, dict[str, Any]] = {}
+    for q in h.QUEUES:
+        info = h.mq_json(f"/queues/{h.VHOST}/{q}")
+        mstats = info.get("message_stats") or {}
+        snap[q] = {
+            "ready": int(info.get("messages_ready", 0)),
+            "unacked": int(info.get("messages_unacknowledged", 0)),
+            "consumers": int(info.get("consumers", 0)),
+            "redeliver": mstats.get("redeliver"),
+        }
+    return snap
+
+
+def wait_queues_drained(timeout_sec: int = 120) -> dict[str, dict[str, Any]]:
+    deadline = time.monotonic() + timeout_sec
+    while time.monotonic() < deadline:
+        snap = queue_snapshot()
+        if all(v["ready"] == 0 and v["unacked"] == 0 for v in snap.values()):
+            return snap
+        time.sleep(0.5)
+    raise RuntimeError(f"queues did not drain within {timeout_sec}s: {queue_snapshot()}")
+
+
+def fetch_order_ids() -> set[int]:
+    out = h.sql("SELECT id FROM tb_voucher_order WHERE voucher_id = 1")
+    return {int(x.strip()) for x in out.splitlines() if x.strip()}
+
+
+def fetch_order_user_ids() -> set[int]:
+    out = h.sql("SELECT user_id FROM tb_voucher_order WHERE voucher_id = 1")
+    return {int(x.strip()) for x in out.splitlines() if x.strip()}
+
+
+def fetch_redis_set_ints(key: str) -> set[int]:
+    out = h.redis("SMEMBERS", key)
+    return {int(x.strip()) for x in out.splitlines() if x.strip()}
+
+
+def check_comp_keys(expected_present: list[int], expected_absent: list[int]) -> dict[str, Any]:
+    missing_comp: list[int] = []
+    bad_ttl: list[int] = []
+    unexpected_comp: list[int] = []
+    for oid in expected_present:
+        val = h.redis("GET", f"seckill:comp:{oid}")
+        ttl = int(h.redis("TTL", f"seckill:comp:{oid}") or "-2")
+        if val != "1":
+            missing_comp.append(oid)
+        elif ttl <= 0:
+            bad_ttl.append(oid)
+    for oid in expected_absent:
+        val = h.redis("GET", f"seckill:comp:{oid}")
+        if val:
+            unexpected_comp.append(oid)
+    return {
+        "expected_present_count": len(expected_present),
+        "missing_comp_ids": missing_comp,
+        "bad_ttl_ids": bad_ttl,
+        "expected_absent_count": len(expected_absent),
+        "unexpected_comp_ids": unexpected_comp,
+        "ok": not missing_comp and not bad_ttl and not unexpected_comp,
+    }
+
+
+def run_s4a_intrabatch() -> tuple[int, dict[str, Any], dict | None]:
+    """S4a: Intra-batch mixed conflict (100 new + 50 dup orderId + 50 dup userId new orderId)."""
+    h.stop_app()
+    reset_synthetic_voucher(S4_INITIAL_STOCK, S4_BUCKETS)
+    # Simulate 150 Redis Lua pre-deductions (100 new + 50 dup userId with new orderId)
+    h.redis("SET", "seckill:stock:1", str(S4_INITIAL_STOCK - 150))
+
+    new_ids = list(range(400_001, 400_101))
+    dup_order_ids = new_ids[:50]
+    dup_user_new_ids = list(range(400_501, 400_551))
+
+    msgs: list[dict[str, Any]] = []
+    for i in range(100):
+        uid = 500_001 + i
+        msgs.append({"orderId": new_ids[i], "userId": uid, "voucherId": 1, "bucketNo": i % S4_BUCKETS})
+        if i < 50:
+            msgs.append({"orderId": dup_order_ids[i], "userId": uid, "voucherId": 1, "bucketNo": i % S4_BUCKETS})
+            msgs.append({"orderId": dup_user_new_ids[i], "userId": uid, "voucherId": 1, "bucketNo": i % S4_BUCKETS})
+
+    publish_mq_messages(msgs)
+    pre_snap = queue_snapshot()
+    oc = pre_snap["order.create.queue"]
+    if oc["ready"] != 200 or oc["consumers"] != 0:
+        return h.EXIT_INVALID, {"scenario": "s4a-intrabatch", "verdict": "INVALID", "pre_snap": pre_snap}, None
+
+    app_meta = h.start_app("p0")
+    post_snap = wait_queues_drained(120)
+
+    db_ids = fetch_order_ids()
+    db_stock = h.sql_int("SELECT SUM(stock) FROM tb_seckill_stock_bucket WHERE voucher_id = 1")
+    redis_stock = int(h.redis("GET", "seckill:stock:1") or "-1")
+    outbox_cnt = h.sql_int("SELECT COUNT(*) FROM tb_local_message WHERE biz_type = 'REDIS_REFUND'")
+    consume_log_cnt = h.sql_int("SELECT COUNT(*) FROM tb_mq_consume_log")
+    dlq_cnt = post_snap["order.dlq.queue"]["ready"] + post_snap["order.timeout.dlq"]["ready"]
+    comp_audit = check_comp_keys(expected_present=dup_user_new_ids, expected_absent=dup_order_ids)
+
+    ok = (
+        db_ids == set(new_ids)
+        and len(db_ids.intersection(set(dup_user_new_ids))) == 0
+        and db_stock == S4_INITIAL_STOCK - 100
+        and redis_stock == S4_INITIAL_STOCK - 100
+        and comp_audit["ok"]
+        and outbox_cnt == 0
+        and consume_log_cnt == 0
+        and dlq_cnt == 0
+    )
+    report = {
+        "scenario": "s4a-intrabatch",
+        "verdict": "PASS" if ok else "FAIL",
+        "app": app_meta,
+        "pre_snap": pre_snap,
+        "post_snap": post_snap,
+        "db_order_count": len(db_ids),
+        "db_exact_match": db_ids == set(new_ids),
+        "db_stock": db_stock,
+        "redis_stock": redis_stock,
+        "comp_audit": comp_audit,
+        "outbox_redis_refund_count": outbox_cnt,
+        "mq_consume_log_count": consume_log_cnt,
+        "dlq_count": dlq_cnt,
+    }
+    return (h.EXIT_PASS if ok else h.EXIT_HOLD_OR_FAIL), report, app_meta
+
+
+def run_s4b_crossbatch() -> tuple[int, dict[str, Any], dict | None]:
+    """S4b: Cross-batch mixed conflict (50 redelivered orderId + 50 dup userId new orderId)."""
+    new_ids = list(range(400_001, 400_101))
+    db_ids_before = fetch_order_ids()
+    if db_ids_before != set(new_ids):
+        h.refuse(f"S4b requires S4a 100 seeded orders in DB; found count={len(db_ids_before)}")
+
+    redeliver_ids = new_ids[50:100]
+    cross_dup_user_ids = list(range(400_601, 400_651))
+    msgs: list[dict[str, Any]] = []
+    for i in range(50):
+        uid = 500_051 + i
+        msgs.append({"orderId": redeliver_ids[i], "userId": uid, "voucherId": 1, "bucketNo": (50 + i) % S4_BUCKETS})
+        msgs.append({"orderId": cross_dup_user_ids[i], "userId": uid, "voucherId": 1, "bucketNo": (50 + i) % S4_BUCKETS})
+
+    h.mark_scene_mutated("s4b_redis_predecr:50")
+    h.redis("DECRBY", "seckill:stock:1", "50")
+    publish_mq_messages(msgs)
+    post_snap = wait_queues_drained(120)
+
+    db_ids_after = fetch_order_ids()
+    db_stock = h.sql_int("SELECT SUM(stock) FROM tb_seckill_stock_bucket WHERE voucher_id = 1")
+    redis_stock = int(h.redis("GET", "seckill:stock:1") or "-1")
+    outbox_cnt = h.sql_int("SELECT COUNT(*) FROM tb_local_message WHERE biz_type = 'REDIS_REFUND'")
+    consume_log_cnt = h.sql_int("SELECT COUNT(*) FROM tb_mq_consume_log")
+    dlq_cnt = post_snap["order.dlq.queue"]["ready"] + post_snap["order.timeout.dlq"]["ready"]
+    comp_audit = check_comp_keys(expected_present=cross_dup_user_ids, expected_absent=redeliver_ids)
+
+    ok = (
+        db_ids_after == set(new_ids)
+        and len(db_ids_after.intersection(set(cross_dup_user_ids))) == 0
+        and db_stock == S4_INITIAL_STOCK - 100
+        and redis_stock == S4_INITIAL_STOCK - 100
+        and comp_audit["ok"]
+        and outbox_cnt == 0
+        and consume_log_cnt == 0
+        and dlq_cnt == 0
+    )
+    report = {
+        "scenario": "s4b-crossbatch",
+        "verdict": "PASS" if ok else "FAIL",
+        "post_snap": post_snap,
+        "db_order_count": len(db_ids_after),
+        "db_exact_match": db_ids_after == set(new_ids),
+        "db_stock": db_stock,
+        "redis_stock": redis_stock,
+        "comp_audit": comp_audit,
+        "outbox_redis_refund_count": outbox_cnt,
+        "mq_consume_log_count": consume_log_cnt,
+        "dlq_count": dlq_cnt,
+    }
+    return (h.EXIT_PASS if ok else h.EXIT_HOLD_OR_FAIL), report, None
+
+
+def run_s5_restart() -> tuple[int, dict[str, Any], dict | None]:
+    """S5: Mid-consumption ve-p0v2-app restart, unacked redelivery & per-order set-diff audit."""
+    h.stop_app()
+    reset_synthetic_voucher(h.STOCK, h.BUCKETS)
+    h.sql("TRUNCATE TABLE p0v_http_ok; TRUNCATE TABLE p0v_uncertain_user;", mutate=True)
+    app_meta = h.start_app("p0")
+    pre_snap = queue_snapshot()
+
+    batch_ledgers = Path(h.BATCH["ledgers"])
+    ok_ledger = batch_ledgers / "s5_http_ok.csv"
+    unc_ledger = batch_ledgers / "s5_uncertain.csv"
+
+    if h.docker_inspect("ve-p0v2-probe")["Id"] != h.BOUND["ve-p0v2-probe"]:
+        h.refuse("ve-p0v2-probe container ID drifted before S5 load start")
+    h.mark_scene_mutated("s5_load_start")
+    load_proc = subprocess.Popen(
+        [
+            "docker", "exec",
+            "-e", "TARGET_HOST=ve-p0v2-app",
+            "-e", "TARGET_PORT=8081",
+            "ve-p0v2-probe",
+            "python", "/work/load_ids.py",
+            "--mode", "unique",
+            "--concurrency", "16",
+            "--seconds", "15",
+            "--respect-conn-close", "1",
+            "--ok-out", f"/work/{ok_ledger.relative_to(h.RUN)}",
+            "--uncertain-out", f"/work/{unc_ledger.relative_to(h.RUN)}",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+
+    window_hit = None
+    deadline = time.monotonic() + 12.0
+    while time.monotonic() < deadline:
+        if load_proc.poll() is not None:
+            break
+        orders_now = h.sql_int("SELECT COUNT(*) FROM tb_voucher_order WHERE voucher_id = 1")
+        snap_now = queue_snapshot()
+        oc = snap_now["order.create.queue"]
+        if orders_now > 0 and (oc["ready"] + oc["unacked"]) > 0:
+            window_hit = {"orders_now": orders_now, "queue_snap": oc, "ts": dt.datetime.now(dt.timezone.utc).isoformat()}
+            break
+        time.sleep(0.15)
+
+    if window_hit is None:
+        load_proc.wait(timeout=30)
+        return h.EXIT_INVALID, {"scenario": "s5-restart", "verdict": "INVALID", "reason": "no_inflight_window"}, app_meta
+
+    h.stop_app()
+    load_proc.communicate(timeout=30)
+    app_after = h.start_app("p0")
+    post_snap = wait_queues_drained(180)
+
+    ok_ids: set[int] = set()
+    if ok_ledger.exists():
+        for ln in ok_ledger.read_text(encoding="utf-8").splitlines():
+            ln = ln.strip()
+            if ln and ln.isdigit():
+                ok_ids.add(int(ln))
+    uncertain_users: set[int] = set()
+    if unc_ledger.exists():
+        for ln in unc_ledger.read_text(encoding="utf-8").splitlines():
+            ln = ln.strip()
+            if ln and ln.isdigit():
+                uncertain_users.add(int(ln))
+
+    db_ids = fetch_order_ids()
+    db_users = fetch_order_user_ids()
+    redis_users = fetch_redis_set_ints("seckill:order:1")
+    db_stock = h.sql_int("SELECT SUM(stock) FROM tb_seckill_stock_bucket WHERE voucher_id = 1")
+    neg_buckets = h.sql_int("SELECT COUNT(*) FROM tb_seckill_stock_bucket WHERE voucher_id = 1 AND stock < 0")
+    dup_pairs = h.sql_int(
+        "SELECT COUNT(*) FROM (SELECT user_id, voucher_id FROM tb_voucher_order "
+        "WHERE voucher_id = 1 GROUP BY user_id, voucher_id HAVING COUNT(*) > 1) t"
+    )
+    redis_stock = int(h.redis("GET", "seckill:stock:1") or "-1")
+
+    missing_confirmed = sorted(ok_ids - db_ids)
+    redis_only_users = sorted(redis_users - db_users)
+    unexplained_redis_only = sorted(set(redis_only_users) - uncertain_users)
+    db_only_users = sorted(db_users - redis_users)
+    redis_db_gap = (h.STOCK - redis_stock) - len(db_ids)
+
+    pre_redel = pre_snap["order.create.queue"]["redeliver"]
+    post_redel = post_snap["order.create.queue"]["redeliver"]
+    redeliver_delta = (post_redel - pre_redel) if (pre_redel is not None and post_redel is not None) else None
+    dlq_cnt = post_snap["order.dlq.queue"]["ready"] + post_snap["order.timeout.dlq"]["ready"]
+
+    confirmed_order_integrity = (
+        len(missing_confirmed) == 0
+        and dup_pairs == 0
+        and neg_buckets == 0
+        and db_stock == h.STOCK - len(db_ids)
+        and len(unexplained_redis_only) == 0
+        and len(db_only_users) == 0
+        and post_snap["order.create.queue"]["consumers"] == 4
+        and dlq_cnt == 0
+    )
+    stock_full_parity = (
+        confirmed_order_integrity
+        and redis_db_gap == 0
+        and len(redis_only_users) == 0
+    )
+
+    if stock_full_parity:
+        verdict = "PASS"
+        rc = h.EXIT_PASS
+    elif confirmed_order_integrity and redis_db_gap > 0:
+        verdict = "DEGRADED_UNDERSELL"
+        rc = EXIT_DEGRADED_HOLD
+    else:
+        verdict = "FAIL"
+        rc = h.EXIT_HOLD_OR_FAIL
+
+    report = {
+        "scenario": "s5-restart",
+        "verdict": verdict,
+        "confirmed_order_integrity": confirmed_order_integrity,
+        "stock_full_parity": stock_full_parity,
+        "window_hit": window_hit,
+        "app_before": app_meta,
+        "app_after": app_after,
+        "redeliver_delta": redeliver_delta,
+        "db_orders": len(db_ids),
+        "ok_ledger_count": len(ok_ids),
+        "uncertain_user_count": len(uncertain_users),
+        "missing_confirmed_count": len(missing_confirmed),
+        "dup_pairs": dup_pairs,
+        "neg_buckets": neg_buckets,
+        "db_stock": db_stock,
+        "redis_stock": redis_stock,
+        "redis_db_gap": redis_db_gap,
+        "redis_only_user_count": len(redis_only_users),
+        "unexplained_redis_only_count": len(unexplained_redis_only),
+        "db_only_user_count": len(db_only_users),
+        "dlq_count": dlq_cnt,
+        "load_rc": load_proc.returncode,
+    }
+    return rc, report, app_after
+
+
+def run_s6a_timeout_batch() -> tuple[int, dict[str, Any], dict | None]:
+    """S6a: 10,000-order batch timeout refund (records t_before_start and t_app_ready separately)."""
+    h.stop_app()
+    reset_synthetic_voucher(0, h.BUCKETS)
+
+    seed_ids = list(range(600_001, 600_001 + S6_BATCH_ORDERS))
+    chunk = 1000
+    for start in range(0, S6_BATCH_ORDERS, chunk):
+        vals = []
+        for idx in range(start, start + chunk):
+            oid = seed_ids[idx]
+            uid = 700_001 + idx
+            bno = idx % h.BUCKETS
+            vals.append(
+                f"({oid}, {uid}, 1, 0, {bno}, DATE_SUB(NOW(), INTERVAL 1200 SECOND), DATE_SUB(NOW(), INTERVAL 1200 SECOND))"
+            )
+        h.sql(
+            "INSERT INTO tb_voucher_order (id, user_id, voucher_id, status, stock_bucket_id, create_time, update_time) VALUES "
+            + ", ".join(vals),
+            mutate=True,
+        )
+        users_chunk = [str(700_001 + idx) for idx in range(start, start + chunk)]
+        h.redis("SADD", "seckill:order:1", *users_chunk)
+
+    t_before_start = time.monotonic()
+    app_meta = h.start_app("p0")
+    t_app_ready = time.monotonic()
+
+    deadline = time.monotonic() + 180
+    while time.monotonic() < deadline:
+        sent_cnt = h.sql_int("SELECT COUNT(*) FROM tb_local_message WHERE biz_type='REDIS_REFUND' AND status=1")
+        pend_cnt = h.sql_int("SELECT COUNT(*) FROM tb_local_message WHERE biz_type='REDIS_REFUND' AND status=0")
+        timed_out = h.sql_int("SELECT COUNT(*) FROM tb_voucher_order WHERE voucher_id=1 AND status=3")
+        if timed_out == S6_BATCH_ORDERS and sent_cnt == S6_BATCH_ORDERS and pend_cnt == 0:
+            break
+        time.sleep(0.5)
+    t_done = time.monotonic()
+
+    timed_out_ids = {
+        int(x.strip())
+        for x in h.sql("SELECT id FROM tb_voucher_order WHERE voucher_id=1 AND status=3").splitlines()
+        if x.strip()
+    }
+    bad_buckets = h.sql_int(
+        f"SELECT COUNT(*) FROM tb_seckill_stock_bucket WHERE voucher_id=1 AND stock != {S6_PER_BUCKET}"
+    )
+    redis_stock = int(h.redis("GET", "seckill:stock:1") or "-1")
+    order_scard = int(h.redis("SCARD", "seckill:order:1") or "-1")
+    refund_scard = int(h.redis("SCARD", "seckill:refund:1") or "-1")
+    sent_cnt = h.sql_int("SELECT COUNT(*) FROM tb_local_message WHERE biz_type='REDIS_REFUND' AND status=1")
+    pend_cnt = h.sql_int("SELECT COUNT(*) FROM tb_local_message WHERE biz_type='REDIS_REFUND' AND status=0")
+
+    ok = (
+        timed_out_ids == set(seed_ids)
+        and bad_buckets == 0
+        and redis_stock == S6_BATCH_ORDERS
+        and order_scard == 0
+        and refund_scard == S6_BATCH_ORDERS
+        and sent_cnt == S6_BATCH_ORDERS
+        and pend_cnt == 0
+    )
+    report = {
+        "scenario": "s6a-timeout-batch",
+        "verdict": "PASS" if ok else "FAIL",
+        "app": app_meta,
+        "elapsed_from_before_start_sec": round(t_done - t_before_start, 3),
+        "elapsed_from_app_ready_sec": round(t_done - t_app_ready, 3),
+        "timed_out_exact_match": timed_out_ids == set(seed_ids),
+        "bad_buckets": bad_buckets,
+        "redis_stock": redis_stock,
+        "order_scard": order_scard,
+        "refund_scard": refund_scard,
+        "outbox_sent": sent_cnt,
+        "outbox_pending": pend_cnt,
+    }
+    return (h.EXIT_PASS if ok else h.EXIT_HOLD_OR_FAIL), report, app_meta
+
+
+def run_s6b_refund_replay() -> tuple[int, dict[str, Any], dict | None]:
+    """S6b: Flip 100 exact status=1 REDIS_REFUND rows back to status=0 and verify idempotent replay."""
+    rows_raw = h.sql(
+        f"SELECT id FROM tb_local_message WHERE biz_type='REDIS_REFUND' AND status=1 ORDER BY id ASC LIMIT {S6_REPLAY_ROWS}"
+    )
+    replay_ids = [int(x.strip()) for x in rows_raw.splitlines() if x.strip()]
+    if len(replay_ids) != S6_REPLAY_ROWS:
+        h.refuse(f"S6b requires {S6_REPLAY_ROWS} status=1 REDIS_REFUND rows from S6a; found {len(replay_ids)}")
+
+    id_list = ", ".join(str(i) for i in replay_ids)
+    h.mark_scene_mutated(f"s6b_replay_flip:{len(replay_ids)}")
+    h.sql(
+        f"UPDATE tb_local_message SET status=0, next_retry_time=NOW() WHERE id IN ({id_list})",
+        mutate=True,
+    )
+
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        rem = h.sql_int(f"SELECT COUNT(*) FROM tb_local_message WHERE id IN ({id_list}) AND status != 1")
+        if rem == 0:
+            break
+        time.sleep(0.5)
+
+    rem_after = h.sql_int(f"SELECT COUNT(*) FROM tb_local_message WHERE id IN ({id_list}) AND status != 1")
+    redis_stock = int(h.redis("GET", "seckill:stock:1") or "-1")
+    refund_scard = int(h.redis("SCARD", "seckill:refund:1") or "-1")
+
+    ok = rem_after == 0 and redis_stock == S6_BATCH_ORDERS and refund_scard == S6_BATCH_ORDERS
+    report = {
+        "scenario": "s6b-refund-replay",
+        "verdict": "PASS" if ok else "FAIL",
+        "replayed_row_count": len(replay_ids),
+        "remaining_non_sent": rem_after,
+        "redis_stock": redis_stock,
+        "refund_scard": refund_scard,
+    }
+    return (h.EXIT_PASS if ok else h.EXIT_HOLD_OR_FAIL), report, None
+
+
+def verify_dedicated_redis_identity() -> str:
+    """Re-verify ve-p0v2-redis container ID, label, image, network & volumes before/after stop/start."""
+    info = h.docker_inspect("ve-p0v2-redis")
+    if info is None:
+        h.refuse("ve-p0v2-redis not found")
+    if info["Id"] != h.BOUND["ve-p0v2-redis"]:
+        h.refuse(f"ve-p0v2-redis ID drifted: {info['Id']} != {h.BOUND['ve-p0v2-redis']}")
+    if (info["Config"].get("Labels") or {}).get("p0v.run") != h.RUN_ID:
+        h.refuse("ve-p0v2-redis label mismatch")
+    h.verify_container_image("ve-p0v2-redis", info)
+    h.verify_container_network_and_mounts("ve-p0v2-redis", info)
+    return info["Id"]
+
+
+def run_s6c_redis_outage() -> tuple[int, dict[str, Any], dict | None]:
+    """S6c: Temporary dedicated Redis container stop/start & RedisRefundRelayTask recovery."""
+    h.stop_app()
+    reset_synthetic_voucher(S6_BATCH_ORDERS - S6C_OUTAGE_ROWS, h.BUCKETS)
+    vals = []
+    users = []
+    for i in range(S6C_OUTAGE_ROWS):
+        oid = 800_001 + i
+        uid = 900_001 + i
+        users.append(str(uid))
+        payload = json.dumps({"voucherId": 1, "userId": uid, "orderId": oid}, separators=(",", ":"))
+        payload_sql = payload.replace("'", "''")
+        vals.append(f"('REDIS_REFUND', '{oid}', '{payload_sql}', 0, 0, NOW(), NOW(), NOW())")
+    h.sql(
+        "INSERT INTO tb_local_message (biz_type, biz_key, payload, status, retry_count, next_retry_time, create_time, update_time) VALUES "
+        + ", ".join(vals),
+        mutate=True,
+    )
+    h.redis("SADD", "seckill:order:1", *users)
+
+    redis_cid = verify_dedicated_redis_identity()
+    h.mark_scene_mutated(f"s6c_stop_redis:{redis_cid[:12]}")
+    t_stop_iso = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    h.run(["docker", "stop", redis_cid], check=True, timeout=60)
+
+    app_meta = h.start_app("p0")
+    time.sleep(S6C_STOP_HOLD_SECONDS)
+    pending_during_outage = h.sql_int(
+        "SELECT COUNT(*) FROM tb_local_message WHERE biz_type='REDIS_REFUND' AND status=0"
+    )
+    t_start_iso = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    outage_logs = h.run(
+        ["docker", "logs", "--since", t_stop_iso, "--until", t_start_iso, "ve-p0v2-app"],
+        check=False,
+        timeout=30,
+    ).stdout
+    error_markers = (
+        "REDIS_REFUND_PIPELINE_FALLBACK",
+        "REDIS_REFUND_RETRY",
+        "ORDER_TIMEOUT_SCAN_ERROR",
+        "Unable to connect to Redis",
+        "RedisConnectionException",
+    )
+    matched_markers = [m for m in error_markers if m in outage_logs]
+
+    h.mark_scene_mutated(f"s6c_start_redis:{redis_cid[:12]}")
+    h.run(["docker", "start", redis_cid], check=True, timeout=60)
+    verify_dedicated_redis_identity()
+
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        sent_cnt = h.sql_int("SELECT COUNT(*) FROM tb_local_message WHERE biz_type='REDIS_REFUND' AND status=1")
+        pend_cnt = h.sql_int("SELECT COUNT(*) FROM tb_local_message WHERE biz_type='REDIS_REFUND' AND status=0")
+        if sent_cnt == S6C_OUTAGE_ROWS and pend_cnt == 0:
+            break
+        time.sleep(0.5)
+
+    sent_after = h.sql_int("SELECT COUNT(*) FROM tb_local_message WHERE biz_type='REDIS_REFUND' AND status=1")
+    pend_after = h.sql_int("SELECT COUNT(*) FROM tb_local_message WHERE biz_type='REDIS_REFUND' AND status=0")
+    redis_stock = int(h.redis("GET", "seckill:stock:1") or "-1")
+    order_scard = int(h.redis("SCARD", "seckill:order:1") or "-1")
+    refund_scard = int(h.redis("SCARD", "seckill:refund:1") or "-1")
+
+    ok = (
+        pending_during_outage == S6C_OUTAGE_ROWS
+        and len(matched_markers) > 0
+        and sent_after == S6C_OUTAGE_ROWS
+        and pend_after == 0
+        and redis_stock == S6_BATCH_ORDERS
+        and order_scard == 0
+        and refund_scard == S6C_OUTAGE_ROWS
+    )
+    report = {
+        "scenario": "s6c-redis-outage",
+        "verdict": "PASS" if ok else "FAIL",
+        "app": app_meta,
+        "redis_container_id": redis_cid,
+        "t_stop_iso": t_stop_iso,
+        "t_start_iso": t_start_iso,
+        "pending_during_outage": pending_during_outage,
+        "matched_outage_log_markers": matched_markers,
+        "outbox_sent_after": sent_after,
+        "outbox_pending_after": pend_after,
+        "redis_stock": redis_stock,
+        "order_scard": order_scard,
+        "refund_scard": refund_scard,
+    }
+    return (h.EXIT_PASS if ok else h.EXIT_HOLD_OR_FAIL), report, app_meta
+
+
+SCENARIOS = {
+    "s4a-intrabatch": run_s4a_intrabatch,
+    "s4b-crossbatch": run_s4b_crossbatch,
+    "s5-restart": run_s5_restart,
+    "s6a-timeout-batch": run_s6a_timeout_batch,
+    "s6b-refund-replay": run_s6b_refund_replay,
+    "s6c-redis-outage": run_s6c_redis_outage,
+}
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 2 or argv[1] not in SCENARIOS:
+        sys.stderr.write(f"Usage: {argv[0]} <{'|'.join(SCENARIOS.keys())}>\n")
+        return h.EXIT_INVALID
+
+    scenario = argv[1]
+    h.acquire_exclusive_run_lock(scenario)
+    if h.HOLD.exists():
+        h.refuse(f"SCENE_HOLD is active at {h.HOLD}; inspect and clear manually before running {scenario}")
+
+    batch_info = h.init_batch(scenario)
+    try:
+        fault_hash_meta = verify_fault_harness_hash()
+        preflight_meta = h.verify_preflight(require_version="p0", write_report=True)
+        h.assert_all_queues_empty(context=scenario)
+        rc, report, app_meta = SCENARIOS[scenario]()
+        report["fault_hash"] = fault_hash_meta
+        out_path = Path(batch_info["results"]) / f"{scenario}.json"
+        h.write_json(out_path, report)
+        print(json.dumps({"scenario": scenario, "verdict": report["verdict"], "result_file": str(out_path)}, ensure_ascii=False))
+        h.summary(preflight_meta, app_meta, stop_reason=None if rc == h.EXIT_PASS else report["verdict"])
+        if rc != h.EXIT_PASS:
+            h.hold_scene(f"{scenario} ended with {report['verdict']}", report, exit_code=rc)
+        return rc
+    except BaseException as exc:
+        if h.SCENE_MUTATED and not h.HOLD.exists():
+            h.hold_scene(
+                f"Interrupted/failed after scene mutation in {scenario}: {type(exc).__name__}: {exc}",
+                {"scenario": scenario, "mutations": list(h.SCENE_MUTATIONS), "traceback": traceback.format_exc()},
+                exit_code=exc.code if isinstance(exc, SystemExit) and isinstance(exc.code, int) else h.EXIT_HOLD_OR_FAIL,
+            )
+        if isinstance(exc, SystemExit):
+            return exc.code if isinstance(exc.code, int) else h.EXIT_REFUSED
+        raise
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
