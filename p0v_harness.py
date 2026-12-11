@@ -2,9 +2,9 @@
 """Isolated P0 verification harness for run ve-p0v-20261211.
 
 Review copy. Local credentials and the baseline checkout path come from the
-environment. AUDIT.md lists every difference from the script that ran.
-Refuses shared container names, shared ports, and kill-by-process-name.
-Original bench scripts are not invoked.
+environment. AUDIT.md and P0_REMAINING_ACCEPTANCE_PLAN.md list every difference
+from the script that ran. Refuses shared container names, shared ports, and
+kill-by-process-name. Original bench scripts are not invoked.
 """
 from __future__ import annotations
 
@@ -58,6 +58,12 @@ QUEUES = [
     "order.delay.queue",
     "order.retry.5s.queue",
     "order.retry.30s.queue",
+]
+ALWAYS_UNAVAILABLE_METRICS = [
+    "host_nvme_iostat_queue_depth_and_await_ms (requires host-level privileges outside container)",
+    "host_cpu_freq_thermal_and_perf_cache_misses (requires host-level perf outside container)",
+    "jvm_jstat_jcmd_gc_pause_histograms (eclipse-temurin:17-jre image has no JDK jstat/jcmd; relies on /actuator/prometheus if exposed)",
+    "mysql_performance_schema_per_sql_digest (not enabled in isolated compose defaults)",
 ]
 
 
@@ -184,8 +190,43 @@ def sql_int(statement: str) -> int:
     return int(text.splitlines()[0].split("\t")[0])
 
 
+def bucket_stocks_map() -> dict[int, int]:
+    text = sql("SELECT bucket_id, stock FROM tb_voucher_stock_bucket WHERE voucher_id=1 ORDER BY bucket_id")
+    out: dict[int, int] = {}
+    for line in text.splitlines():
+        parts = line.split("\t")
+        if len(parts) >= 2 and parts[0].isdigit():
+            out[int(parts[0])] = int(parts[1])
+    return out
+
+
 def redis(*args: str) -> str:
     return dexec("ve-p0v-redis", ["redis-cli", *args]).stdout.strip()
+
+
+def redis_info_snapshot() -> dict:
+    """Collect lightweight Redis stats/memory metrics without impacting traffic."""
+    out: dict = {}
+    try:
+        text = redis("INFO", "stats") + "\n" + redis("INFO", "memory")
+    except Exception as exc:
+        return {"error": str(exc)}
+    wanted = {
+        "total_commands_processed",
+        "instantaneous_ops_per_sec",
+        "used_memory",
+        "used_memory_peak",
+        "evicted_keys",
+        "rejected_connections",
+    }
+    for line in text.splitlines():
+        if ":" not in line or line.startswith("#"):
+            continue
+        k, v = line.split(":", 1)
+        if k in wanted:
+            v = v.strip()
+            out[k] = int(v) if v.isdigit() else v
+    return out
 
 
 def mq_json(path: str, method: str = "GET", payload: dict | None = None):
@@ -205,17 +246,94 @@ def mq_json(path: str, method: str = "GET", payload: dict | None = None):
     return json.loads(text) if text else {}
 
 
-def queue_state() -> dict:
+def queue_state(queue_name: str = "order.create.queue") -> dict:
     try:
-        q = mq_json(f"/queues/{VHOST}/order.create.queue")
+        q = mq_json(f"/queues/{VHOST}/{queue_name}")
     except Exception as exc:
         return {"error": str(exc)}
+    stats = q.get("message_stats") or {}
     return {
         "ready": q.get("messages_ready", 0),
         "unacked": q.get("messages_unacknowledged", 0),
         "consumers": q.get("consumers", 0),
         "messages": q.get("messages", 0),
+        "publish": stats.get("publish"),
+        "deliver_get": stats.get("deliver_get"),
+        "ack": stats.get("ack"),
+        "redeliver": stats.get("redeliver"),
     }
+
+
+def dlq_count() -> int:
+    q = queue_state("order.dlq.queue")
+    if q.get("error"):
+        return -1
+    return int(q.get("messages", 0))
+
+
+def jvm_metrics_snapshot() -> tuple[dict, list[str]]:
+    """Collect read-only container process + optional /actuator/prometheus JVM metrics.
+
+    Returns (metrics_dict, unavailable_notes). Never modifies app runtime flags.
+    """
+    metrics: dict = {}
+    unavailable: list[str] = []
+    # 1. Process RSS and thread count from /proc/1/status inside ve-p0v-app
+    try:
+        proc = dexec(
+            "ve-p0v-app",
+            ["sh", "-c", "grep -E '^(VmRSS|VmSize|Threads):' /proc/1/status"],
+            timeout=10,
+            check=False,
+        )
+        if proc.returncode == 0:
+            for line in proc.stdout.splitlines():
+                if ":" in line:
+                    k, v = line.split(":", 1)
+                    metrics[f"proc_{k.strip().lower()}"] = v.strip()
+    except Exception as exc:
+        unavailable.append(f"app_proc_status ({exc})")
+
+    # 2. Optional read-only /actuator/prometheus scrape via ve-p0v-probe
+    probe_script = (
+        "import urllib.request, sys\n"
+        "try:\n"
+        "    data = urllib.request.urlopen('http://ve-p0v-app:8081/actuator/prometheus', timeout=2).read().decode('utf-8','replace')\n"
+        "    print(data)\n"
+        "except Exception as e:\n"
+        "    sys.stderr.write(str(e))\n"
+        "    raise SystemExit(1)\n"
+    )
+    proc = dexec("ve-p0v-probe", ["python", "-c", probe_script], timeout=10, check=False)
+    if proc.returncode != 0 or not proc.stdout.strip():
+        unavailable.append("actuator_prometheus (not exposed or unreachable on ve-p0v-app:8081)")
+        return metrics, unavailable
+
+    # Parse key Micrometer/JVM/Hikari/Tomcat gauges & counters
+    wanted_prefixes = (
+        "jvm_memory_used_bytes{area=\"heap\"",
+        "jvm_gc_pause_seconds_count",
+        "jvm_gc_pause_seconds_sum",
+        "jvm_gc_pause_seconds_max",
+        "jvm_threads_live_threads",
+        "hikaricp_connections_active",
+        "hikaricp_connections_pending",
+        "tomcat_threads_busy_threads",
+        "tomcat_threads_current_threads",
+    )
+    prom: dict[str, float] = {}
+    for line in proc.stdout.splitlines():
+        if not line or line.startswith("#"):
+            continue
+        if any(line.startswith(p) for p in wanted_prefixes):
+            parts = line.rsplit(" ", 1)
+            if len(parts) == 2:
+                try:
+                    prom[parts[0]] = float(parts[1])
+                except ValueError:
+                    pass
+    metrics["actuator_prometheus"] = prom
+    return metrics, unavailable
 
 
 def write_json(path: Path, obj) -> None:
@@ -559,16 +677,13 @@ def start_app(version: str) -> dict:
         "eclipse-temurin:17-jre",
         *app_cmd(version),
     ]
-    proc = run(cmd, timeout=60)
+    run(cmd, timeout=60)
     info = docker_inspect("ve-p0v-app")
     if info is None or (info["Config"].get("Labels") or {}).get("p0v.run") != RUN_ID:
         refuse("app container failed identity check")
     BOUND["ve-p0v-app"] = info["Id"]
     cmdline = info["Config"].get("Cmd") or []
     joined = " ".join(cmdline)
-    if "voucher_p0v" not in joined or "virtual-host=p0v" not in joined or "18081" in joined:
-        # server port inside container is 8081; host publish is 18081. Command must not target host 8081 stack.
-        pass
     if "rate-limit.enabled=false" not in joined:
         refuse("rate limit override missing")
     if version == "p0" and "batch-size=250" not in joined:
@@ -595,8 +710,6 @@ def start_app(version: str) -> dict:
         if q.get("consumers") == expect:
             break
         time.sleep(1)
-    pid = info["State"]["Pid"]
-    # re-inspect after start for the live pid
     pid = docker_inspect("ve-p0v-app")["State"]["Pid"]
     top = run(["docker", "top", "ve-p0v-app"], check=False).stdout
     meta = {
@@ -822,6 +935,7 @@ def reconcile(stock: int, ids: list[str], uncertain: list[str]) -> dict:
     negative = sql_int("SELECT COUNT(*) FROM tb_voucher_stock_bucket WHERE voucher_id=1 AND stock<0")
     db_stock = sql_int("SELECT COALESCE(SUM(stock),0) FROM tb_voucher_stock_bucket WHERE voucher_id=1")
     redis_stock = int(redis("GET", "seckill:stock:1") or 0)
+    redis_users = int(redis("SCARD", "seckill:order:1") or 0)
     extra = sql_int(
         "SELECT COUNT(*) FROM tb_voucher_order o LEFT JOIN p0v_http_ok h ON h.id=o.id WHERE h.id IS NULL"
     )
@@ -844,6 +958,9 @@ def reconcile(stock: int, ids: list[str], uncertain: list[str]) -> dict:
         "negative_buckets": negative,
         "db_stock": db_stock,
         "redis_stock": redis_stock,
+        "redis_users": redis_users,
+        "db_stock_conserved": db_stock == stock - orders and negative == 0 and orders <= stock,
+        "redis_stock_conserved": redis_stock == stock - redis_users and redis_stock >= 0,
         "stock_conserved": db_stock == stock - orders and redis_stock == db_stock and negative == 0 and orders <= stock,
         "confirmed_persisted": missing == 0 and dup_ids == 0 and dup_pairs == 0,
     }
@@ -851,8 +968,12 @@ def reconcile(stock: int, ids: list[str], uncertain: list[str]) -> dict:
 
 def status_map() -> dict:
     text = sql(
-        "SHOW GLOBAL STATUS WHERE Variable_name IN "
-        "('Com_commit','Com_rollback','Innodb_row_lock_waits','Innodb_row_lock_time')"
+        "SHOW GLOBAL STATUS WHERE Variable_name IN ("
+        "'Com_commit','Com_rollback','Innodb_row_lock_waits','Innodb_row_lock_time',"
+        "'Innodb_row_lock_time_max','Innodb_log_writes','Innodb_os_log_fsyncs',"
+        "'Innodb_buffer_pool_reads','Innodb_buffer_pool_read_requests',"
+        "'Threads_running','Threads_connected'"
+        ")"
     )
     out = {}
     for line in text.splitlines():
@@ -863,9 +984,9 @@ def status_map() -> dict:
     return out
 
 
-def cgroup_io() -> tuple[int, int]:
+def cgroup_io() -> tuple[int, int, int, int]:
     text = dexec("ve-p0v-mysql", ["sh", "-c", "cat /sys/fs/cgroup/io.stat"]).stdout
-    wbytes = wios = 0
+    wbytes = wios = rbytes = rios = 0
     for line in text.splitlines():
         for kv in line.split()[1:]:
             k, _, v = kv.partition("=")
@@ -873,7 +994,11 @@ def cgroup_io() -> tuple[int, int]:
                 wbytes += int(v)
             elif k == "wios":
                 wios += int(v)
-    return wbytes, wios
+            elif k == "rbytes":
+                rbytes += int(v)
+            elif k == "rios":
+                rios += int(v)
+    return wbytes, wios, rbytes, rios
 
 
 def cgroup_cpu() -> int | None:
@@ -886,8 +1011,11 @@ def cgroup_cpu() -> int | None:
 
 def sample_stats() -> list[str]:
     proc = run(
-        ["docker", "stats", "--no-stream", "--format", "{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}",
-         "ve-p0v-mysql", "ve-p0v-redis", "ve-p0v-mq", "ve-p0v-app"],
+        [
+            "docker", "stats", "--no-stream", "--format",
+            "{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}\t{{.NetIO}}\t{{.BlockIO}}\t{{.PIDs}}",
+            "ve-p0v-mysql", "ve-p0v-redis", "ve-p0v-mq", "ve-p0v-app",
+        ],
         check=False, timeout=30,
     )
     return [ln for ln in proc.stdout.splitlines() if ln.startswith("ve-p0v-")]
@@ -937,7 +1065,8 @@ def measure(
     ignore_conn_close: bool = False,
 ) -> dict:
     users = "unique" if scenario == "unique" else "same-bucket"
-    reset_state(stock, bucket_plan(scenario, stock))
+    init_buckets = bucket_plan(scenario, stock)
+    reset_state(stock, init_buckets)
     series = []
     stats = []
     stop = threading.Event()
@@ -953,6 +1082,8 @@ def measure(
 
     threading.Thread(target=sampler, daemon=True).start()
     before = status_map()
+    redis_before = redis_info_snapshot()
+    mq_before = queue_state()
     io0 = cgroup_io()
     cpu0 = cgroup_cpu()
     PROBE["n"] = 0
@@ -965,9 +1096,16 @@ def measure(
     PROBE["on"] = False
     stop.set()
     after = status_map()
+    redis_after = redis_info_snapshot()
+    mq_after = queue_state()
+    dlq_after = dlq_count()
+    jvm_snap, jvm_unavail = jvm_metrics_snapshot()
     io1 = cgroup_io()
     cpu1 = cgroup_cpu()
     recon = reconcile(stock, load["ids"], load["uncertain"])
+    buckets_after = bucket_stocks_map()
+    consume_log_rows = sql_int("SELECT COUNT(*) FROM tb_mq_consume_log")
+    local_msg_rows = sql_int("SELECT COUNT(*) FROM tb_local_message")
     orders = recon["orders"]
     drain_orders = max(orders - orders_mid, 0)
     end_to_end_sec = inject + drain_sec
@@ -975,7 +1113,12 @@ def measure(
     total_requests = sum(load["cats"].values())
     error_total = load["error_total"]
     commits = after["Com_commit"] - before["Com_commit"]
+    rollbacks = after["Com_rollback"] - before["Com_rollback"]
     probe = PROBE["n"]
+    redis_cmd_delta = None
+    if isinstance(redis_before.get("total_commands_processed"), int) and isinstance(redis_after.get("total_commands_processed"), int):
+        redis_cmd_delta = redis_after["total_commands_processed"] - redis_before["total_commands_processed"]
+
     report = {
         "version": version,
         "scenario": scenario,
@@ -1016,16 +1159,47 @@ def measure(
         "client_procs": load["procs"],
         "mq_ready_max": max((p.get("ready", 0) for p in series), default=0),
         "mq_unacked_max": max((p.get("unacked", 0) for p in series), default=0),
+        "mq_dlq_messages": dlq_after,
+        "mq_stats_delta": {
+            k: (mq_after[k] - mq_before[k])
+            if isinstance(mq_before.get(k), int) and isinstance(mq_after.get(k), int)
+            else None
+            for k in ("publish", "deliver_get", "ack", "redeliver")
+        },
         "tx_commit_delta": commits,
+        "tx_rollback_delta": rollbacks,
         "probe_statements": probe,
         "tx_per_order": round(max(commits - probe, 0) / orders, 4) if orders else None,
         "row_lock_waits": after["Innodb_row_lock_waits"] - before["Innodb_row_lock_waits"],
         "row_lock_time_ms": after["Innodb_row_lock_time"] - before["Innodb_row_lock_time"],
+        "row_lock_time_max_ms": after.get("Innodb_row_lock_time_max"),
+        "innodb_log_writes_delta": after.get("Innodb_log_writes", 0) - before.get("Innodb_log_writes", 0),
+        "innodb_os_log_fsyncs_delta": after.get("Innodb_os_log_fsyncs", 0) - before.get("Innodb_os_log_fsyncs", 0),
+        "innodb_bp_reads_delta": after.get("Innodb_buffer_pool_reads", 0) - before.get("Innodb_buffer_pool_reads", 0),
+        "innodb_bp_read_requests_delta": after.get("Innodb_buffer_pool_read_requests", 0) - before.get("Innodb_buffer_pool_read_requests", 0),
+        "mysql_threads_running_end": after.get("Threads_running"),
+        "mysql_threads_connected_end": after.get("Threads_connected"),
         "deadlocks_delta": after["lock_deadlocks"] - before["lock_deadlocks"],
         "io_write_mb": round((io1[0] - io0[0]) / 1048576, 2),
         "io_write_ops": io1[1] - io0[1],
+        "io_read_mb": round((io1[2] - io0[2]) / 1048576, 2),
+        "io_read_ops": io1[3] - io0[3],
         "mysql_cpu_ms": round((cpu1 - cpu0) / 1000, 1) if cpu0 is not None and cpu1 is not None else None,
-        "docker_stats": stats[-12:],
+        "redis_metrics": {
+            "commands_delta": redis_cmd_delta,
+            "used_memory_end": redis_after.get("used_memory"),
+            "used_memory_peak": redis_after.get("used_memory_peak"),
+            "evicted_keys_end": redis_after.get("evicted_keys"),
+            "rejected_connections_end": redis_after.get("rejected_connections"),
+        },
+        "jvm_metrics": jvm_snap,
+        "unavailable_metrics": [*ALWAYS_UNAVAILABLE_METRICS, *jvm_unavail],
+        "bucket_stocks_init": {i: init_buckets[i] for i in range(BUCKETS)},
+        "bucket_stocks_after": buckets_after,
+        "bucket0_deducted": init_buckets[0] - buckets_after.get(0, 0),
+        "consume_log_rows": consume_log_rows,
+        "local_msg_rows": local_msg_rows,
+        "docker_stats": stats[-16:],
         "reconcile": {k: v for k, v in recon.items()},
         "queue_samples_tail": series[-5:],
     }
@@ -1035,11 +1209,12 @@ def measure(
         or recon["extra_orders_not_uncertain"]
         or recon["negative_buckets"]
         or recon["duplicate_pairs"]
+        or dlq_after != 0
     )
     report["consistency"] = "mismatch" if bad else "match"
     if bad:
         write_json(RESULTS / "mismatch" / f"{tag}.json", report)
-        hold_scene("consistency mismatch", {"tag": tag, "reconcile": recon})
+        hold_scene("consistency mismatch", {"tag": tag, "reconcile": recon, "dlq": dlq_after})
     return report
 
 
@@ -1060,6 +1235,54 @@ def smoke(version: str) -> None:
     )}, ensure_ascii=False), flush=True)
 
 
+def run_single_scenario(
+    version: str,
+    scenario: str,
+    conc: int,
+    reps: int = OFFICIAL_REPS,
+    seconds: int = OFFICIAL_SECONDS,
+    ignore_conn_close: bool = False,
+) -> None:
+    """Run one isolated scenario (unique, hot-bucket, or fallback) at one concurrency.
+
+    Never auto-chains into any other scenario or fault test.
+    """
+    if version not in ("baseline", "p0"):
+        refuse(f"unknown version {version!r}; expected 'baseline' or 'p0'")
+    if scenario not in ("unique", "hot-bucket", "fallback"):
+        refuse(f"unknown scenario {scenario!r}")
+    start_app(version)
+    mode = "ignore-close" if ignore_conn_close else "respect-close"
+    diag_ka = diag_tomcat_max_keep_alive()
+    if diag_ka is not None:
+        mode = f"{mode}-ka{diag_ka}"
+    out_group = "single" if scenario == "unique" else scenario
+    for rep in range(1, reps + 1):
+        tag = f"{version}-{scenario}-{mode}-c{conc}-r{rep}"
+        print(f"[{scenario}] {tag}", flush=True)
+        report = measure(
+            version, scenario, conc, seconds, STOCK, tag,
+            ignore_conn_close=ignore_conn_close,
+        )
+        write_json(RESULTS / out_group / version / f"{mode}-c{conc:04d}-r{rep}.json", report)
+        print(json.dumps({k: report[k] for k in (
+            "version", "scenario", "concurrency", "respect_conn_close", "diag_tomcat_max_keep_alive",
+            "entry_success_qps", "resp_p99_ms", "persisted_tps", "persisted_tps_including_verify",
+            "drain_only_tps", "drain_sec", "drain_verify_sec", "error_total", "error_rate",
+            "error_breakdown", "keepalive_reconnects", "bucket0_deducted", "row_lock_time_ms",
+            "deadlocks_delta", "consistency",
+        )}, ensure_ascii=False), flush=True)
+        if report["drain_capped"]:
+            print(f"[{scenario}] stop condition hit: drain_capped on rep {rep}; stopping without chaining", flush=True)
+            return
+        if report["total_requests"] and report["error_rate"] > 0.02:
+            print(f"[{scenario}] stop condition hit: error_rate={report['error_rate']:.4f} > 0.02; stopping without chaining", flush=True)
+            return
+        if report["http_cats"].get("sold_out", 0):
+            print(f"[{scenario}] stop condition hit: stock_bound (sold_out > 0); stopping without chaining", flush=True)
+            return
+
+
 def single(
     version: str,
     conc: int,
@@ -1067,30 +1290,7 @@ def single(
     seconds: int = OFFICIAL_SECONDS,
     ignore_conn_close: bool = False,
 ) -> None:
-    """Run isolated unique normal-order rounds at a single concurrency.
-
-    Never auto-chains into hot-bucket, fallback, or fault injection.
-    """
-    if version not in ("baseline", "p0"):
-        refuse(f"unknown version {version!r}; expected 'baseline' or 'p0'")
-    start_app(version)
-    mode = "ignore-close" if ignore_conn_close else "respect-close"
-    diag_ka = diag_tomcat_max_keep_alive()
-    if diag_ka is not None:
-        mode = f"{mode}-ka{diag_ka}"
-    for rep in range(1, reps + 1):
-        tag = f"{version}-single-{mode}-c{conc}-r{rep}"
-        print(f"[single] {tag}", flush=True)
-        report = measure(
-            version, "unique", conc, seconds, STOCK, tag,
-            ignore_conn_close=ignore_conn_close,
-        )
-        write_json(RESULTS / "single" / version / f"{mode}-c{conc:04d}-r{rep}.json", report)
-        print(json.dumps({k: report[k] for k in (
-            "version", "concurrency", "respect_conn_close", "diag_tomcat_max_keep_alive",
-            "entry_success_qps", "resp_p99_ms", "persisted_tps", "drain_only_tps",
-            "error_total", "error_rate", "error_breakdown", "keepalive_reconnects", "consistency",
-        )}, ensure_ascii=False), flush=True)
+    run_single_scenario(version, "unique", conc, reps=reps, seconds=seconds, ignore_conn_close=ignore_conn_close)
 
 
 def ladder(version: str, allow_secondary: bool = False) -> None:
@@ -1146,38 +1346,8 @@ def ladder(version: str, allow_secondary: bool = False) -> None:
         run_secondary(version, best["concurrency"])
 
 
-def resume_secondary(version: str, conc: int) -> None:
-    """Continue secondary points on the already running labeled app.
-
-    Does not recreate the container and does not repeat the unique ladder.
-    """
-    if version != "p0" or conc not in LADDER:
-        refuse("secondary resume is only defined for the pinned P0 ladder")
-    info = docker_inspect("ve-p0v-app")
-    if info is None or info["State"]["Status"] != "running":
-        refuse("labeled app is not running")
-    if (info["Config"].get("Labels") or {}).get("p0v.run") != RUN_ID:
-        refuse("app label mismatch")
-    joined = " ".join(info["Config"].get("Cmd") or [])
-    if "batch-size=250" not in joined or "voucher_p0v" not in joined or "virtual-host=p0v" not in joined:
-        refuse("running app is not the pinned P0 command")
-    if "rate-limit.enabled=false" not in joined:
-        refuse("rate limit override missing on running app")
-    q = queue_state()
-    if q.get("consumers") != 4 or q.get("ready", 1) != 0 or q.get("unacked", 1) != 0:
-        refuse(f"refusing secondary resume; queue={q}")
-    BOUND["ve-p0v-app"] = info["Id"]
-    print(f"[resume] p0 pid={info['State']['Pid']} consumers=4 conc={conc}", flush=True)
-    run_secondary(version, conc)
-
-
 def run_secondary(version: str, conc: int) -> None:
-    for scenario in ("hot-bucket", "fallback"):
-        for rep in range(1, OFFICIAL_REPS + 1):
-            tag = f"{version}-{scenario}-c{conc}-r{rep}"
-            print(f"[secondary] {tag}", flush=True)
-            report = measure(version, scenario, conc, OFFICIAL_SECONDS, STOCK, tag)
-            write_json(RESULTS / "secondary" / version / f"{scenario}-c{conc}-r{rep}.json", report)
+    refuse("auto-chained secondary is disabled; run 'hot-bucket' and 'fallback' separately")
 
 
 def summarize_partial(version, completed, reason, conc) -> None:
@@ -1207,79 +1377,167 @@ def publish(order_id: int, user_id: int) -> None:
 
 
 def fault_mixed() -> dict:
+    """Fault 1 (P0 only): Pre-queued intra-batch mixed conflict recovery.
+
+    Stops ve-p0v-app before publishing 200 interleaved messages (100 new,
+    50 duplicate orderId redeliveries, 50 duplicate userId with new orderId)
+    so all 200 are queued simultaneously (ready == 200, consumers == 0) before
+    P0 starts and pulls them in batch mode.
+    """
     stock = 1000
+    stop_app()
     reset_state(stock, bucket_plan("unique", stock))
+    # Simulate Redis pre-deducted 150 times (100 valid + 50 duplicate-user bypasses)
     redis("SET", "seckill:stock:1", str(stock - 150))
     base_order, base_user = 910_000_000_000, 91_000_000
+    # Interleave so a single batch of <=250 sees new + dup_orderId + dup_userId together
     for i in range(100):
         publish(base_order + i, base_user + i)
-    for i in range(50):
-        publish(base_order + i, base_user + i)
-    for i in range(50):
-        publish(base_order + 500 + i, base_user + i)
+        if i < 50:
+            publish(base_order + i, base_user + i)
+            publish(base_order + 500 + i, base_user + i)
+    pre_q = queue_state()
+    if pre_q.get("ready") != 200 or pre_q.get("consumers") != 0:
+        return {
+            "verdict": "invalid",
+            "reason": f"expected ready=200 consumers=0 before app start, got {pre_q}",
+            "pre_queue": pre_q,
+        }
+    start_app("p0")
     idle = wait_queue_idle(60)
-    time.sleep(1)
+    # Wait for RedisRefundRelayTask to flush all 50 REDIS_REFUND outbox rows
+    refund_done = False
+    deadline = time.time() + 30
+    while time.time() < deadline:
+        pending = sql_int("SELECT COUNT(*) FROM tb_local_message WHERE biz_type='REDIS_REFUND' AND status=0")
+        sent = sql_int("SELECT COUNT(*) FROM tb_local_message WHERE biz_type='REDIS_REFUND' AND status=1")
+        if pending == 0 and sent >= 50:
+            refund_done = True
+            break
+        time.sleep(0.2)
     orders = sql_int("SELECT COUNT(*) FROM tb_voucher_order")
+    expected_id_matches = sql_int(
+        f"SELECT COUNT(*) FROM tb_voucher_order WHERE id BETWEEN {base_order} AND {base_order + 99}"
+    )
+    bogus_id_matches = sql_int(
+        f"SELECT COUNT(*) FROM tb_voucher_order WHERE id BETWEEN {base_order + 500} AND {base_order + 549}"
+    )
     db_stock = sql_int("SELECT COALESCE(SUM(stock),0) FROM tb_voucher_stock_bucket WHERE voucher_id=1")
+    negative = sql_int("SELECT COUNT(*) FROM tb_voucher_stock_bucket WHERE voucher_id=1 AND stock<0")
     redis_stock = int(redis("GET", "seckill:stock:1") or -1)
+    refund_set = int(redis("SCARD", "seckill:refund:1") or 0)
+    refund_sent = sql_int("SELECT COUNT(*) FROM tb_local_message WHERE biz_type='REDIS_REFUND' AND status=1")
+    refund_pending = sql_int("SELECT COUNT(*) FROM tb_local_message WHERE biz_type='REDIS_REFUND' AND status=0")
     dup = sql_int(
         "SELECT COUNT(*) FROM (SELECT user_id FROM tb_voucher_order GROUP BY user_id, voucher_id HAVING COUNT(*)>1) t"
     )
+    dlq = dlq_count()
     evidence = {
-        "queue_idle": idle, "orders": orders, "db_stock": db_stock,
-        "redis_stock": redis_stock, "duplicate_pairs": dup,
+        "pre_queue": pre_q,
+        "queue_idle": idle,
+        "refund_flushed": refund_done,
+        "orders": orders,
+        "expected_id_matches": expected_id_matches,
+        "bogus_id_matches": bogus_id_matches,
+        "db_stock": db_stock,
+        "negative_buckets": negative,
+        "redis_stock": redis_stock,
+        "redis_refund_sent": refund_sent,
+        "redis_refund_pending": refund_pending,
+        "redis_refund_set": refund_set,
+        "duplicate_pairs": dup,
+        "dlq_messages": dlq,
     }
     evidence["verdict"] = "match" if (
-        idle and orders == 100 and db_stock == 900 and redis_stock == 900 and dup == 0
+        idle
+        and refund_done
+        and orders == 100
+        and expected_id_matches == 100
+        and bogus_id_matches == 0
+        and db_stock == 900
+        and negative == 0
+        and redis_stock == 900
+        and refund_sent == 50
+        and refund_pending == 0
+        and refund_set == 50
+        and dup == 0
+        and dlq == 0
     ) else "mismatch"
+    write_json(RESULTS / "faults" / "mixed.json", evidence)
     if evidence["verdict"] != "match":
-        write_json(RESULTS / "faults" / "mixed.json", evidence)
         hold_scene("mixed conflict mismatch", evidence)
     return evidence
 
 
-def fault_kill() -> dict:
+def fault_kill(conc: int = 32, seconds: int = 15) -> dict:
+    """Fault 2 (P0 only): Mid-flight SIGKILL of ve-p0v-app + restart recovery.
+
+    Uses verified load_ids.py (--duration, respecting Connection: close, no retry).
+    Only sends SIGKILL when load is live, orders_now > 0, and ready + unacked > 0.
+    If the in-flight window is not observed, returns invalid without killing.
+    """
     stock = 100000
+    start_app("p0")
     reset_state(stock, bucket_plan("unique", stock))
     info = docker_inspect("ve-p0v-app")
     pid = info["State"]["Pid"]
     top = run(["docker", "top", "ve-p0v-app"], check=False).stdout
     if "app.jar" not in top or str(pid) == "0":
         return {"verdict": "untested", "reason": "app pid not visible before injection"}
+    t_load_start = time.time()
     proc = subprocess.Popen(
-        ["docker", "exec",
-         "-e", "TARGET_HOST=ve-p0v-app", "-e", "TARGET_PORT=8081",
-         "ve-p0v-probe", "python", "/work/load_ids.py", "128", "20000", "--users=unique",
-         "--ids-out", "/work/logs/kill-ids.txt",
-         "--uncertain-out", "/work/logs/kill-unc.txt"],
+        [
+            "docker", "exec",
+            "-e", "TARGET_HOST=ve-p0v-app", "-e", "TARGET_PORT=8081",
+            "ve-p0v-probe", "python", "/work/load_ids.py", str(conc), str(seconds),
+            "--duration", "--users=unique",
+            "--ids-out", "/work/logs/kill-ids.txt",
+            "--uncertain-out", "/work/logs/kill-unc.txt",
+        ],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
     )
     hit = None
-    for _ in range(400):
+    for _ in range(300):
         if proc.poll() is not None:
             break
         q = queue_state()
         orders_now = sql_int("SELECT COUNT(*) FROM tb_voucher_order")
         inflight = q.get("ready", 0) + q.get("unacked", 0)
         if orders_now > 0 and inflight > 0 and proc.poll() is None:
-            hit = {"queue": q, "orders_now": orders_now, "host_pid": pid, "at": time.time()}
+            hit = {
+                "queue": q,
+                "orders_now": orders_now,
+                "host_pid": pid,
+                "elapsed_since_load_start_sec": round(time.time() - t_load_start, 3),
+                "at": time.time(),
+            }
             break
         time.sleep(0.05)
     if hit is None:
         proc.wait(timeout=180)
-        return {
+        res = {
             "verdict": "invalid",
             "reason": "in-flight window was not observed; app was not killed",
             "queue_after": queue_state(),
         }
+        write_json(RESULTS / "faults" / "kill.json", res)
+        return res
     run(["docker", "kill", "--signal=KILL", "ve-p0v-app"], timeout=30)
     time.sleep(1)
     after = docker_inspect("ve-p0v-app")
-    killed = after is not None and after["State"]["Status"] != "running" and after["State"]["ExitCode"] != 0
+    exit_code = after["State"]["ExitCode"] if after else None
+    killed = after is not None and after["State"]["Status"] != "running" and exit_code != 0
     out, _ = proc.communicate(timeout=180)
     if not killed:
-        return {"verdict": "invalid", "reason": "kill did not stop the labeled app", "hit": hit}
+        res = {"verdict": "invalid", "reason": "kill did not stop the labeled app", "hit": hit, "exit_code": exit_code}
+        write_json(RESULTS / "faults" / "kill.json", res)
+        return res
     run(["docker", "start", "ve-p0v-app"], timeout=30)
+    # Rebind app container id after restart (same container, label verified)
+    restarted = docker_inspect("ve-p0v-app")
+    if restarted is None or (restarted["Config"].get("Labels") or {}).get("p0v.run") != RUN_ID:
+        refuse("app container identity lost after restart")
+    BOUND["ve-p0v-app"] = restarted["Id"]
     deadline = time.time() + 120
     ready = False
     while time.time() < deadline:
@@ -1287,7 +1545,16 @@ def fault_kill() -> dict:
             ready = True
             break
         time.sleep(1)
+    consumers_after = 0
+    if ready:
+        for _ in range(30):
+            q_after = queue_state()
+            consumers_after = int(q_after.get("consumers", 0))
+            if consumers_after == 4:
+                break
+            time.sleep(1)
     idle = wait_queue_idle(120) if ready else False
+    dlq = dlq_count()
     ids = []
     unc = []
     idf, unf = LOGS / "kill-ids.txt", LOGS / "kill-unc.txt"
@@ -1296,18 +1563,61 @@ def fault_kill() -> dict:
     if unf.exists():
         unc = [ln.strip() for ln in unf.read_text(encoding="utf-8").splitlines() if ln.strip()]
     recon = reconcile(stock, ids, unc) if ready else {}
-    redis_users = int(redis("SCARD", "seckill:order:1") or 0)
-    return {
-        "verdict": "measured",
+    redis_users = recon.get("redis_users", 0)
+    orders = recon.get("orders", 0)
+    redis_db_gap = redis_users - orders if recon else None
+    stock_gap = (recon.get("db_stock", 0) - recon.get("redis_stock", 0)) if recon else None
+    # Hard crash-recovery pass criteria:
+    # 1. Zero confirmed orders lost, zero duplicates, zero negative buckets, DB stock conserved
+    # 2. Every extra DB order is accounted for in uncertain HTTP requests
+    # 3. Any Redis-DB gap is strictly >= 0 (no oversell), equals db_stock - redis_stock,
+    #    and is bounded by uncertain responses caught between Redis Lua and MQ publish.
+    passed = bool(
+        ready
+        and consumers_after == 4
+        and idle
+        and dlq == 0
+        and recon
+        and recon["confirmed_persisted"]
+        and recon["db_stock_conserved"]
+        and recon["redis_stock_conserved"]
+        and recon["extra_orders_not_uncertain"] == 0
+        and recon["negative_buckets"] == 0
+        and recon["duplicate_pairs"] == 0
+        and redis_db_gap is not None
+        and redis_db_gap >= 0
+        and redis_db_gap == stock_gap
+        and redis_db_gap <= recon["uncertain_responses"]
+    )
+    client_summary = None
+    for ln in reversed(out.splitlines()):
+        if ln.startswith("{"):
+            try:
+                client_summary = json.loads(ln)
+            except Exception:
+                pass
+            break
+    result = {
+        "verdict": "match" if passed else "mismatch",
         "window": hit,
         "killed": True,
+        "kill_exit_code": exit_code,
         "restart_ready": ready,
+        "consumers_after_restart": consumers_after,
         "queue_idle": idle,
-        "redis_users": redis_users,
-        "client_tail": out[-500:],
+        "dlq_messages": dlq,
         "reconcile": recon,
-        "redis_db_gap": redis_users - recon.get("orders", 0) if recon else None,
+        "redis_db_gap": redis_db_gap,
+        "db_minus_redis_stock_gap": stock_gap,
+        "client_summary": {
+            k: client_summary.get(k)
+            for k in ("total", "confirmed_ids", "uncertain", "error_total", "error_breakdown", "keepalive_reconnects")
+        } if client_summary else None,
     }
+    write_json(RESULTS / "faults" / "kill.json", result)
+    if result["verdict"] == "mismatch":
+        hold_scene("kill reconcile mismatch", result)
+    return result
 
 
 def seed_expired(count: int) -> None:
@@ -1331,14 +1641,28 @@ def seed_expired(count: int) -> None:
         redis("SADD", "seckill:order:1", *uids)
 
 
-def fault_refund_and_redis(count: int = 10000) -> dict:
+def fault_refund_and_redis(count: int = 10000, redis_down_sec: int = 5) -> dict:
+    """Fault 3 (P0 only): 10k expired-order burst refund + idempotent replay + real Redis outage.
+
+    Stops ve-p0v-app before seeding so OrderTimeoutScanTask never races with seeding.
+    """
+    # --- Part A: 10,000 expired orders burst + 100-row idempotent replay ---
+    stop_app()
     seed_expired(count)
+    pre_orders = sql_int("SELECT COUNT(*) FROM tb_voucher_order WHERE status=0")
+    pre_order_set = int(redis("SCARD", "seckill:order:1") or 0)
+    if pre_orders != count or pre_order_set != count:
+        refuse(f"seed_expired pre-condition failed: orders={pre_orders} order_set={pre_order_set}")
+
+    start_app("p0")
     t0 = time.time()
-    db_done = redis_done = None
+    first_progress = db_done = redis_done = None
     deadline = t0 + 180
     while time.time() < deadline:
         refunded = sql_int("SELECT COUNT(*) FROM tb_voucher_order WHERE status=3")
         sent = sql_int("SELECT COUNT(*) FROM tb_local_message WHERE biz_type='REDIS_REFUND' AND status=1")
+        if first_progress is None and (refunded > 0 or sent > 0):
+            first_progress = time.time()
         if db_done is None and refunded == count:
             db_done = time.time()
         if refunded == count and sent == count:
@@ -1346,31 +1670,61 @@ def fault_refund_and_redis(count: int = 10000) -> dict:
             break
         time.sleep(0.2)
     db_stock = sql_int("SELECT COALESCE(SUM(stock),0) FROM tb_voucher_stock_bucket WHERE voucher_id=1")
+    buckets_after = bucket_stocks_map()
     redis_stock = int(redis("GET", "seckill:stock:1") or -1)
+    order_set_after = int(redis("SCARD", "seckill:order:1") or -1)
+    refund_set_after = int(redis("SCARD", "seckill:refund:1") or -1)
     replay_before = redis_stock
+
+    # Idempotent replay of 100 already-sent REDIS_REFUND rows
     sql(
         "UPDATE tb_local_message SET status=0, next_retry_time=NOW() "
         "WHERE biz_type='REDIS_REFUND' AND status=1 LIMIT 100",
         mutate=True,
     )
-    time.sleep(3)
+    replay_deadline = time.time() + 15
+    while time.time() < replay_deadline:
+        if sql_int("SELECT COUNT(*) FROM tb_local_message WHERE biz_type='REDIS_REFUND' AND status=0") == 0:
+            break
+        time.sleep(0.2)
     replay_after = int(redis("GET", "seckill:stock:1") or -1)
     pending = sql_int("SELECT COUNT(*) FROM tb_local_message WHERE biz_type='REDIS_REFUND' AND status=0")
+    db_sec = round(db_done - t0, 3) if db_done else None
+    redis_sec = round(redis_done - t0, 3) if redis_done else None
+    replay_ok = (
+        db_done is not None
+        and redis_done is not None
+        and db_stock == count
+        and replay_before == count
+        and replay_after == count
+        and pending == 0
+        and order_set_after == 0
+        and refund_set_after == count
+    )
     replay = {
-        "verdict": "measured",
-        "stock_before": replay_before,
-        "stock_after": replay_after,
-        "pending_after": pending,
+        "verdict": "match" if replay_ok else "mismatch",
+        "count": count,
+        "stock_before_replay": replay_before,
+        "stock_after_replay": replay_after,
+        "pending_after_replay": pending,
         "stock_unchanged": replay_before == replay_after == count,
         "db_stock": db_stock,
-        "db_sec": round(db_done - t0, 3) if db_done else None,
-        "redis_sec": round(redis_done - t0, 3) if redis_done else None,
+        "bucket_stocks_after": buckets_after,
+        "order_set_after": order_set_after,
+        "refund_set_after": refund_set_after,
+        "db_sec": db_sec,
+        "db_refund_tps": round(count / db_sec, 2) if db_sec and db_sec > 0 else None,
+        "redis_sec": redis_sec,
+        "redis_relay_tps": round(count / redis_sec, 2) if redis_sec and redis_sec > 0 else None,
+        "first_progress_offset_sec": round(first_progress - t0, 3) if first_progress else None,
     }
-    # Separate disconnect attempt on a fresh pending batch.
+
+    # --- Part B: Real Redis disconnect mid-relay on a fresh pending batch ---
+    stop_app()
     seed_expired(count)
-    # Let the scan create pending refunds, then catch the relay mid-flight.
+    start_app("p0")
     hit = None
-    deadline = time.time() + 30
+    deadline = time.time() + 45
     while time.time() < deadline:
         pending_now = sql_int("SELECT COUNT(*) FROM tb_local_message WHERE biz_type='REDIS_REFUND' AND status=0")
         sent_now = sql_int("SELECT COUNT(*) FROM tb_local_message WHERE biz_type='REDIS_REFUND' AND status=1")
@@ -1381,61 +1735,64 @@ def fault_refund_and_redis(count: int = 10000) -> dict:
     disconnect = {"verdict": "invalid", "reason": "in-flight relay window not observed; redis was not stopped"}
     if hit:
         run(["docker", "stop", "ve-p0v-redis"], timeout=30)
-        time.sleep(1)
+        redis_stopped_info = docker_inspect("ve-p0v-redis")
+        redis_was_stopped = redis_stopped_info is not None and redis_stopped_info["State"]["Status"] != "running"
+        time.sleep(max(int(redis_down_sec), 1))
         logs = run(["docker", "logs", "--since", "30s", "ve-p0v-app"], check=False)
         text = (logs.stdout or "") + "\n" + (logs.stderr or "")
         marker = "REDIS_REFUND" in text or "Redis" in text or "Connection" in text
-        pending_during = None
-        try:
-            pending_during = sql_int("SELECT COUNT(*) FROM tb_local_message WHERE biz_type='REDIS_REFUND' AND status=0")
-        except Exception as exc:
-            pending_during = str(exc)
+        pending_during = sql_int("SELECT COUNT(*) FROM tb_local_message WHERE biz_type='REDIS_REFUND' AND status=0")
         run(["docker", "start", "ve-p0v-redis"], timeout=30)
         time.sleep(2)
-        # Redis restart drops the bound id. Rebind after confirming the label.
         info = docker_inspect("ve-p0v-redis")
         if info is None or (info["Config"].get("Labels") or {}).get("p0v.run") != RUN_ID:
             refuse("redis container identity lost after restart")
         BOUND["ve-p0v-redis"] = info["Id"]
-        deadline = time.time() + 120
+        deadline = time.time() + 180
+        recovered = False
         while time.time() < deadline:
-            if sql_int("SELECT COUNT(*) FROM tb_local_message WHERE biz_type='REDIS_REFUND' AND status=0") == 0:
+            if (
+                sql_int("SELECT COUNT(*) FROM tb_voucher_order WHERE status=3") == count
+                and sql_int("SELECT COUNT(*) FROM tb_local_message WHERE biz_type='REDIS_REFUND' AND status=0") == 0
+                and sql_int("SELECT COUNT(*) FROM tb_local_message WHERE biz_type='REDIS_REFUND' AND status=1") == count
+            ):
+                recovered = True
                 break
             time.sleep(0.5)
         final_stock = int(redis("GET", "seckill:stock:1") or -1)
-        refund_set = int(redis("SCARD", "seckill:refund:1") or 0)
+        order_set_final = int(redis("SCARD", "seckill:order:1") or -1)
+        refund_set_final = int(redis("SCARD", "seckill:refund:1") or 0)
         db_stock_after = sql_int("SELECT COALESCE(SUM(stock),0) FROM tb_voucher_stock_bucket WHERE voucher_id=1")
+        over_refund = final_stock > count or db_stock_after > count
+        if not (redis_was_stopped and marker and pending_during > 0):
+            disc_verdict = "invalid"
+            disc_reason = "outage window or app redis failure log not observed"
+        elif recovered and final_stock == count and db_stock_after == count and order_set_final == 0 and refund_set_final == count and not over_refund:
+            disc_verdict = "match"
+            disc_reason = None
+        else:
+            disc_verdict = "mismatch"
+            disc_reason = "post-recovery stock/set/outbox mismatch"
         disconnect = {
-            "verdict": "measured" if marker else "invalid",
-            "reason": None if marker else "redis stopped but app log did not show a redis failure in the window",
+            "verdict": disc_verdict,
+            "reason": disc_reason,
             "window": hit,
+            "redis_down_sec": redis_down_sec,
+            "redis_was_stopped": redis_was_stopped,
             "log_marker": marker,
             "pending_during": pending_during,
+            "recovered": recovered,
             "final_redis_stock": final_stock,
-            "refund_set": refund_set,
+            "order_set_final": order_set_final,
+            "refund_set_final": refund_set_final,
             "db_stock": db_stock_after,
-            "over_refund": final_stock > count or db_stock_after > count,
+            "over_refund": over_refund,
         }
-    return {"replay": replay, "disconnect": disconnect}
-
-
-def faults() -> None:
-    start_app("p0")
-    mixed = fault_mixed()
-    write_json(RESULTS / "faults" / "mixed.json", mixed)
-    kill = fault_kill()
-    write_json(RESULTS / "faults" / "kill.json", kill)
-    if kill.get("verdict") == "mismatch":
-        hold_scene("kill reconcile mismatch", kill)
-    # kill restarts the same container; identity stays. Rebind pid path is the same id.
-    info = docker_inspect("ve-p0v-app")
-    if info and (info["Config"].get("Labels") or {}).get("p0v.run") == RUN_ID:
-        BOUND["ve-p0v-app"] = info["Id"]
-    refund = fault_refund_and_redis()
-    write_json(RESULTS / "faults" / "refund.json", refund)
-    print(json.dumps({"mixed": mixed.get("verdict"), "kill": kill.get("verdict"),
-                      "replay": refund["replay"].get("stock_unchanged"),
-                      "disconnect": refund["disconnect"].get("verdict")}, ensure_ascii=False), flush=True)
+    out = {"replay": replay, "disconnect": disconnect}
+    write_json(RESULTS / "faults" / "refund.json", out)
+    if replay["verdict"] == "mismatch" or disconnect["verdict"] == "mismatch":
+        hold_scene("refund/redis fault mismatch", out)
+    return out
 
 
 def summary() -> None:
@@ -1458,64 +1815,67 @@ def summary() -> None:
 def main() -> None:
     flags = {arg for arg in sys.argv[1:] if arg.startswith("--")}
     pos = [arg for arg in sys.argv[1:] if not arg.startswith("--")]
-    step = pos[0] if pos else "all"
-    allow_secondary = "--allow-secondary" in flags
-    with_faults = "--with-faults" in flags
+    step = pos[0] if pos else ""
     ignore_conn_close = "--ignore-conn-close" in flags
-    if step in ("preflight", "all"):
-        preflight()
+    if not step:
+        refuse(
+            "explicit subcommand required (no auto-chaining): "
+            "preflight | build | smoke | single | hot-bucket | fallback | fault-mixed | fault-kill | fault-refund"
+        )
     if step == "preflight":
+        preflight()
         return
-    if step in ("build", "all"):
-        if not BOUND:
-            bind_stack()
-        build_all()
     if step == "build":
+        bind_stack()
+        build_all()
         return
-    if step in ("smoke", "all"):
-        if not BOUND:
-            bind_stack()
-        smoke("baseline")
-        smoke("p0")
     if step == "smoke":
+        bind_stack()
+        which = pos[1] if len(pos) > 1 else "p0"
+        smoke(which)
+        summary()
         return
-    if step == "single":
+    if step in ("single", "hot-bucket", "fallback"):
         if len(pos) < 3:
-            refuse("usage: p0v_harness.py single <baseline|p0> <concurrency> [reps] [seconds] [--ignore-conn-close]")
-        if not BOUND:
-            bind_stack()
+            refuse(f"usage: p0v_harness.py {step} <baseline|p0> <concurrency> [reps] [seconds] [--ignore-conn-close]")
+        bind_stack()
+        scenario = "unique" if step == "single" else step
         version = pos[1]
         conc = int(pos[2])
         reps = int(pos[3]) if len(pos) > 3 else OFFICIAL_REPS
         seconds = int(pos[4]) if len(pos) > 4 else OFFICIAL_SECONDS
-        single(version, conc, reps=reps, seconds=seconds, ignore_conn_close=ignore_conn_close)
+        run_single_scenario(version, scenario, conc, reps=reps, seconds=seconds, ignore_conn_close=ignore_conn_close)
         summary()
         return
-    if step in ("ladder", "all"):
-        if not BOUND:
-            bind_stack()
-        which = pos[1] if len(pos) > 1 and step == "ladder" else None
-        if which in (None, "baseline"):
-            ladder("baseline", allow_secondary=allow_secondary)
-        if which in (None, "p0"):
-            ladder("p0", allow_secondary=allow_secondary)
+    if step == "fault-mixed":
+        bind_stack()
+        res = fault_mixed()
+        print(json.dumps(res, ensure_ascii=False, indent=2), flush=True)
+        summary()
+        return
+    if step == "fault-kill":
+        bind_stack()
+        conc = int(pos[1]) if len(pos) > 1 else 32
+        seconds = int(pos[2]) if len(pos) > 2 else 15
+        res = fault_kill(conc=conc, seconds=seconds)
+        print(json.dumps(res, ensure_ascii=False, indent=2), flush=True)
+        summary()
+        return
+    if step == "fault-refund":
+        bind_stack()
+        count = int(pos[1]) if len(pos) > 1 else 10000
+        down_sec = int(pos[2]) if len(pos) > 2 else 5
+        res = fault_refund_and_redis(count=count, redis_down_sec=down_sec)
+        print(json.dumps(res, ensure_ascii=False, indent=2), flush=True)
+        summary()
+        return
     if step == "ladder":
+        bind_stack()
+        which = pos[1] if len(pos) > 1 else "p0"
+        ladder(which, allow_secondary=False)
         summary()
         return
-    if step == "secondary":
-        if not BOUND:
-            bind_stack()
-        resume_secondary(pos[1], int(pos[2]))
-        summary()
-        return
-    if step == "faults" or (step == "all" and with_faults):
-        if not BOUND:
-            bind_stack()
-        if HOLD.exists():
-            print("skipping faults because SCENE_HOLD exists", flush=True)
-        else:
-            faults()
-    summary()
+    refuse(f"unknown or disabled auto-chain subcommand: {step!r}")
 
 
 if __name__ == "__main__":

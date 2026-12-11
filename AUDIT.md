@@ -92,3 +92,14 @@
    - `app_cmd()` 保持全部默认参数不变；仅在显式设置 `P0V_DIAG_TOMCAT_MAX_KEEP_ALIVE` 时追加 `--server.tomcat.max-keep-alive-requests=<val>` 用于临时隔离诊断，并在日志和结果 JSON 中标注 `DIAG-ONLY`（测完必须立刻取消该环境变量，不得当作修复方案）。
 3. **现场应用边界**：
    - 本分支仍故意不包含 `compose.yml`。在 EE317 隔离栈应用时，仅同步上述安全 diff（`load_ids.py`、`p0v_harness.py` 的观测/客户端/护栏逻辑），保留现场原有的隔离 `compose.yml`、凭据与路径绑定。
+
+## P0 剩余验收分支变更说明（`review/p0v-remaining-acceptance-20261211`，相对 `5c453ec2a5100709be545085bc152ac75a436b4a`）
+
+1. **`load_ids.py`**：保持与 `5c453ec2a5100709be545085bc152ac75a436b4a` **字节完全相同**，沿用已通过 A/B 实测验证的 HTTP 客户端。
+2. **`p0v_harness.py`**：
+   - 彻底禁止自动续跑下一场景：移除 `all`/`secondary`/`faults` 串联路径，改为独立单场景显式子命令（`hot-bucket`、`fallback`、`fault-mixed`、`fault-kill`、`fault-refund`）。
+   - `fault_mixed()` 改为先停应用入队 200 条交错消息并校验 `ready == 200 && consumers == 0` 再启 P0，补齐精确主键区间、50 条 `REDIS_REFUND`、`SCARD seckill:refund:1 == 50` 与 `order.dlq.queue == 0` 核验。
+   - `fault_kill()` 改用 `load_ids.py --duration`（默认 `c=32, 15s`）提高真实在途窗口命中率，补齐重启后 `consumers == 4`、`dlq == 0` 与 `0 <= redis_db_gap == db_stock - redis_stock <= uncertain_responses` 的严格核算。
+   - `fault_refund_and_redis()` 改为先停应用灌入 10,000 条过期单再启应用（消除灌数与扫表竞态），补齐 `db_refund_tps` / `redis_relay_tps`、`order_set == 0`、`refund_set == count` 校验，并将 Part B Redis 断连默认窗口设为 `5s`。
+   - 补齐近瓶颈观测：`docker stats` 增加 `MemPerc`/`NetIO`/`BlockIO`/`PIDs`，MySQL 增加 `Innodb_row_lock_time_max`/`Innodb_log_writes`/`Innodb_os_log_fsyncs`/`Buffer Pool` 读写/连接线程与 cgroup 读 I/O，新增 `redis_metrics`、`mq_stats_delta`、`mq_dlq_messages`、`bucket_stocks_after`、`jvm_metrics`（`/proc/1/status` + 只读探测 `/actuator/prometheus`）及显式 `unavailable_metrics` 清单。
+3. **`P0_REMAINING_ACCEPTANCE_PLAN.md`**：新增供独立 Chat 只读复核的完整方案、固定参数、执行顺序、旧/新对照边界、故障判据、指标分母、不可采集项与待裁决事项。
