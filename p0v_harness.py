@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Isolated P0 verification harness for run ve-p0v-20261211 (S0-S2 review revision).
+"""Isolated P0 verification harness for run ve-p0v-20261212 (S0-S2 review revision).
 
 Review copy. Local credentials and the baseline checkout path come from the
 environment. AUDIT.md and P0_REMAINING_ACCEPTANCE_PLAN.md list every difference
@@ -7,7 +7,7 @@ from the script that ran.
 
 Key guardrails enforced in this revision:
 - Strictly read-only preflight: binds existing isolated container IDs, images,
-  ve-p0v-net network, volumes/mounts, protected service, and local script/driver/JAR
+  ve-p0v2-net network, volumes/mounts, protected service, and local script/driver/JAR
   SHA-256 hashes BEFORE any action. Never calls `docker compose up` or `docker run`
   inside preflight.
 - Never purges RabbitMQ queues to pass: pre-checks all 6 queues are empty; if
@@ -38,22 +38,22 @@ from pathlib import Path
 
 RUN = Path(__file__).resolve().parent
 REPO = RUN.parents[1]
-RUN_ID = "ve-p0v-20261211"
+RUN_ID = "ve-p0v-20261212"
 P0_SHA = "50c1161a1de792558b82577b7520551d72c91d63"
 BASE_SHA = "86dbf35e314dcd4e128261acd76de47263ad03f4"
-HTTP = "http://127.0.0.1:18081"
-MQ_API = "http://127.0.0.1:25673/api"
-VHOST = "p0v"
-DB = "voucher_p0v"
-ISOLATED_NETWORK = "ve-p0v-net"
+HTTP = "http://127.0.0.1:18091"
+MQ_API = "http://127.0.0.1:25683/api"
+VHOST = "p0v2"
+DB = "voucher_p0v2"
+ISOLATED_NETWORK = "ve-p0v2-net"
 ALLOWED = {
-    "ve-p0v-mysql": "mysql:8.0",
-    "ve-p0v-redis": "redis:7-alpine",
-    "ve-p0v-mq": "rabbitmq:3.13-management-alpine",
-    "ve-p0v-app": "eclipse-temurin:17-jre",
-    "ve-p0v-probe": "python:3.12-slim",
+    "ve-p0v2-mysql": "mysql:8.0",
+    "ve-p0v2-redis": "redis:7-alpine",
+    "ve-p0v2-mq": "rabbitmq:3.13-management-alpine",
+    "ve-p0v2-app": "eclipse-temurin:17-jre",
+    "ve-p0v2-probe": "python:3.12-slim",
 }
-REQUIRED_INFRA = ("ve-p0v-mysql", "ve-p0v-redis", "ve-p0v-mq", "ve-p0v-probe")
+REQUIRED_INFRA = ("ve-p0v2-mysql", "ve-p0v2-redis", "ve-p0v2-mq", "ve-p0v2-probe")
 PROTECTED_SHARED = ("ve-mysql", "ve-redis", "ve-mq")
 
 EXIT_PASS = 0
@@ -355,10 +355,10 @@ def load_expected_stack_identity(required: bool = True) -> dict | None:
       "protected_mysql_id": "<full 64-hex container id>",
       "network_id": "<full 64-hex network id>",
       "containers": {
-        "ve-p0v-mysql": {"id": "<64-hex>", "image_id": "sha256:...", "volumes": ["<exact volume name>", ...]},
-        "ve-p0v-redis": {"id": "<64-hex>", "image_id": "sha256:...", "volumes": [...]},
-        "ve-p0v-mq":    {"id": "<64-hex>", "image_id": "sha256:...", "volumes": [...]},
-        "ve-p0v-probe": {"id": "<64-hex>", "image_id": "sha256:...", "volumes": [...]}
+        "ve-p0v2-mysql": {"id": "<64-hex>", "image_id": "sha256:...", "volumes": ["<exact volume name>", ...]},
+        "ve-p0v2-redis": {"id": "<64-hex>", "image_id": "sha256:...", "volumes": [...]},
+        "ve-p0v2-mq":    {"id": "<64-hex>", "image_id": "sha256:...", "volumes": [...]},
+        "ve-p0v2-probe": {"id": "<64-hex>", "image_id": "sha256:...", "volumes": [...]}
       },
       "app_image_id": "sha256:..."  (optional; verified whenever present)
     }
@@ -439,7 +439,7 @@ def verify_container_image(name: str, info: dict, expected_identity: dict | None
     ident = expected_identity if expected_identity is not None else EXPECTED_STACK_IDENTITY
     expected_img_id = None
     if ident:
-        if name == "ve-p0v-app":
+        if name == "ve-p0v2-app":
             expected_img_id = str(ident.get("app_image_id", "")).strip() or None
         else:
             expected_img_id = str((ident.get("containers") or {}).get(name, {}).get("image_id", "")).strip() or None
@@ -465,10 +465,16 @@ def verify_container_image(name: str, info: dict, expected_identity: dict | None
     }
 
 
+ALLOWED_VOLUMES = frozenset({
+    "ve-p0v2-20261212-mysql",
+    "ve-p0v2-20261212-redis",
+    "ve-p0v2-20261212-mq",
+})
+
+
 def volume_name_looks_isolated(mname: str) -> bool:
-    """Strict prefix/naming check used even before pinned identity is loaded."""
-    low = mname.lower()
-    return bool(re.fullmatch(r"(ve[-_]?p0v[-_].+|p0v[-_].+)", low))
+    """Exact allowlist check for ve-p0v-20261212 isolated volumes."""
+    return mname in ALLOWED_VOLUMES
 
 
 def verify_container_network_and_mounts(
@@ -513,9 +519,9 @@ def verify_container_network_and_mounts(
                 refuse(f"non-isolated volume mounted on {name}: {mname!r} -> {mdst!r}")
         elif mtype == "bind":
             src_res = str(Path(msrc).resolve()) if msrc else ""
-            if name == "ve-p0v-probe" and mdst == "/work":
+            if name == "ve-p0v2-probe" and mdst == "/work":
                 if src_res != run_resolved:
-                    refuse(f"ve-p0v-probe /work mount mismatch: {src_res!r} != {run_resolved!r}")
+                    refuse(f"ve-p0v2-probe /work mount mismatch: {src_res!r} != {run_resolved!r}")
                 probe_work_ok = True
             elif not (src_res == run_resolved or src_res.startswith(run_resolved + os.sep)):
                 refuse(f"unexpected bind mount outside isolated run dir on {name}: {msrc!r} -> {mdst!r}")
@@ -523,8 +529,8 @@ def verify_container_network_and_mounts(
             continue
         else:
             refuse(f"unexpected mount type {mtype!r} on {name}: {msrc!r} -> {mdst!r}")
-    if name == "ve-p0v-probe" and not probe_work_ok:
-        refuse("ve-p0v-probe missing /work bind mount to isolated run directory")
+    if name == "ve-p0v2-probe" and not probe_work_ok:
+        refuse("ve-p0v2-probe missing /work bind mount to isolated run directory")
     if ident and name in REQUIRED_INFRA:
         expected_vols = sorted(str(v) for v in (ident.get("containers") or {}).get(name, {}).get("volumes", []))
         actual_vols = sorted(volume_names)
@@ -569,7 +575,7 @@ def assert_world(require_app: bool = False) -> None:
         if info["State"]["Status"] != "running":
             refuse(f"protected container not running: {name}")
     for name, cid in BOUND.items():
-        if name == "ve-p0v-app" and not require_app:
+        if name == "ve-p0v2-app" and not require_app:
             continue
         info = docker_inspect(name)
         if info is None or info["Id"] != cid:
@@ -587,7 +593,7 @@ def assert_world(require_app: bool = False) -> None:
 def dexec(name: str, args: list[str], timeout=60, check=True):
     if name not in ALLOWED:
         refuse(f"container not on allowlist: {name}")
-    assert_world(require_app=(name == "ve-p0v-app"))
+    assert_world(require_app=(name == "ve-p0v2-app"))
     proc = run(["docker", "exec", name, *args], timeout=timeout, check=False)
     if check and proc.returncode != 0:
         raise RuntimeError(f"docker exec {name} {args} failed\n{proc.stderr}")
@@ -603,7 +609,7 @@ def sql(statement: str, mutate: bool = False) -> str:
         if sentinel != RUN_ID or db != DB:
             refuse(f"refusing SQL on sentinel={sentinel!r} db={db!r}")
     proc = dexec(
-        "ve-p0v-mysql",
+        "ve-p0v2-mysql",
         [
             "mysql",
             "-u" + env_required("P0V_MYSQL_USER"),
@@ -633,7 +639,7 @@ def bucket_stocks_map() -> dict[int, int]:
 
 
 def redis(*args: str) -> str:
-    return dexec("ve-p0v-redis", ["redis-cli", *args]).stdout.strip()
+    return dexec("ve-p0v2-redis", ["redis-cli", *args]).stdout.strip()
 
 
 def redis_info_snapshot() -> dict:
@@ -670,7 +676,7 @@ def mq_json(path: str, method: str = "GET", payload: dict | None = None):
     elif method != "GET":
         refuse(f"unsupported mq method {method}")
     cmd.append("http://127.0.0.1:15672/api" + path)
-    proc = dexec("ve-p0v-mq", cmd, timeout=20)
+    proc = dexec("ve-p0v2-mq", cmd, timeout=20)
     text = proc.stdout.strip()
     return json.loads(text) if text else {}
 
@@ -787,7 +793,7 @@ def bind_stack_readonly(require_pinned_identity: bool = True) -> dict:
 
     Never invokes docker compose up, docker run, or docker start.
     Verifies protected service, absence of shared containers, isolated
-    container IDs, labels, images, ve-p0v-net network, and volumes/mounts.
+    container IDs, labels, images, ve-p0v2-net network, and volumes/mounts.
     When require_pinned_identity=True (all official preflight/run commands),
     requires exact match against independently verified EE317 stack identity.
     """
@@ -850,15 +856,15 @@ def bind_stack_readonly(require_pinned_identity: bool = True) -> dict:
             **net_mount_meta,
         }
 
-    app_info = docker_inspect("ve-p0v-app")
+    app_info = docker_inspect("ve-p0v2-app")
     if app_info is not None:
         labels = app_info["Config"].get("Labels") or {}
         if labels.get("p0v.run") != RUN_ID:
-            refuse("ve-p0v-app exists without this run label")
-        img_meta = verify_container_image("ve-p0v-app", app_info, EXPECTED_STACK_IDENTITY)
-        net_mount_meta = verify_container_network_and_mounts("ve-p0v-app", app_info, EXPECTED_STACK_IDENTITY)
-        BOUND["ve-p0v-app"] = app_info["Id"]
-        BOUND_META["ve-p0v-app"] = {
+            refuse("ve-p0v2-app exists without this run label")
+        img_meta = verify_container_image("ve-p0v2-app", app_info, EXPECTED_STACK_IDENTITY)
+        net_mount_meta = verify_container_network_and_mounts("ve-p0v2-app", app_info, EXPECTED_STACK_IDENTITY)
+        BOUND["ve-p0v2-app"] = app_info["Id"]
+        BOUND_META["ve-p0v2-app"] = {
             "id": app_info["Id"],
             "status": app_info["State"]["Status"],
             "label_p0v_run": labels.get("p0v.run"),
@@ -893,9 +899,9 @@ def verify_runtime_hashes(
     harness_sha = sha256_file(harness_path)
     load_host_sha = sha256_file(load_host_path)
 
-    # Verify /work/load_ids.py inside ve-p0v-probe matches host byte-for-byte
+    # Verify /work/load_ids.py inside ve-p0v2-probe matches host byte-for-byte
     probe_hash_proc = dexec(
-        "ve-p0v-probe",
+        "ve-p0v2-probe",
         ["python", "-c", "import hashlib; print(hashlib.sha256(open('/work/load_ids.py','rb').read()).hexdigest())"],
         timeout=15,
     )
@@ -1102,9 +1108,9 @@ def verify_preflight(
 
 def app_ready() -> bool:
     proc = dexec(
-        "ve-p0v-probe",
+        "ve-p0v2-probe",
         ["python", "-c",
-         "import urllib.request; urllib.request.urlopen('http://ve-p0v-app:8081/api/voucher/1', timeout=2).read()"],
+         "import urllib.request; urllib.request.urlopen('http://ve-p0v2-app:8081/api/voucher/1', timeout=2).read()"],
         timeout=15,
         check=False,
     )
@@ -1114,7 +1120,7 @@ def app_ready() -> bool:
 def ensure_index(present: bool) -> None:
     found = sql_int(
         "SELECT COUNT(*) FROM information_schema.STATISTICS "
-        "WHERE TABLE_SCHEMA='voucher_p0v' AND TABLE_NAME='tb_voucher_order' "
+        "WHERE TABLE_SCHEMA='voucher_p0v2' AND TABLE_NAME='tb_voucher_order' "
         "AND INDEX_NAME='idx_status_create_time'"
     )
     if present and found == 0:
@@ -1132,13 +1138,13 @@ def ensure_index(present: bool) -> None:
 def app_cmd(version: str) -> list[str]:
     if version == "baseline":
         jdbc = (
-            "jdbc:mysql://mysql:3306/voucher_p0v?useSSL=false&serverTimezone=Asia/Shanghai"
+            "jdbc:mysql://mysql:3306/voucher_p0v2?useSSL=false&serverTimezone=Asia/Shanghai"
             "&allowPublicKeyRetrieval=true"
         )
         extra = ["--seckill.order-consumer.concurrency=8"]
     elif version == "p0":
         jdbc = (
-            "jdbc:mysql://mysql:3306/voucher_p0v?useSSL=false&serverTimezone=Asia/Shanghai"
+            "jdbc:mysql://mysql:3306/voucher_p0v2?useSSL=false&serverTimezone=Asia/Shanghai"
             "&allowPublicKeyRetrieval=true&rewriteBatchedStatements=true"
         )
         extra = [
@@ -1170,20 +1176,20 @@ def app_cmd(version: str) -> list[str]:
 
 def stop_app() -> None:
     assert_world(require_app=False)
-    info = docker_inspect("ve-p0v-app")
+    info = docker_inspect("ve-p0v2-app")
     if info is None:
-        BOUND.pop("ve-p0v-app", None)
+        BOUND.pop("ve-p0v2-app", None)
         return
-    if "ve-p0v-app" in BOUND and info["Id"] != BOUND["ve-p0v-app"]:
-        refuse(f"refusing to stop ve-p0v-app: container ID drifted ({info['Id']!r} != {BOUND['ve-p0v-app']!r})")
+    if "ve-p0v2-app" in BOUND and info["Id"] != BOUND["ve-p0v2-app"]:
+        refuse(f"refusing to stop ve-p0v2-app: container ID drifted ({info['Id']!r} != {BOUND['ve-p0v2-app']!r})")
     labels = info["Config"].get("Labels") or {}
     if labels.get("p0v.run") != RUN_ID:
         refuse("refusing to stop an app container without this run label")
-    verify_container_image("ve-p0v-app", info)
-    verify_container_network_and_mounts("ve-p0v-app", info)
+    verify_container_image("ve-p0v2-app", info)
+    verify_container_network_and_mounts("ve-p0v2-app", info)
     mark_scene_mutated(f"stop_app:{info['Id'][:12]}")
     run(["docker", "rm", "-f", info["Id"]], check=True, timeout=60)
-    BOUND.pop("ve-p0v-app", None)
+    BOUND.pop("ve-p0v2-app", None)
 
 
 def start_app(version: str) -> dict:
@@ -1201,27 +1207,27 @@ def start_app(version: str) -> dict:
     host_jar_sha = sha256_file(jar)
     cmd = [
         "docker", "run", "-d",
-        "--name", "ve-p0v-app",
+        "--name", "ve-p0v2-app",
         "--network", ISOLATED_NETWORK,
         "--label", f"p0v.run={RUN_ID}",
         "-e", "TZ=Asia/Shanghai",
         "-e", "JAVA_TOOL_OPTIONS=-Duser.timezone=Asia/Shanghai",
-        "-p", "127.0.0.1:18081:8081",
+        "-p", "127.0.0.1:18091:8081",
         "-v", f"{jar}:/app/app.jar:ro",
-        ALLOWED["ve-p0v-app"],
+        ALLOWED["ve-p0v2-app"],
         *app_cmd(version),
     ]
     mark_scene_mutated(f"start_app:{version}")
     run(cmd, timeout=60)
-    info = docker_inspect("ve-p0v-app")
+    info = docker_inspect("ve-p0v2-app")
     if info is None or (info["Config"].get("Labels") or {}).get("p0v.run") != RUN_ID:
         refuse("app container failed identity check")
-    img_meta = verify_container_image("ve-p0v-app", info)
-    net_mount_meta = verify_container_network_and_mounts("ve-p0v-app", info)
-    BOUND["ve-p0v-app"] = info["Id"]
+    img_meta = verify_container_image("ve-p0v2-app", info)
+    net_mount_meta = verify_container_network_and_mounts("ve-p0v2-app", info)
+    BOUND["ve-p0v2-app"] = info["Id"]
 
     # Verify in-container /app/app.jar hash matches host JAR byte-for-byte
-    in_jar_sha = dexec("ve-p0v-app", ["sha256sum", "/app/app.jar"], timeout=30).stdout.split()[0]
+    in_jar_sha = dexec("ve-p0v2-app", ["sha256sum", "/app/app.jar"], timeout=30).stdout.split()[0]
     if in_jar_sha != host_jar_sha:
         refuse(f"app jar hash mismatch host={host_jar_sha} vs container={in_jar_sha}")
 
@@ -1242,12 +1248,12 @@ def start_app(version: str) -> dict:
             break
         time.sleep(1)
     if not ready:
-        logs = run(["docker", "logs", "ve-p0v-app"], check=False)
+        logs = run(["docker", "logs", "ve-p0v2-app"], check=False)
         (Path(BATCH["logs"]) / f"app-{version}-fail.log").write_text(
             (logs.stderr or "") + "\n" + (logs.stdout or ""),
             encoding="utf-8",
         )
-        hold_scene("app failed to listen on 18081", {"version": version})
+        hold_scene("app failed to listen on 18091", {"version": version})
 
     q = {}
     for _ in range(30):
@@ -1255,8 +1261,8 @@ def start_app(version: str) -> dict:
         if q.get("consumers") == expect:
             break
         time.sleep(1)
-    pid = docker_inspect("ve-p0v-app")["State"]["Pid"]
-    top = run(["docker", "top", "ve-p0v-app"], check=False).stdout
+    pid = docker_inspect("ve-p0v2-app")["State"]["Pid"]
+    top = run(["docker", "top", "ve-p0v2-app"], check=False).stdout
     # Redact password args before saving cmdline metadata
     redacted_cmd = [
         re.sub(r"(password=)[^\s]+", r"\1<REDACTED>", arg, flags=re.IGNORECASE)
@@ -1264,7 +1270,7 @@ def start_app(version: str) -> dict:
     ]
     meta = {
         "version": version,
-        "container_id": BOUND["ve-p0v-app"],
+        "container_id": BOUND["ve-p0v2-app"],
         "image": img_meta,
         "network_and_mounts": net_mount_meta,
         "jar_host_sha256": host_jar_sha,
@@ -1384,14 +1390,14 @@ def run_load(
         if conc <= 0:
             continue
         assert_world(require_app=True)
-        if docker_inspect("ve-p0v-probe")["Id"] != BOUND["ve-p0v-probe"]:
+        if docker_inspect("ve-p0v2-probe")["Id"] != BOUND["ve-p0v2-probe"]:
             refuse("probe identity drifted before load")
         cmd = [
             "docker", "exec",
-            "-e", "TARGET_HOST=ve-p0v-app",
+            "-e", "TARGET_HOST=ve-p0v2-app",
             "-e", "TARGET_PORT=8081",
             "-e", f"LOAD_PROC_ID={i}",
-            "ve-p0v-probe",
+            "ve-p0v2-probe",
             "python", "/work/load_ids.py", str(conc), str(amount),
             "--users=" + users,
             "--proc-id=" + str(i),
@@ -1648,7 +1654,7 @@ def inspect_fallback_path(
     and RabbitMQ redeliver stats) without modifying business code or adding instrumentation.
     Missing logs (docker logs returncode != 0) or unavailable MQ stats NEVER pass as evidence.
     """
-    proc = run(["docker", "logs", "--since", round_start_iso, "ve-p0v-app"], check=False, timeout=30)
+    proc = run(["docker", "logs", "--since", round_start_iso, "ve-p0v2-app"], check=False, timeout=30)
     app_log_read_ok = (proc.returncode == 0)
     combined = (proc.stdout or "") + "\n" + (proc.stderr or "")
     log_path = Path(BATCH["logs"]) / f"{tag}-app.log"
@@ -1876,7 +1882,7 @@ def status_map() -> dict:
 
 
 def cgroup_io() -> tuple[int, int, int, int]:
-    text = dexec("ve-p0v-mysql", ["sh", "-c", "cat /sys/fs/cgroup/io.stat"]).stdout
+    text = dexec("ve-p0v2-mysql", ["sh", "-c", "cat /sys/fs/cgroup/io.stat"]).stdout
     wbytes = wios = rbytes = rios = 0
     for line in text.splitlines():
         for kv in line.split()[1:]:
@@ -1893,7 +1899,7 @@ def cgroup_io() -> tuple[int, int, int, int]:
 
 
 def cgroup_cpu() -> int | None:
-    text = dexec("ve-p0v-mysql", ["sh", "-c", "cat /sys/fs/cgroup/cpu.stat"]).stdout
+    text = dexec("ve-p0v2-mysql", ["sh", "-c", "cat /sys/fs/cgroup/cpu.stat"]).stdout
     for line in text.splitlines():
         if line.startswith("usage_usec"):
             return int(line.split()[1])
@@ -1905,11 +1911,11 @@ def sample_stats() -> list[str]:
         [
             "docker", "stats", "--no-stream", "--format",
             "{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}\t{{.NetIO}}\t{{.BlockIO}}\t{{.PIDs}}",
-            "ve-p0v-mysql", "ve-p0v-redis", "ve-p0v-mq", "ve-p0v-app",
+            "ve-p0v2-mysql", "ve-p0v2-redis", "ve-p0v2-mq", "ve-p0v2-app",
         ],
         check=False, timeout=30,
     )
-    return [ln for ln in proc.stdout.splitlines() if ln.startswith("ve-p0v-")]
+    return [ln for ln in proc.stdout.splitlines() if ln.startswith("ve-p0v2-")]
 
 
 def jvm_metrics_snapshot() -> tuple[dict, list[str]]:
@@ -1917,7 +1923,7 @@ def jvm_metrics_snapshot() -> tuple[dict, list[str]]:
     unavailable: list[str] = []
     try:
         proc = dexec(
-            "ve-p0v-app",
+            "ve-p0v2-app",
             ["sh", "-c", "grep -E '^(VmRSS|VmSize|Threads):' /proc/1/status"],
             timeout=10,
             check=False,
@@ -1933,15 +1939,15 @@ def jvm_metrics_snapshot() -> tuple[dict, list[str]]:
     probe_script = (
         "import urllib.request, sys\n"
         "try:\n"
-        "    data = urllib.request.urlopen('http://ve-p0v-app:8081/actuator/prometheus', timeout=2).read().decode('utf-8','replace')\n"
+        "    data = urllib.request.urlopen('http://ve-p0v2-app:8081/actuator/prometheus', timeout=2).read().decode('utf-8','replace')\n"
         "    print(data)\n"
         "except Exception as e:\n"
         "    sys.stderr.write(str(e))\n"
         "    raise SystemExit(1)\n"
     )
-    proc = dexec("ve-p0v-probe", ["python", "-c", probe_script], timeout=10, check=False)
+    proc = dexec("ve-p0v2-probe", ["python", "-c", probe_script], timeout=10, check=False)
     if proc.returncode != 0 or not proc.stdout.strip():
-        unavailable.append("actuator_prometheus (not exposed or unreachable on ve-p0v-app:8081)")
+        unavailable.append("actuator_prometheus (not exposed or unreachable on ve-p0v2-app:8081)")
         return metrics, unavailable
 
     wanted_prefixes = (
