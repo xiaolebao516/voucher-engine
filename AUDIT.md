@@ -27,8 +27,7 @@
    - `0`：仅 `PASS`；
    - `2`：`HOLD` / `FAIL` / `MISMATCH` / 触发停止条件；
    - `3`：`REFUSED`（护栏、预检、身份、镜像、哈希、参数或禁用子命令拒绝）；
-   - `4`：`INVALID`（如零订单或无确认单号）；
-   - `10`：`INFO_ONLY_NOT_RUN_APPROVAL`（仅 `inspect` 只读采集，不可作开跑许可）。
+   - `4`：`INVALID`（如零订单或无确认单号）。
    - 任何入口先验 `SCENE_HOLD`；所有执行入口先跑完整只读 `verify_preflight()`。
 4. **独立不覆盖批次目录**：
    - 每次执行写入全新 `batches/<batch_id>/{results,logs,ledgers}`，`write_json()` 默认拒绝覆盖已有文件。
@@ -76,3 +75,18 @@
    - `inspect_fallback_path()` 校验 `docker logs` 退出码 `returncode == 0`（失败判 `inconclusive_log_read_failed`）及 RabbitMQ `message_stats` 可用性（缺失判 `inconclusive_mq_stats_unavailable`）；
    - 显式区分 `bucket_audit`（`direct_per_order_sql_proof`）与 `fallback_path_evidence`（`indirect_tx_log_mq_inference` + `indirect_batch_path_consistent`），不改业务代码、不加插桩。
 6. **`load_ids.py` 未改动**：保留已通过 EE317 6 轮 A/B 实跑验证的字节与 SHA-256；唯一用户场景下 `duplicate_user > 0` 的异常判定在 `p0v_harness.py` 中统一纳入 `anomaly_total` 与 `failure_reasons`。
+
+---
+
+## 5. 相对 `d0ba457eaed794a546a1376aae0fa04cca31e185` 的第三轮最小修订（响应独立 Chat 第三轮复审）
+
+1. **排他运行锁（`p0v_harness.py` `acquire_exclusive_run_lock` / `release_exclusive_run_lock`）**：
+   - 仅靠 `check_db_clean_and_idle()` 的 `PROCESSLIST` 快照无法防止两个 `p0v_harness.py` 并发启动；现为 `preflight` / `hot-bucket` / `fallback` / `single` 增加非阻塞文件排他锁 `RUN / ".p0v_harness.lock"`（Linux `fcntl.flock(LOCK_EX | LOCK_NB)` / Windows `msvcrt.locking(LK_NBLCK)`），锁已被占用时直接 `REFUSED`（退出码 `3`）；只读 `inspect` 不加锁、不修改现场。
+2. **意外异常统一保现场写 `SCENE_HOLD`（`p0v_harness.py` `main()` 及顶层入口）**：
+   - `run_single_scenario()` 外层及 `__main__` 顶层捕获所有未处理 `Exception`（`SystemExit` 透传），在非 `inspect` 执行路径下统一记录异常类型与 traceback、写入 `SCENE_HOLD` 并退出码 `2`，防止异常退栈后无 `HOLD` 被误重试。
+3. **保护服务末检失败强制判 FAIL + `SCENE_HOLD`（`p0v_harness.py` `summary()`）**：
+   - `summary()` 落盘 `summary-meta.json` 后强制检查 `protected_all_ok = bool(protected_ok) and all(protected_ok.values())`；任一受保护服务为 `false`（或未绑定）立即 `hold_scene(..., exit_code=2)`，绝不返回 `0`。
+4. **S2 `inspect_fallback_path()` 严格 MQ 重投连续性校验（不改业务代码、不加插桩）**：
+   - 要求 `mq_before` 与 `mq_after` 均满足 `error is None`、`stats_present is True` 且 `publish`/`ack` 为整数；
+   - 出现计数重置（`publish`/`ack`/`redeliver` 下降，或 `orders > 0` 但 `ack_delta == 0`）、`redeliver` 字段从有变无（`before_present and not after_present`）或观测不足时，**绝不推定零**，统一标 `INCONCLUSIVE`（`inconclusive_mq_stats_unavailable`）并使 `indirect_batch_path_consistent = False`；
+   - 仅当（a）前后均为整数且有效增量为 `0`（`observed_zero_delta`），或（b）前后均完整输出 `message_stats` 且前后同样省略零值 `redeliver` 键（`consistent_absent_both_before_and_after`）时，才支持间接证据。
