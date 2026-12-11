@@ -1,0 +1,24 @@
+# P2 独立候选 profile：Tomcat NIO 连接复用与 P2 异步边缘参数调优
+# 启动方式：java -jar target/voucher-engine-1.0.0.jar --spring.profiles.active=p2-edge
+# 与 observability 共存：--spring.profiles.active=p2-edge,observability
+# 注意：本 profile 不修改 global-rate / concurrency / hikari-pool，确保与 main 同口径对照。
+
+server:
+  tomcat:
+    threads:
+      max: 200
+      min-spare: 32
+    max-connections: 8192
+    accept-count: 1024
+    keep-alive-timeout: 30s
+    max-keep-alive-requests: -1
+
+seckill:
+  edge:
+    async-enabled: true
+    mvc-async-timeout-ms: 15000
+    redis-command-timeout-ms: 2000
+    mq-publish:
+      core-pool-size: 8
+      max-pool-size: 16
+      queue-capacity: 1024

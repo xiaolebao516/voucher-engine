@@ -1,0 +1,24 @@
+# P2 MySQL 8.0 组提交与 Redo Log 独立覆盖配置（严守双 1 持久化）
+# 用法（仅在独立隔离测试环境执行，禁止直接覆盖共享环境）：
+#   docker compose -f docker-compose.yml -f docker-compose.p2-mysql.yml up -d
+#
+# 一致性说明：
+#   - innodb_flush_log_at_trx_commit=1 与 sync_binlog=1 严格保持不变（零持久化退让）；
+#   - binlog_group_commit_sync_delay=200（微秒）仅引入最多 0.2ms 的提交聚合等待，
+#     搭配 binlog_group_commit_sync_no_delay_count=32 限制尾部延迟；
+#   - innodb_redo_log_capacity=536870912（512MB）降低突发写盘时的 checkpoint 抖动。
+
+services:
+  mysql:
+    command: >-
+      --character-set-server=utf8mb4
+      --collation-server=utf8mb4_unicode_ci
+      --innodb-buffer-pool-size=256M
+      --innodb-flush-log-at-trx-commit=1
+      --sync-binlog=1
+      --innodb-redo-log-capacity=536870912
+      --binlog-group-commit-sync-delay=200
+      --binlog-group-commit-sync-no-delay-count=32
+      --innodb-flush-neighbors=0
+      --innodb-io-capacity=2000
+      --innodb-io-capacity-max=4000
