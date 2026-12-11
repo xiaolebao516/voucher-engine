@@ -1,142 +1,121 @@
-# P0 剩余验收方案与脱敏运行说明（供独立 Chat 只读复核）
+# P0 剩余验收方案与脱敏运行说明（S0–S2 独立复审修订版 + S4–S6 修订清单）
 
-> **状态**：方案与脱敏脚本就绪，**尚未在云端或本地执行任何实验**。须经独立 Chat 复核且与作者达成一致后，方可由原 Grok 按固定 SHA 在 EE317 专用隔离栈执行。
-> **归档说明**：此前未经授权自动启动的 P0 热点桶两轮仅作留档，不计入正式验收。
-
----
-
-## 1. 基线与隔离边界
-
-- **被测 P0 固定源码/JAR**：`perf/p0-batch-consumer` @ `50c1161a1de792558b82577b7520551d72c91d63`（4 消费者、`batch-size=250`、`prefetch=500`、`receive-timeout-ms=10`、`rewriteBatchedStatements=true`、覆盖索引 `idx_status_create_time`）
-- **历史基线固定源码/JAR**：`main` @ `86dbf35e314dcd4e128261acd76de47263ad03f4`（8 消费者、单行落库、无 P0 覆盖索引）
-- **压测客户端**：直接沿用已通过 A/B 实测验证的 `load_ids.py`（与 `5c453ec2a5100709be545085bc152ac75a436b4a` 字节完全相同）：
-  - 默认遵循 HTTP `Connection: close` 并干净重连（计入 `keepalive_reconnects`，不记错误）；
-  - 细粒度拆分 `err_timeout` / `err_eof` / `err_reset` / `err_io` / `err_parse` / `err_other` 与 `http_<status>`；
-  - 严禁自动重试任何发包后异常的下单请求；
-  - 强制锁定目标 `ve-p0v-app:8081`。
-- **EE317 隔离护栏（硬拒绝，不可绕过）**：
-  - 仅操作带 `p0v.run=ve-p0v-20261211` 标签的 5 个隔离容器：`ve-p0v-mysql`、`ve-p0v-redis`、`ve-p0v-mq`、`ve-p0v-app`、`ve-p0v-probe`；
-  - 发现共享容器 `ve-mysql`、`ve-redis`、`ve-mq` 存在即拒绝运行；
-  - 外部受保护 MySQL（`P0V_PROTECTED_MYSQL` / `P0V_PROTECTED_MYSQL_PORT`，保护 FinService 等其他项目）必须持续运行且端口不变，否则拒绝；
-  - 所有变更类 SQL 先核对 `p0v_sentinel.run_id == 've-p0v-20261211'` 且 `DATABASE() == 'voucher_p0v'`；
-  - 全程使用合成用户号与假券（`voucher_id=1`），不触及真实账号、凭据与业务数据；
-  - 严禁关闭 MySQL 双 1（`innodb_flush_log_at_trx_commit=1`、`sync_binlog=1`）或 RabbitMQ `correlated` Confirm / `returns` / `mandatory` / 手动 ACK；
-  - `P0V_DIAG_TOMCAT_MAX_KEEP_ALIVE` 必须保持**未设置**（使用默认 Tomcat 配置）；
-  - **禁止自动续跑**：`p0v_harness.py` 已禁用 `all` / `secondary` / `faults` 串联自动接续，每个场景必须单独显式触发并在阶段边界检查通过后再进入下一项。
+> **状态**：本修订版响应独立 Chat 首轮复核（针对 `6198be96c4d13d7394d3df19ba350b5d08414ba7`），**尚未在云端或本地执行任何实验**，**当前不放行 Grok**。
+> **分批复审策略**：本轮代码与脚本修订优先收敛为可独立复审的 **S0–S2（只读预检、c16 热点桶、c16 换桶）**；**S4–S6 故障项在本版本脚本中显式禁用（`REFUSED` 退出码 3）**，并在第 7 节单列完整修订设计，待后续单独提交复审，不拖住 S0–S2。
+> **归档说明**：此前未经授权自动启动的 P0 热点桶两轮仅作留档，不计入正式验收。本方案**不新增可选 `c32`**、**不安排旧版长时间重测**、**不启动 P1/P2**、**不动任何业务代码与生产配置**。
 
 ---
 
-## 2. 执行顺序、固定参数与停止条件
+## 1. 基线、隔离边界与共用阻塞修复
 
-所有步骤按以下**严格顺序**逐项人工/分步触发；任一步出现 `consistency == "mismatch"`、`SCENE_HOLD` 或触发停止条件时立即停止并保留现场，**绝不自动续跑下一场景**。
+### 1.1 被测对象与运行件实证（不再只验源码 HEAD）
+- **被测 P0 固定源码/JAR**：`perf/p0-batch-consumer` @ `50c1161a1de792558b82577b7520551d72c91d63`（4 消费者、`batch-size=250`、`prefetch=500`、`receive-timeout-ms=10`、`rewriteBatchedStatements=true`、覆盖索引 `idx_status_create_time`）。
+- **本地运行件与实际运行栈实证**：
+  - 每次预检与执行均实测并记录本地 `p0v_harness.py`、宿主机 `load_ids.py` 与 `ve-p0v-probe:/work/load_ids.py`（强制字节一致）、宿主机 `jars/p0-50c1161.jar` 与容器内 `ve-p0v-app:/app/app.jar`（启动后强制字节一致）、以及本地 `compose.yml` 的 SHA-256（仅录哈希，绝不打印或上传文件正文与凭据）；
+  - 支持通过 `P0V_EXPECTED_HARNESS_SHA256`、`P0V_EXPECTED_LOAD_IDS_SHA256`、`P0V_EXPECTED_P0_JAR_SHA256` 强制锁定预期哈希，不符立即 `REFUSED`（退出码 3）。
 
-| 顺序 | 场景 | 执行命令（均无自动续跑） | 固定参数 | 停止条件 |
+### 1.2 隔离护栏与退出码契约（全部共用阻塞已落实）
+1. **先只读绑定已知隔离身份，绝不先 `compose up`**：
+   - `preflight` 为**严格只读**，不调用 `docker compose up`、不启动或新建任何容器、不执行 `SET GLOBAL`；
+   - 只读核验：受保护外部服务（`P0V_PROTECTED_MYSQL` + `P0V_PROTECTED_MYSQL_PORT` 持续运行且端口未漂移）、禁止共享容器（`ve-mysql` / `ve-redis` / `ve-mq` 不得存在）、隔离容器（`ve-p0v-mysql` / `ve-p0v-redis` / `ve-p0v-mq` / `ve-p0v-probe`，及存在时的 `ve-p0v-app`）的 **容器 ID**、**`p0v.run=ve-p0v-20261211` 标签**、**镜像精确核验**（检查 `Config.Image` 与 `RepoTags`，不符即 `REFUSED`，移除原 `pass`）、**网络隔离**（仅挂载 `ve-p0v-net` 且该网络无白名单外容器）、**卷与挂载**（命名卷须含 `p0v`，绑定挂载须位于隔离运行目录内且 `ve-p0v-probe:/work` 指向运行目录）。
+2. **禁止靠清空队列通过**：
+   - 已彻底移除 `purge_queues()`；
+   - `preflight` 与每次 `reset_state()` 前均检查全部 6 个队列（`order.create.queue`、`order.dlq.queue`、`order.timeout.dlq`、`order.delay.queue`、`order.retry.5s.queue`、`order.retry.30s.queue`）均为 `ready=0, unacked=0, messages=0` 且 `durable=true`；任一队列非空则**保留现场**、写 `SCENE_HOLD` 并以退出码 `2` 终止。
+3. **全入口强制 `SCENE_HOLD` + 完整预检 + 持久化核验 + 严格非零退出码**：
+   - **退出码契约**：`0` = 仅 `PASS`；`2` = `HOLD` / `FAIL` / `MISMATCH` / 触发停止条件；`3` = `REFUSED`（护栏、预检、身份、镜像、哈希、参数或禁用子命令拒绝）；`4` = `INVALID`（如零订单或无确认单号）。
+   - `main()` 任一入口均先检查 `SCENE_HOLD`；所有执行入口（`hot-bucket` / `fallback` / `single`）先跑完整只读 `verify_preflight()`（含 MySQL 双 1、Buffer Pool 256MiB、`p0v_sentinel`、Redis `PING`、RabbitMQ 6 队列空且持久化、运行件哈希、禁止设置 `P0V_DIAG_TOMCAT_MAX_KEEP_ALIVE`）。
+4. **独立不覆盖批次目录**：
+   - 每次调用自动生成唯一批次目录 `batches/<UTC时间戳>-<step>-<pid>/{results,logs,ledgers}`（或经 `--batch-id=<id>` 指定，若已存在则 `REFUSED`）；
+   - `write_json()` 默认拒绝覆盖已有文件；压测账本（`ids-*.txt`、`unc-*.txt`、集合差样本）与本轮应用日志均写入当次批次目录，绝不覆盖历史结果。
+
+---
+
+## 2. S0–S2 独立复审范围：执行顺序、固定参数与停止条件
+
+仅经独立 Chat 复核并一致通过后，方可按以下严格顺序逐项触发；任一步退出非 0 即停止并保留现场，**绝不自动续跑下一场景**。
+
+| 顺序 | 场景 | 执行命令（无自动续跑） | 固定参数 | 门禁与停止条件 |
 |---|---|---|---|---|
-| **S0** | 隔离栈预检 | `python p0v_harness.py preflight` | 验证 Git SHA、容器标签、`p0v_sentinel`、MySQL 双 1、Buffer Pool 256MiB、受保护外部 MySQL | 任一预检失败立即 `REFUSED`（退出码 3） |
-| **S1** | P0 热点桶（同并发对照档） | `python p0v_harness.py hot-bucket p0 16 3 20` | `stock=1,000,000`；16 桶（桶 0 占 80%=800,000，其余 15 桶均分 20%）；`--users=same-bucket`（`bucket=0`，100% 命中桶 0）；`c=16`、`20s × 3`；关限流 | 任一轮出现 `consistency == "mismatch"`、`drain_capped`（`>180s` 或触达 `600s`）、`error_rate > 2%`、`sold_out > 0` 或 `mq_dlq_messages != 0` 立即停止 |
-| **S2** | P0 换桶（同并发对照档） | `python p0v_harness.py fallback p0 16 3 20` | `stock=1,000,000`；16 桶（桶 0 为 `0`，其余 15 桶均分 100%，强制 100% 触发回退扣桶）；`--users=same-bucket`（`bucket=0`）；`c=16`、`20s × 3`；关限流 | 同 S1 |
-| **S3** | （可选，待裁决）P0 峰值并发复核 | `hot-bucket p0 32 3 20` / `fallback p0 32 3 20` | 与 S1/S2 相同，仅并发取普通下单梯度峰值 `c=32`（详见第 7 节待裁决项 #1） | 同 S1 |
-| **S4** | 故障 1：批内混合冲突 | `python p0v_harness.py fault-mixed` | P0 专属；`stock=1,000`，Redis 预扣至 `850`；先停应用入队 200 条交错消息（100 新单 + 50 重投 `orderId` + 50 重复 `userId` 新 `orderId`），确认 `ready=200, consumers=0` 后启动 P0 | `pre_queue` 不满足记 `invalid`；任一对账项不符记 `mismatch` 并写 `SCENE_HOLD` |
-| **S5** | 故障 2：消费中途强杀重启 | `python p0v_harness.py fault-kill 32 15` | P0 专属；`stock=100,000`；`load_ids.py` `c=32` 持续 `15s`（`unique`）；仅当打中在途窗口时发 `docker kill --signal=KILL ve-p0v-app` | 未打中在途窗口记 `invalid`（绝不补杀）；重启后对账不符记 `mismatch` 并写 `SCENE_HOLD` |
-| **S6** | 故障 3：万单超时退库 + 重放 + Redis 断连 | `python p0v_harness.py fault-refund 10000 5` | P0 专属；Part A：停应用灌入 10,000 条过期 20 分钟未核销单，起应用测批量扫表与 Pipeline 退库，再重放 100 条已发送 `REDIS_REFUND`；Part B：重灌 10,000 条，打中 `sent > 0 && pending > 1000` 窗口后 `docker stop ve-p0v-redis` 持续 `5s` 再拉起 | Part B 未打中窗口或日志无 Redis 报错记 `invalid`；任一超退或恢复后对账不符记 `mismatch` 并写 `SCENE_HOLD` |
+| **S0** | 严格只读隔离栈预检 | `python p0v_harness.py preflight` | 核验 `SCENE_HOLD` 不存在、Git HEAD、本地脚本/驱动/JAR/compose 哈希、容器 ID/镜像/网络/卷挂载/受保护服务、`p0v_sentinel`、MySQL 双 1、Buffer Pool 256MiB、6 队列空且 `durable=true` | 任一项不符立即非零退出（`2` 或 `3`），不启动容器、不清队列 |
+| **S1** | P0 热点桶（c16 对照档） | `python p0v_harness.py hot-bucket p0 16 3 20` | `stock=1,000,000`；16 桶（桶 0 占 80%=800,000，其余 15 桶均分 20%）；`--users=same-bucket`（`bucket=0`，100% 首选桶 0）；`c=16`、`20s × 3`；关限流；默认 Tomcat；遵循 `Connection: close` | 零订单（退出 `4`）、任一对账/分桶/全队列/死锁/429 异常失败（退出 `2` + `SCENE_HOLD`）、`drain_capped`（`>180s` 或触达 `600s`）、`anomaly_rate > 2%` 或 `sold_out > 0` 立即停止并非零退出 |
+| **S2** | P0 换桶（c16 对照档） | `python p0v_harness.py fallback p0 16 3 20` | `stock=1,000,000`；16 桶（桶 0 为 `0`，其余 15 桶均分 100%，100% 首选桶 0 强制换桶）；`--users=same-bucket`（`bucket=0`）；`c=16`、`20s × 3`；关限流；默认 Tomcat；遵循 `Connection: close` | 同 S1，且额外要求证实走**批量换桶路径**（`batch_fallback_path`，非异常逐单回退），否则判 `FAIL`（退出 `2` + `SCENE_HOLD`） |
+
+> **说明**：`c32` 不纳入本方案；`main` 长时间 `hot-bucket`/`fallback` 不重测；P1/P2 保持暂停。
 
 ---
 
 ## 3. 旧/新对照适用范围与不可比边界
 
-1. **普通下单（已完成）**：`main`（`86dbf35e`，8 消费者）与 P0（`50c1161a`，4 消费者）均已在 `c16 × 20s × 3` 隔离实测；二者同并发但消费者数不同（8 vs 4），不能掩盖该差异。
-2. **`hot-bucket` 与 `fallback` 的旧/新对照边界**：
-   - **不可直接用 `main` 跑 `c16 × 20s`（~10.9 万单）做现场对照**：此前 `main` 热点桶在 600s 排空上限时尚未排完（后经排空补对账确认 109,177 单）；`main` 历史 `fallback` 仅约 `53 单/秒`，若灌入 ~10.9 万单将需要 **>34 分钟**排空，必然触发 `DRAIN_CAP=600s` 截断，无法形成有效同窗口对照。
-   - **适用范围**：
-     - S1 / S2（P0 `c16`）首先与 P0 自身 `unique c16`（~5,725 TPS）做**同并发、同消费者数（4）、同工具**横向退化检查（验证 `hot-bucket` / `fallback` 是否消除了单桶行锁阻塞与逐单回滚风暴）；
-     - 与 `main` 历史 `hot-bucket`（141.09 TPS）/ `fallback`（52.97 TPS）对比时，必须显式标注“历史环境/限流口径与消费者数不同，仅作量级参考，非同窗口严格 A/B”；
-     - 如需在 EE317 隔离栈补一组严格同窗口 `main` vs P0 对照，必须另定受控短窗口或固定请求数（例如 5,000 单，保证 `main` 在 180s 内排空），详见第 7 节待裁决项 #2，**本方案不擅自扩大范围**。
-3. **故障恢复（S4 / S5 / S6）**：**仅适用于 P0（`50c1161a`）**，验证 P0 新增机制（批内混合冲突补偿、微批未 ACK 强杀重投、覆盖索引扫表 + Pipeline 退库与 Redis 断连恢复）的正确性，不做 `main` 故障对照。
+1. **S1 / S2（P0 `c16`）首先与 P0 自身 `unique c16`（A/B B 组中位 `5,725.02 TPS`，4 消费者、同 JAR、同工具）做同并发横向对照**，验证热点锁竞争与跨桶回退是否保持批量吞吐且无死锁/退化。
+2. **与历史 `main`（`86dbf35e`）对比边界**：历史 `main` `hot-bucket`（141.09 TPS）/ `fallback`（52.97 TPS）受限流/环境/消费者数差异影响，且 `main` 在 `c16 × 20s` 下 `fallback` 排空需 >34 分钟必然撞穿 `DRAIN_CAP=600s`；仅可作量级背景说明，**不可**当作同窗口严格倍率。
+3. **截断不可比倍率**：任何触发 `drain_capped == true` 的轮次，JSON 强制标注 `multiplier_comparable: false` 与 `comparison_note`，严禁拿截断数据与其他轮次算倍率。
 
 ---
 
-## 4. 各故障窗口的可核验判据与逐单对账方式
+## 4. S1 / S2 逐单证明、一致性门禁与错误分类
 
-### 4.1 故障 1：`fault-mixed`（批内混合冲突）
-- **前置窗口判据**：入队完成且 `ve-p0v-app` 未启动时，RabbitMQ 管理接口读回 `ready == 200` 且 `consumers == 0`（确保 200 条交错消息同时在队列中，真正命中 P0 批消费混合冲突路径，而非跨批串行消费）。
-- **恢复与逐单对账判据（全部满足为 `match`）**：
-  1. `order.create.queue` 排空（`ready == 0, unacked == 0`）且 `order.dlq.queue == 0`；
-  2. `tb_voucher_order` 总行数 `== 100`，且精确核对主键集合：`id BETWEEN base_order AND base_order+99` 命中 `100` 行，`id BETWEEN base_order+500 AND base_order+549` 命中 `0` 行（绝不写入重复用户的新单号）；
-  3. `(user_id, voucher_id)` 重复对数 `== 0`；
-  4. `tb_voucher_stock_bucket` 总剩余库存 `== 900` 且无负桶；
-  5. `tb_local_message(biz_type='REDIS_REFUND')`：`status=1` 精确等于 `50`、`status=0` 等于 `0`（仅补偿 50 条重复 `userId` 新单，绝不误补 50 条重投 `orderId`）；
-  6. Redis：`GET seckill:stock:1 == 900` 且 `SCARD seckill:refund:1 == 50`。
+### 4.1 逐单与全量一致性门禁（缺一不可，任一不符均 `FAIL`/`INVALID` 并退出非 0）
+1. **正样本与成功数匹配确认 ID**：`orders_persisted > 0`、`http_cats.success > 0`、`confirmed_ids > 0`（否则判 `INVALID` 退出 `4`）；且强制 `http_cats.success == len(confirmed_ids) == len(unique_confirmed_ids)`。
+2. **逐单证明首选桶与实际落库桶、逐桶库存差（`bucket_audit`）**：
+   - 核对所有落库订单 `MOD(user_id, 16) == 0`（`preferred_bucket0_violations == 0`）；
+   - 按 `stock_bucket_id` 分组统计全部 16 个桶的落库订单数 `orders_in_bucket[b]`，逐桶核对 `init[b] - after[b] == orders_in_bucket[b]` 且 `after[b] >= 0`；
+   - **S1（`hot-bucket`）**：要求 `orders_in_bucket[0] == orders_persisted`、`preferred_hit_orders == orders_persisted`、`fallback_orders == 0`；
+   - **S2（`fallback`）**：要求 `orders_in_bucket[0] == 0`、`buckets_after[0] == 0`、`fallback_orders == orders_persisted`、`preferred_hit_orders == 0`（100% 逐单证实由首选桶 0 换入桶 1..15）。
+3. **换桶区分批量路径与异常逐单回退（`fallback_path_evidence`）**：
+   - 抓取本轮窗口 `docker logs --since <round_start_iso> ve-p0v-app` 存入当次批次日志；
+   - 结合固定 P0 `OrderCreateConsumer.java`（L144–153、L169–316）真实契约判定 `execution_path`（注意：P0 健康批量换桶会先走 `executeFastBatchTx` 撞空桶 0 触发每批 1 次预期回滚，再进入 `executeBucketFallbackBatchTx` 批量提交，因此**不能把 `tx_rollback_delta > 0` 误判为异常逐单回退**）：
+     - `batch_fallback_path`：应用日志零 `"批量落库回退至逐单处理"` / 零 `ERROR`、`mq_redeliver_delta in (0, None)`、`tx_per_order_approx < 0.25` 且 `rollback_per_order_approx < 0.25`；
+     - `exception_single_fallback_detected`：出现 `"批量落库回退至逐单处理"` / 重试 / 死锁日志、出现 `ERROR`、`mq_redeliver_delta > 0`，或 `tx_per_order_approx >= 0.5` / `rollback_per_order_approx >= 0.5`；
+     - S2（P0 `fallback`）仅在 `batch_path_confirmed == true`（`batch_fallback_path`）时通过，异常逐单回退直接判 `FAIL`。
+4. **Redis / DB 精确集合对应 + 全 6 队列排空 + 零死锁**：
+   - 导出 `tb_voucher_order.user_id` 与 Redis `SMEMBERS seckill:order:1` 做精确集合差，`redis_only_users_count == 0` 且 `db_only_users_count == 0`、`SCARD seckill:refund:1 == 0`、`db_stock == redis_stock == stock - orders`；
+   - 全部 6 个队列（业务 + 重试 + 延时 + 死信）结束时均须 `ready == 0, unacked == 0, messages == 0`；
+   - `deadlocks_delta == 0`（压测前启用并校验 `lock_deadlocks` 监控为 `enabled`）。
 
-### 4.2 故障 2：`fault-kill`（消费中途 `SIGKILL` 强杀重启）
-- **在途故障窗口判据（缺一不可，否则返回 `invalid` 且不杀容器）**：
-  1. `load_ids.py` 仍在运行（`proc.poll() is None`）；
-  2. `SELECT COUNT(*) FROM tb_voucher_order > 0`（已开始落库）；
-  3. `order.create.queue` 的 `ready + unacked > 0`（队列仍有在途/未 ACK 批次）；
-  4. 记录命中时刻 `host_pid`、`orders_now`、`ready`、`unacked`、`elapsed_since_load_start_sec`；
-  5. 执行 `docker kill --signal=KILL ve-p0v-app` 后验证容器非运行态且 `ExitCode != 0`（预期 `137`）。
-- **重启恢复与逐单对账判据（全部满足为 `match`）**：
-  1. `docker start ve-p0v-app` 后 `/api/voucher/1` 就绪、`order.create.queue` 消费者恢复为 `4`、队列完全排空（`ready == 0, unacked == 0`）、`order.dlq.queue == 0`；
-  2. **确认单零丢失**：将 `kill-ids.txt`（HTTP 200 返回的 `orderId`）灌入 `p0v_http_ok`，`LEFT JOIN tb_voucher_order` 缺失数 `missing_confirmed == 0`；
-  3. **零重复、零超卖、DB 库存守恒**：`duplicate_confirmed_ids == 0`、`duplicate_pairs == 0`、`negative_buckets == 0`、`db_stock == stock - orders`；
-  4. **额外落库全可归因**：将 `kill-unc.txt`（客户端发包后因强杀断连导致的 `err_eof`/`err_reset` 等未确认请求 `userId`）灌入 `p0v_uncertain_user`，`tb_voucher_order` 中不在 `p0v_http_ok` 也不在 `p0v_uncertain_user` 的不明订单 `extra_orders_not_uncertain == 0`；
-  5. **强杀瞬间 Redis-DB 架构边界显式核算**：
-     - `redis_stock == stock - SCARD(seckill:order:1)`（Redis 自身守恒）；
-     - `redis_db_gap = redis_users - orders` 必须满足 `redis_db_gap >= 0`（绝不超卖）、`redis_db_gap == db_stock - redis_stock` 且 `redis_db_gap <= uncertain_responses`（仅允许来自“已过 Redis Lua 预扣、尚未完成 MQ 发布即遇 `SIGKILL`”的在途未确认请求，该窗口属已知少卖/待对账边界，必须在报告中如实单列）。
-
-### 4.3 故障 3：`fault-refund`（10,000 单集中超时退库 + 重放 + Redis 断连）
-- **Part A（10,000 单集中退库 + 100 条幂等重放）**：
-  - **前置**：停 `ve-p0v-app` 后灌入 10,000 条 20 分钟前创建的 `status=0` 订单（均匀分布 16 桶，各 625 条），`db_stock=0`、`redis_stock=0`、`SCARD seckill:order:1 == 10000`、`seckill:refund:1` 为空；验证前置成立后再启 `ve-p0v-app`（消除灌数与扫表竞态）。
-  - **判据**：全部订单转为 `status=3`，`tb_local_message(REDIS_REFUND, status=1) == 10000`；`db_stock == 10000`、`redis_stock == 10000`、`SCARD seckill:order:1 == 0`、`SCARD seckill:refund:1 == 10000`；将 100 条已发送记录改回 `status=0` 重放后，待发归 0 且 `redis_stock` 仍精确为 `10000`（无多退）。
-- **Part B（真实中途 Redis 断连恢复）**：
-  - **窗口判据**：停应用重灌 10,000 条后启动 P0，必须观测到 `sent_now > 0` 且 `pending_now > 1000` 才执行 `docker stop ve-p0v-redis` 持续 `5s`；必须确认 `ve-p0v-redis` 处于非运行态、`ve-p0v-app` 近 30s 日志出现 Redis/连接异常标记、且断连期间 `pending_during > 0`（否则判 `invalid`）。
-  - **恢复判据**：`docker start ve-p0v-redis` 并复验容器标签后，全部 `REDIS_REFUND` 排空（`status=0` 归 0、`status=1 == 10000`），最终 `db_stock == 10000`、`final_redis_stock == 10000`、`SCARD seckill:order:1 == 0`、`SCARD seckill:refund:1 == 10000`、`over_refund == false`。
+### 4.2 错误与异常分类（`load_ids.py` & `p0v_harness.py`）
+- **`load_ids.py`**：
+  - `200` 仅当正文含 `"订单号："` 且紧随有效纯数字单号时记为 `success` 并写入 `ids`（保证 `http_cats.success == confirmed_ids`）；
+  - 缺失/非法单号的 200 记为 `success_no_id`；含 `"待确认"` 记为 `uncertain_body`；其他未识别 200 记为 `unclassified_200`；`503` 记为 `http_503`；其他非 200/429 记为 `http_<status>`；传输/解析异常拆为 `err_timeout` / `err_eof` / `err_reset` / `err_io` / `err_parse` / `err_other`；
+  - 上述全部计入 `error_breakdown`、`error_total` 并写入 `uncertain` 账本，绝不漏计。
+- **关限流 `429` 单列异常**：`429` 记为 `rate_limited`，在关限流场景下单列为 `rate_limited_anomaly` 并计入 `anomaly_total = error_total + rate_limited_anomaly`，只要 `rate_limited_anomaly > 0` 即判 `FAIL` 并写 `SCENE_HOLD`。
 
 ---
 
-## 5. 统一指标口径、分母与一致性字段
+## 5. 统一指标口径、分母与估计项标注
 
-每次 `hot-bucket` / `fallback` 运行的 JSON 均强制输出以下字段及精确分母：
-
-| 指标 | JSON 字段 | 精确定义与分母 |
+| 指标 | JSON 字段 | 精确定义、分母与估计说明 |
 |---|---|---|
-| 接口成功 QPS | `entry_success_qps` | `http_cats.success / inject_sec`（`inject_sec` 为 `run_load` 实际执行墙时） |
-| 完整响应 P50 / P99 | `resp_p50_ms` / `resp_p99_ms` | `latency_metric = "full_response_ms"`，仅统计 `success` 请求，自 `writer.write` 至读完完整 HTTP 响应体（不再使用误导性的 `ttfb` 命名） |
-| 端到端落库 TPS | `persisted_tps` | `orders_persisted / (inject_sec + drain_sec)`；其中 `drain_sec` 为停压后至最后一笔新单落库的真实时长（零积压时为 `0.0`）；另附 `persisted_tps_including_verify`（分母含 `drain_verify_sec` 3 次稳态确认墙时）用于与 21:50 旧记录同口径比对 |
-| 纯排空 TPS | `drain_only_tps` | `drain_orders / drain_sec`（`drain_orders = max(orders_persisted - orders_at_inject_end, 0)`）；当 `drain_orders == 0` 或 `drain_sec <= 0` 时输出 `null` |
-| 异常与超时分类 | `error_total`、`error_rate`、`error_breakdown` | `error_rate = error_total / total_requests`；拆分为 `err_timeout`、`err_eof`、`err_reset`、`err_io`、`err_parse`、`err_other` 与 `http_<status>`；`429`/`503` 单列于 `http_cats`；正常关连接重连单列于 `keepalive_reconnects` |
-| 一致性与分桶证据 | `consistency`、`reconcile`、`bucket_stocks_after`、`bucket0_deducted`、`consume_log_rows`、`local_msg_rows`、`mq_dlq_messages` | 确认单 100% 落库、无重复、无负桶、DB/Redis 库存守恒、`dlq == 0`；并验证 `hot-bucket` 实际扣减桶 0、`fallback` 桶 0 保持 0 且全部从桶 1..15 扣减、P0 下 `consume_log_rows == 0` |
+| 接口成功 QPS | `entry_success_qps` | `http_cats.success / inject_sec` |
+| 完整响应 P50 / P99 | `resp_p50_ms` / `resp_p99_ms` | `latency_metric = "full_response_ms"`，仅统计 `success` 请求，自写请求至读完完整响应体 |
+| 排空时长（估计） | `drain_sec`、`drain_sec_is_estimate: true` | **1 秒轮询估计值**（`drain_timing_note` 显式标明 ~1s 分辨率，非亚秒级精确值）；`drain_verify_sec` 单列 3 次稳态确认墙时 |
+| 端到端落库 TPS | `persisted_tps` | `orders_persisted / (inject_sec + drain_sec)`；另附 `persisted_tps_including_verify` |
+| 纯排空 TPS | `drain_only_tps` | `drain_orders / drain_sec`；`drain_orders == 0` 或 `drain_sec <= 0` 时为 `null` |
+| 事务/单（近似值） | `tx_per_order_approx` / `rollback_per_order_approx` | **近似值**：`(Com_commit delta - harness probe_statements) / orders_persisted`（含连接池/后台提交，`tx_per_order_note` 显式标明） |
+| 异常率 | `error_rate` / `anomaly_rate` | `error_total / total_requests`；`anomaly_rate = (error_total + rate_limited_anomaly) / total_requests` |
 
 ---
 
-## 6. 接近瓶颈时的硬件与资源 / JVM / MQ / MySQL 指标
+## 6. 近瓶颈硬件与资源 / JVM / MQ / MySQL 指标（含不可采集单列）
 
-### 6.1 可采集项（已接入 `p0v_harness.py`）
-- **容器资源（`docker_stats`）**：`ve-p0v-app`、`ve-p0v-mysql`、`ve-p0v-redis`、`ve-p0v-mq` 的 `CPUPerc`、`MemUsage`、`MemPerc`、`NetIO`、`BlockIO`、`PIDs`（压测期每 3s 采样，保留尾部 16 条）。
-- **MySQL 指标**：
-  - cgroup：`mysql_cpu_ms`（`cpu.stat`）、`io_write_mb` / `io_write_ops` / `io_read_mb` / `io_read_ops`（`io.stat`）；
-  - 事务与锁：`tx_commit_delta`、`tx_rollback_delta`、`tx_per_order`（已扣除 `probe_statements`）、`row_lock_waits`、`row_lock_time_ms`、`row_lock_time_max_ms`、`deadlocks_delta`；
-  - 日志与缓冲池：`innodb_log_writes_delta`、`innodb_os_log_fsyncs_delta`、`innodb_bp_reads_delta`、`innodb_bp_read_requests_delta`、`mysql_threads_running_end`、`mysql_threads_connected_end`。
-- **RabbitMQ 指标**：`mq_ready_max`、`mq_unacked_max`、`mq_dlq_messages`、`mq_stats_delta`（`publish` / `deliver_get` / `ack` / `redeliver`）。
-- **Redis 指标（`redis_metrics`）**：`commands_delta`、`used_memory_end`、`used_memory_peak`、`evicted_keys_end`（应为 `0`）、`rejected_connections_end`（应为 `0`）。
-- **JVM 指标（`jvm_metrics`）**：
-  - 容器 `/proc/1/status`：`proc_vmrss`、`proc_vmsize`、`proc_threads`；
-  - 若 JAR 暴露 `/actuator/prometheus`，自动只读抓取 `jvm_memory_used_bytes{area="heap"}`、`jvm_gc_pause_seconds_*`、`jvm_threads_live_threads`、`hikaricp_connections_*`、`tomcat_threads_*`；未暴露则诚实写入 `unavailable_metrics`，绝不伪造。
-
-### 6.2 不可采集项（单列，写入每轮 JSON 的 `unavailable_metrics`）
-1. **宿主机物理 NVMe/SSD 磁盘队列深度与真实 `await` 延迟**：容器内无宿主机块设备特权权限，无法采集（由 MySQL cgroup `io.stat` 的 `wbytes`/`wios` 替代观测写放大）。
-2. **宿主机 CPU 实时主频、温度降频与硬件 PMU 缓存命中率（`perf`）**：容器内无权限采集。
-3. **JDK 原生 `jstat` / `jcmd` GC 停顿直方图与 Safepoint 日志**：固定运行镜像为 `eclipse-temurin:17-jre`（无 JDK 诊断命令），且未改启动参数加 `-Xlog:gc*`；若 `/actuator/prometheus` 未开启，则细粒度 GC 停顿与 Hikari/Tomcat 池占用记为不可采集。
-4. **MySQL `performance_schema` 逐条 SQL Digest 耗时分布**：隔离默认配置未开启该额外开销项。
+- **可采集项**：`docker_stats`（4 容器 CPU/Mem/NetIO/BlockIO/PIDs）、MySQL cgroup `cpu.stat`/`io.stat` 与 InnoDB 行锁/日志/fsync/Buffer Pool/线程/死锁、RabbitMQ 6 队列状态与 `publish/deliver_get/ack/redeliver` 增量、Redis 命令/内存/驱逐/拒绝连接、JVM `/proc/1/status` 及只读探测 `/actuator/prometheus`（未暴露则诚实写入 `unavailable_metrics`）。
+- **不可采集项（单列于 `unavailable_metrics`）**：宿主机物理 NVMe 队列深度与 `await`、宿主机 CPU 实时主频/温度/硬件 `perf`、JDK `jstat`/`jcmd` GC 停顿直方图（`17-jre` 镜像无 JDK 工具）、MySQL `performance_schema` 逐条 SQL Digest。
 
 ---
 
-## 7. 原方案风险、不可比点与待裁决事项（不自行扩大范围）
+## 7. S4–S6 故障项修订清单（单列，待单独实现与复审，不阻塞 S0–S2）
 
-以下 3 项发现均基于对 `4909a4a0` / `5c453ec2` 源码与 21:50 实测的核对，**本轮不自行拍板扩大范围，请独立 Chat 复核并由乐宝裁决**：
+> 本版 `p0v_harness.py` 已禁用 `fault-mixed` / `fault-kill` / `fault-refund`（调用直接 `REFUSED` 退出码 `3`），避免任何未修订故障脚本被误跑：
 
-1. **待裁决 #1：`hot-bucket` 与 `fallback` 是否在 `c16` 之外补跑 `c32`？**
-   - **依据**：普通下单梯度中 P0 峰值在 `c32`（~5,708 TPS，含核验墙时），而 A/B 与旧版对照档在 `c16`。本方案默认仅安排 `c16`（S1/S2）以保持与普通下单 A/B 同并发；若需验证热点锁竞争/换桶在 P0 峰值并发下的表现，可批准追加 S3（`c32 × 20s × 3`）。
-2. **待裁决 #2：是否需要在 EE317 隔离栈补跑受控短窗口的 `main`（`86dbf35e`）`hot-bucket` / `fallback` 对照？**
-   - **依据**：`main` 在 `c16 × 20s` 下 `fallback`（~53 TPS）排空需 >34 分钟，必然撞穿 `DRAIN_CAP=600s`，直接跑不可比。建议 **选项 A（推荐）**：S1/S2 只跑 P0，并与 P0 `unique c16` 同口径横向对比、与 `main` 历史值仅作量级参考；若坚持同机隔离新旧直比，则选 **选项 B**：另行审批固定小规模（如 `5s` 或固定 5,000 单）单独对照。
-3. **待裁决 #3：`fault-kill` 中 `redis_db_gap > 0` 的验收口径确认**
-   - **依据**：P0（与 `main` 相同）先执行 Redis Lua 预扣再投递 RabbitMQ，因此 `SIGKILL` 命中“Lua 已扣、MQ 未发”瞬间时，天然存在极少量 `redis_db_gap > 0`（少卖而非超卖，所有已返回 HTTP 200 的确认单仍 100% 落库）。原 `p0v_harness.py` 的 `reconcile()` 将 `redis_stock == db_stock` 写进 `stock_conserved`，会在真实强杀窗口下把合法的少卖间隙误判为失败。本版本已在 `fault_kill()` 中将其细化为：`missing_confirmed == 0`、`db_stock == stock - orders`、`extra_orders_not_uncertain == 0`、`0 <= redis_db_gap == db_stock - redis_stock <= uncertain_responses`。请独立 Chat 核认该判据是否符合验收预期。
+1. **S4（`fault-mixed`：批内与跨批混合冲突）**：
+   - **修正原错用 Outbox 问题**：实读 `2c711d47`（`OrderCreateConsumer.java` L59–63、L401–423）确认，重复 `userId` 补偿走**直接 Redis Lua（`lua/seckill_compensate_stock.lua`）+ 逐单 `seckill:comp:<orderId>` 幂等标记**，不写 `tb_local_message(REDIS_REFUND)` 也不动 `seckill:refund:1`。
+   - **拆分为两个独立验证子项**：
+     - **S4a（批内混合冲突）**：验证 `OrderCreateConsumer.java` L119–123 内存去重（`seenUserVoucher` -> `inBatchDuplicateOrders`）+ 直接 Lua 补偿；
+     - **S4b（跨批冲突/重投）**：验证 `OrderCreateConsumer.java` L214–239 `executeConflictAwareBatchTx`（`insertIgnoreBatch` + `selectExistingIds`）区分重投 `orderId` 与跨批重复 `userId`。
+   - **核验项**：预期 100 主键存在、50 重复用户新单号为 0、`seckill:stock:1 == 900`、50 条 `seckill:comp:<orderId>` 精确存在、`tb_local_message(REDIS_REFUND) == 0`、全 6 队列排空、无死信。
+2. **S5（`fault-kill`：消费中途强杀重启）**：
+   - **实证在途与恢复全链**：验证强杀瞬间真实在途窗口、客户端干净退出与完整账本落盘、重启后 MQ 重投（`redeliver` 增量）、全 6 队列排空与 `consumers == 4`。
+   - **逐单核对与拆分判定（不批准残余少卖为 `PASS`）**：导出 `seckill:order:1 \ tb_voucher_order.user_id` 逐一核对是否全部落在 `p0v_uncertain_user`；拆分 **`confirmed_order_integrity`**（确认单零丢/零超卖/DB 守恒）与 **`stock_full_parity`**（`redis_db_gap == 0`）；若 `redis_db_gap > 0`（Redis 先于 MQ 发布的架构少卖窗口），**不判 `PASS`**，标 `DEGRADED_UNDERSELL` / `HOLD` 交人工裁决。
+3. **S6（`fault-refund`：超时退款 / 重放 / Redis 断连）**：
+   - **计时起点前移至 `start_app("p0")` 之前**（并单列 `t_app_ready`）；
+   - **拆分为 3 个独立门禁子命令**：`S6a`（10k 正常超时退库）、`S6b`（100 条幂等重放）、`S6c`（受控断连专用 `ve-p0v-redis` 并恢复），任一阶段失败立即非零退出并保留现场，绝不重置进入下一阶段；
+   - **真实异常窗与逐单证据**：断连窗 `[t_stop, t_start]` 精确匹配应用日志带时间戳的真实 Redis 异常，逐单核对 10,000 条种子单号转为 `status=3`、16 桶各恢复至 `625`、`SCARD seckill:order:1 == 0`、`SCARD seckill:refund:1 == 10000`。

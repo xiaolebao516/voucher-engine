@@ -6,16 +6,21 @@ import os
 import sys
 import time
 
-HOST = os.environ.get("TARGET_HOST", "")
-PORT = int(os.environ.get("TARGET_PORT", "0"))
-if HOST != "ve-p0v-app" or PORT != 8081:
-    print("refusing target %s:%s" % (HOST, PORT), file=sys.stderr)
-    raise SystemExit(2)
+READ_TIMEOUT = 15
+
+ERROR_CATS = {
+    "error",
+    "unavailable",
+    "http_503",
+    "success_no_id",
+    "uncertain_body",
+    "unclassified_200",
+    "biz_rejected",
+}
 
 
-def argval(name, default):
+def argval(argv, name, default):
     prefix = name + "="
-    argv = sys.argv
     for index, item in enumerate(argv):
         if item.startswith(prefix):
             return item[len(prefix):]
@@ -24,43 +29,47 @@ def argval(name, default):
     return default
 
 
-CONC = int(sys.argv[1])
-AMOUNT = int(sys.argv[2])
-BY_DURATION = "--duration" in sys.argv
-RESPECT_CONN_CLOSE = "--ignore-conn-close" not in sys.argv
-USERS = argval("--users", "unique")
-BUCKET = int(argval("--bucket", "0"))
-PROC_ID = int(os.environ.get("LOAD_PROC_ID", argval("--proc-id", "0")))
-IDS_OUT = argval("--ids-out", "")
-UNCERTAIN_OUT = argval("--uncertain-out", "")
-USER_BASE = 50_000_000 + PROC_ID * 1_000_000_000
-READ_TIMEOUT = 15
+def user_id_for(i, users, proc_id, bucket):
+    if users == "same-bucket":
+        return (70_000_000_000 + proc_id * 1_000_000_000 + i) * 16 + bucket
+    user_base = 50_000_000 + proc_id * 1_000_000_000
+    return user_base + i
 
 
-def user_id_for(i):
-    if USERS == "same-bucket":
-        return (70_000_000_000 + PROC_ID * 1_000_000_000 + i) * 16 + BUCKET
-    return USER_BASE + i
+def classify_and_extract(status, body):
+    """Classify HTTP status + body and extract numeric order ID on success.
+
+    Returns (category, order_id_or_None).
+    Guarantees that category == "success" ONLY when a valid numeric order ID
+    is actually extracted, so cats["success"] == len(confirmed_ids).
+    """
+    if status == 429:
+        return "rate_limited", None
+    if status == 503:
+        return "http_503", None
+    if status == 200:
+        marker = "订单号："
+        pos = body.find(marker)
+        if pos >= 0:
+            tail = body[pos + len(marker):].strip()
+            tok = tail.split()[0] if tail else ""
+            if tok.isdigit():
+                return "success", tok
+            return "success_no_id", None
+        if "抢券成功" in body:
+            return "success_no_id", None
+        if "待确认" in body:
+            return "uncertain_body", None
+        if "已抢光" in body:
+            return "sold_out", None
+        if "限领" in body:
+            return "duplicate_user", None
+        return "unclassified_200", None
+    return f"http_{status}", None
 
 
 def classify(status, body):
-    if status == 429:
-        return "rate_limited"
-    if status == 503:
-        return "unavailable"
-    if status == 200 and "订单号：" in body:
-        return "success"
-    if status == 200 and "抢券成功" in body:
-        return "success_no_id"
-    if status == 200 and "待确认" in body:
-        return "uncertain_body"
-    if status == 200 and "已抢光" in body:
-        return "sold_out"
-    if status == 200 and "限领" in body:
-        return "duplicate_user"
-    if status == 200:
-        return "biz_rejected"
-    return f"http_{status}"
+    return classify_and_extract(status, body)[0]
 
 
 def classify_exception(exc):
@@ -78,7 +87,7 @@ def classify_exception(exc):
 
 
 def is_error_cat(cat):
-    return cat == "error" or cat.startswith("err_") or cat.startswith("http_")
+    return cat in ERROR_CATS or cat.startswith("err_") or cat.startswith("http_")
 
 
 def hist_add(hist, nanos):
@@ -89,8 +98,8 @@ def hist_add(hist, nanos):
     hist[bin_us] = hist.get(bin_us, 0) + 1
 
 
-async def connect():
-    return await asyncio.wait_for(asyncio.open_connection(HOST, PORT), 10)
+async def connect(host, port):
+    return await asyncio.wait_for(asyncio.open_connection(host, port), 10)
 
 
 async def close_writer(writer):
@@ -148,9 +157,9 @@ async def read_response(reader):
     return status, body.decode("utf-8", "replace"), should_close
 
 
-async def request(reader, writer, method, path):
+async def request(reader, writer, host, method, path):
     payload = (
-        f"{method} {path} HTTP/1.1\r\nHost: {HOST}\r\nContent-Length: 0\r\n"
+        f"{method} {path} HTTP/1.1\r\nHost: {host}\r\nContent-Length: 0\r\n"
         "Connection: keep-alive\r\n\r\n"
     ).encode()
     start = time.perf_counter_ns()
@@ -160,25 +169,27 @@ async def request(reader, writer, method, path):
     return status, body, time.perf_counter_ns() - start, should_close
 
 
-async def lane(state, acc, ids, uncertain, deadline, meta):
+async def lane(cfg, state, acc, ids, uncertain, deadline, meta):
     reader, writer = None, None
     try:
         while True:
-            if BY_DURATION:
+            if cfg["by_duration"]:
                 if time.monotonic() >= deadline:
                     return
-            elif state["n"] >= AMOUNT:
+            elif state["n"] >= cfg["amount"]:
                 return
             i = state["n"]
             state["n"] += 1
-            uid = user_id_for(i)
+            uid = user_id_for(i, cfg["users"], cfg["proc_id"], cfg["bucket"])
             path = f"/api/voucher/1/seckill?userId={uid}"
             # Never auto-retry a request that fails after send: the server may
             # have already accepted the order before the transport error.
             try:
                 if reader is None or writer is None:
-                    reader, writer = await connect()
-                status, body, nanos, should_close = await request(reader, writer, "POST", path)
+                    reader, writer = await connect(cfg["host"], cfg["port"])
+                status, body, nanos, should_close = await request(
+                    reader, writer, cfg["host"], "POST", path
+                )
             except Exception as exc:
                 err_cat = classify_exception(exc)
                 slot = acc.setdefault(err_cat, {"n": 0, "resp": {}})
@@ -187,73 +198,97 @@ async def lane(state, acc, ids, uncertain, deadline, meta):
                 await close_writer(writer)
                 reader, writer = None, None
                 continue
-            if RESPECT_CONN_CLOSE and should_close:
+            if cfg["respect_conn_close"] and should_close:
                 meta["keepalive_reconnects"] += 1
                 await close_writer(writer)
                 reader, writer = None, None
-            cat = classify(status, body)
+            cat, order_id = classify_and_extract(status, body)
             slot = acc.setdefault(cat, {"n": 0, "resp": {}})
             slot["n"] += 1
             hist_add(slot["resp"], nanos)
             if cat == "success":
-                marker = "订单号："
-                pos = body.find(marker)
-                if pos >= 0 and body[pos + len(marker):].split()[0].isdigit():
-                    ids.append(body[pos + len(marker):].split()[0])
-                else:
-                    uncertain.append(f"{uid}\tsuccess_no_id\tmissing_order_id")
-            elif cat in ("success_no_id", "uncertain_body") or cat.startswith("http_"):
-                uncertain.append(f"{uid}\t{cat}\tstatus={status}")
+                ids.append(order_id)
+            elif is_error_cat(cat):
+                snippet = body.replace("\r", " ").replace("\n", " ")[:120]
+                uncertain.append(f"{uid}\t{cat}\tstatus={status}\tbody={snippet}")
     finally:
         await close_writer(writer)
 
 
-async def main():
+async def run_client(cfg):
     # Warm the app route without creating orders.
-    reader, writer = await connect()
+    reader, writer = await connect(cfg["host"], cfg["port"])
     try:
-        await request(reader, writer, "GET", "/api/voucher/1")
+        await request(reader, writer, cfg["host"], "GET", "/api/voucher/1")
     finally:
         await close_writer(writer)
     acc, ids, uncertain = {}, [], []
     state = {"n": 0}
     meta = {"keepalive_reconnects": 0}
     started = time.monotonic()
-    deadline = started + AMOUNT
+    deadline = started + cfg["amount"]
     await asyncio.gather(*[
-        lane(state, acc, ids, uncertain, deadline, meta) for _ in range(CONC)
+        lane(cfg, state, acc, ids, uncertain, deadline, meta) for _ in range(cfg["conc"])
     ])
     elapsed = time.monotonic() - started
     cats = {k: v["n"] for k, v in acc.items()}
-    error_breakdown = {k: v for k, v in cats.items() if is_error_cat(k)}
+    error_breakdown = {k: v for k, v in sorted(cats.items()) if is_error_cat(k)}
     error_total = sum(error_breakdown.values())
+    rate_limited_total = cats.get("rate_limited", 0)
     by_cat = {}
     for key, value in acc.items():
         pairs = sorted(value["resp"].items())
         by_cat[key] = {"n": value["n"], "hist": {"resp": pairs}}
-    if IDS_OUT:
-        with open(IDS_OUT, "w", encoding="utf-8") as handle:
+    if cfg["ids_out"]:
+        with open(cfg["ids_out"], "w", encoding="utf-8") as handle:
             handle.write("\n".join(ids) + ("\n" if ids else ""))
-    if UNCERTAIN_OUT:
-        with open(UNCERTAIN_OUT, "w", encoding="utf-8") as handle:
+    if cfg["uncertain_out"]:
+        with open(cfg["uncertain_out"], "w", encoding="utf-8") as handle:
             handle.write("\n".join(uncertain) + ("\n" if uncertain else ""))
     total = sum(cats.values())
     print(json.dumps({
-        "proc_id": PROC_ID,
-        "concurrency": CONC,
+        "proc_id": cfg["proc_id"],
+        "concurrency": cfg["conc"],
         "total": total,
         "elapsed": round(elapsed, 3),
-        "respect_conn_close": RESPECT_CONN_CLOSE,
+        "respect_conn_close": cfg["respect_conn_close"],
         "keepalive_reconnects": meta["keepalive_reconnects"],
         "latency_metric": "full_response_ms",
         "cats": cats,
         "error_breakdown": error_breakdown,
         "error_total": error_total,
+        "rate_limited_total": rate_limited_total,
         "by_cat": by_cat,
         "confirmed_ids": len(ids),
         "uncertain": len(uncertain),
     }, ensure_ascii=False))
 
 
+def parse_config(argv, environ):
+    host = environ.get("TARGET_HOST", "")
+    port = int(environ.get("TARGET_PORT", "0"))
+    if host != "ve-p0v-app" or port != 8081:
+        print("refusing target %s:%s" % (host, port), file=sys.stderr)
+        raise SystemExit(2)
+    return {
+        "host": host,
+        "port": port,
+        "conc": int(argv[1]),
+        "amount": int(argv[2]),
+        "by_duration": "--duration" in argv,
+        "respect_conn_close": "--ignore-conn-close" not in argv,
+        "users": argval(argv, "--users", "unique"),
+        "bucket": int(argval(argv, "--bucket", "0")),
+        "proc_id": int(environ.get("LOAD_PROC_ID", argval(argv, "--proc-id", "0"))),
+        "ids_out": argval(argv, "--ids-out", ""),
+        "uncertain_out": argval(argv, "--uncertain-out", ""),
+    }
+
+
+def main():
+    cfg = parse_config(sys.argv, os.environ)
+    asyncio.run(run_client(cfg))
+
+
 if __name__ == "__main__":
-    asyncio.run(main())
+    main()
