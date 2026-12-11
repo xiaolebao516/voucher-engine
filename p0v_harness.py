@@ -28,6 +28,7 @@ import hashlib
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -75,6 +76,8 @@ BATCHES = RUN / "batches"
 JARS = RUN / "jars"
 _LOCK_HANDLE = None
 _LOCK_ACQUIRED = False
+SCENE_MUTATED = False
+SCENE_MUTATIONS: list[str] = []
 
 OFFICIAL_SECONDS = 20
 OFFICIAL_REPS = 3
@@ -107,7 +110,30 @@ ALWAYS_UNAVAILABLE_METRICS = [
 ]
 
 
+class SignalInterrupt(BaseException):
+    """Catchable signal interruption (e.g. SIGTERM) so post-mutation runs leave SCENE_HOLD."""
+
+    def __init__(self, signum: int):
+        super().__init__(f"received signal {signum}")
+        self.signum = signum
+
+
+def mark_scene_mutated(action: str) -> None:
+    global SCENE_MUTATED
+    SCENE_MUTATED = True
+    SCENE_MUTATIONS.append(action)
+
+
 def refuse(msg: str) -> None:
+    if SCENE_MUTATED:
+        hold_scene(
+            f"refused after scene mutation: {msg}",
+            {
+                "refuse_message": msg,
+                "scene_mutations": list(SCENE_MUTATIONS),
+            },
+            exit_code=EXIT_REFUSED,
+        )
     print("REFUSED: " + msg, flush=True)
     raise SystemExit(EXIT_REFUSED)
 
@@ -212,13 +238,30 @@ def hold_scene(reason: str, evidence: dict, exit_code: int = EXIT_HOLD_OR_FAIL) 
         "evidence": evidence,
         "at": time.time(),
     }
-    # Global SCENE_HOLD lock (blocks any subsequent entrypoint until manually cleared)
-    HOLD.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    serialized = json.dumps(payload, ensure_ascii=False, indent=2)
+    # Global SCENE_HOLD lock (atomic create-only; NEVER overwrite an existing SCENE_HOLD)
+    hold_preserved_existing = False
+    try:
+        fd = os.open(str(HOLD), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(serialized)
+        except Exception:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            raise
+    except FileExistsError:
+        hold_preserved_existing = True
     if "dir" in BATCH:
         hold_copy = Path(BATCH["dir"]) / "SCENE_HOLD.json"
         if not hold_copy.exists():
             write_json(hold_copy, payload)
-    print("SCENE_HOLD: " + reason, flush=True)
+    if hold_preserved_existing:
+        print(f"SCENE_HOLD (preserved existing {HOLD}): " + reason, flush=True)
+    else:
+        print("SCENE_HOLD: " + reason, flush=True)
     raise SystemExit(exit_code)
 
 
@@ -944,6 +987,7 @@ def read_durability_readonly() -> dict:
 
 def ensure_deadlock_metric_enabled() -> str:
     """Enable InnoDB lock_deadlocks monitor before a measurement round (not in preflight)."""
+    mark_scene_mutated("enable_deadlock_metric")
     sql("SET GLOBAL innodb_monitor_enable = 'lock_deadlocks'", mutate=False)
     text = sql(
         "SELECT NAME, STATUS, COUNT FROM information_schema.INNODB_METRICS "
@@ -1074,12 +1118,14 @@ def ensure_index(present: bool) -> None:
         "AND INDEX_NAME='idx_status_create_time'"
     )
     if present and found == 0:
+        mark_scene_mutated("ensure_index:add")
         sql(
             "ALTER TABLE tb_voucher_order ADD KEY idx_status_create_time "
             "(status, create_time, id, voucher_id, user_id, stock_bucket_id)",
             mutate=True,
         )
     if not present and found:
+        mark_scene_mutated("ensure_index:drop")
         sql("ALTER TABLE tb_voucher_order DROP INDEX idx_status_create_time", mutate=True)
 
 
@@ -1135,6 +1181,7 @@ def stop_app() -> None:
         refuse("refusing to stop an app container without this run label")
     verify_container_image("ve-p0v-app", info)
     verify_container_network_and_mounts("ve-p0v-app", info)
+    mark_scene_mutated(f"stop_app:{info['Id'][:12]}")
     run(["docker", "rm", "-f", info["Id"]], check=True, timeout=60)
     BOUND.pop("ve-p0v-app", None)
 
@@ -1164,6 +1211,7 @@ def start_app(version: str) -> dict:
         ALLOWED["ve-p0v-app"],
         *app_cmd(version),
     ]
+    mark_scene_mutated(f"start_app:{version}")
     run(cmd, timeout=60)
     info = docker_inspect("ve-p0v-app")
     if info is None or (info["Config"].get("Labels") or {}).get("p0v.run") != RUN_ID:
@@ -1263,6 +1311,7 @@ def reset_state(
         refuse("bucket plan does not sum to stock")
     assert_all_queues_empty("before_reset")
     check_db_clean_and_idle("before_reset", require_zero_pending_outbox=True)
+    mark_scene_mutated("reset_state")
     sql("TRUNCATE TABLE tb_voucher_order", mutate=True)
     sql("TRUNCATE TABLE tb_mq_consume_log", mutate=True)
     sql("TRUNCATE TABLE tb_local_message", mutate=True)
@@ -1353,6 +1402,7 @@ def run_load(
             cmd.append("--duration")
         if ignore_conn_close:
             cmd.append("--ignore-conn-close")
+        mark_scene_mutated(f"run_load:{tag}")
         procs.append(subprocess.Popen(
             cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             encoding="utf-8", errors="replace",
@@ -1362,6 +1412,19 @@ def run_load(
     for idx, proc in enumerate(procs):
         try:
             out, err = proc.communicate(timeout=timeout_sec)
+        except (KeyboardInterrupt, SignalInterrupt):
+            for p_rem in procs:
+                if p_rem.poll() is None:
+                    try:
+                        p_rem.kill()
+                    except Exception:
+                        pass
+            for p_rem in procs:
+                try:
+                    p_rem.wait(timeout=10)
+                except Exception:
+                    pass
+            raise
         except subprocess.TimeoutExpired as exc:
             for p_rem in procs:
                 if p_rem.poll() is None:
@@ -1441,6 +1504,7 @@ def run_load(
 
 
 def load_ids(ids: list[str], uncertain: list[str]) -> None:
+    mark_scene_mutated("load_ids")
     sql("TRUNCATE TABLE p0v_http_ok", mutate=True)
     sql("TRUNCATE TABLE p0v_uncertain_user", mutate=True)
     chunk = 1000
@@ -2316,11 +2380,43 @@ def main() -> None:
         seconds = int(pos[4]) if len(pos) > 4 else OFFICIAL_SECONDS
         acquire_exclusive_run_lock(step)
         init_batch(f"{step}-{version}-c{conc}", custom_batch_id)
+        if hasattr(signal, "SIGTERM"):
+            def _handle_sigterm(signum, _frame):
+                raise SignalInterrupt(signum)
+            signal.signal(signal.SIGTERM, _handle_sigterm)
         try:
             code = run_single_scenario(
                 version, scenario, conc, reps=reps, seconds=seconds, ignore_conn_close=ignore_conn_close
             )
-        except SystemExit:
+        except (KeyboardInterrupt, SignalInterrupt) as exc:
+            if SCENE_MUTATED:
+                hold_scene(
+                    f"interrupted ({type(exc).__name__}) after scene mutation during {step}",
+                    {
+                        "step": step,
+                        "version": version,
+                        "scenario": scenario,
+                        "interrupt": str(exc) or type(exc).__name__,
+                        "scene_mutations": list(SCENE_MUTATIONS),
+                    },
+                    exit_code=EXIT_HOLD_OR_FAIL,
+                )
+            print(f"INTERRUPTED before scene mutation ({type(exc).__name__})", flush=True)
+            raise SystemExit(EXIT_HOLD_OR_FAIL)
+        except SystemExit as exc:
+            exit_val = exc.code if isinstance(exc.code, int) else EXIT_HOLD_OR_FAIL
+            if SCENE_MUTATED and exit_val != EXIT_PASS and not HOLD.exists():
+                hold_scene(
+                    f"non-zero SystemExit({exc.code!r}) after scene mutation during {step}",
+                    {
+                        "step": step,
+                        "version": version,
+                        "scenario": scenario,
+                        "exit_code": exc.code,
+                        "scene_mutations": list(SCENE_MUTATIONS),
+                    },
+                    exit_code=exit_val if exit_val != 0 else EXIT_HOLD_OR_FAIL,
+                )
             raise
         except Exception as exc:
             hold_scene(
@@ -2331,6 +2427,7 @@ def main() -> None:
                     "scenario": scenario,
                     "exception_type": type(exc).__name__,
                     "exception": str(exc),
+                    "scene_mutations": list(SCENE_MUTATIONS),
                     "traceback": traceback.format_exc()[-4000:],
                 },
                 exit_code=EXIT_HOLD_OR_FAIL,
@@ -2343,7 +2440,33 @@ def main() -> None:
 if __name__ == "__main__":
     try:
         main()
-    except SystemExit:
+    except (KeyboardInterrupt, SignalInterrupt) as exc:
+        step_arg = next((a for a in sys.argv[1:] if not a.startswith("--")), "")
+        if step_arg != "inspect" and SCENE_MUTATED:
+            hold_scene(
+                f"unhandled top-level interrupt ({type(exc).__name__}) after scene mutation",
+                {
+                    "argv": sys.argv[1:],
+                    "interrupt": str(exc) or type(exc).__name__,
+                    "scene_mutations": list(SCENE_MUTATIONS),
+                },
+                exit_code=EXIT_HOLD_OR_FAIL,
+            )
+        print(f"INTERRUPTED: {type(exc).__name__}", file=sys.stderr, flush=True)
+        raise SystemExit(EXIT_HOLD_OR_FAIL)
+    except SystemExit as exc:
+        step_arg = next((a for a in sys.argv[1:] if not a.startswith("--")), "")
+        exit_val = exc.code if isinstance(exc.code, int) else EXIT_HOLD_OR_FAIL
+        if step_arg != "inspect" and SCENE_MUTATED and exit_val != EXIT_PASS and not HOLD.exists():
+            hold_scene(
+                f"unhandled non-zero SystemExit({exc.code!r}) after scene mutation",
+                {
+                    "argv": sys.argv[1:],
+                    "exit_code": exc.code,
+                    "scene_mutations": list(SCENE_MUTATIONS),
+                },
+                exit_code=exit_val if exit_val != 0 else EXIT_HOLD_OR_FAIL,
+            )
         raise
     except Exception as exc:
         # Top-level safety net: if a non-inspect invocation fails unexpectedly,
@@ -2356,6 +2479,7 @@ if __name__ == "__main__":
                     "argv": sys.argv[1:],
                     "exception_type": type(exc).__name__,
                     "exception": str(exc),
+                    "scene_mutations": list(SCENE_MUTATIONS),
                     "traceback": traceback.format_exc()[-4000:],
                 },
                 exit_code=EXIT_HOLD_OR_FAIL,
