@@ -27,7 +27,8 @@
    - `0`：仅 `PASS`；
    - `2`：`HOLD` / `FAIL` / `MISMATCH` / 触发停止条件；
    - `3`：`REFUSED`（护栏、预检、身份、镜像、哈希、参数或禁用子命令拒绝）；
-   - `4`：`INVALID`（如零订单或无确认单号）。
+   - `4`：`INVALID`（如零订单或无确认单号）；
+   - `10`：`INFO_ONLY_NOT_RUN_APPROVAL`（仅 `inspect` 只读采集，不可作开跑许可）。
    - 任何入口先验 `SCENE_HOLD`；所有执行入口先跑完整只读 `verify_preflight()`。
 4. **独立不覆盖批次目录**：
    - 每次执行写入全新 `batches/<batch_id>/{results,logs,ledgers}`，`write_json()` 默认拒绝覆盖已有文件。
@@ -47,7 +48,31 @@
    - 删除 `purge_queues()`，新增 `all_queues_state()` / `assert_all_queues_empty()` 覆盖全部 6 个队列，非空即保留现场写 `SCENE_HOLD`；
    - 新增独立不可覆盖批次目录 `init_batch()` 与防覆盖 `write_json()`；
    - 全部入口统一检查 `SCENE_HOLD`、完整预检、持久化与严格非零退出码（`0`/`2`/`3`/`4`）；
-   - S1/S2 新增：正样本与 `success == confirmed_ids` 门禁、`verify_buckets_per_order()` 逐单证明首选桶与实际落库桶及 16 桶逐桶库存差、`inspect_fallback_path()` 基于固定 P0 `OrderCreateConsumer.java`（L144–153、L169–316）真实契约区分 `batch_fallback_path` 与异常逐单回退、`verify_redis_db_user_set()` 精确集合差核验、全 6 队列空检、零死锁门禁、`429` 异常门禁、`drain_sec_is_estimate` 与 `multiplier_comparable` 及 `tx_per_order_approx` 显式标注；
+   - S1/S2 新增：正样本与 `success == confirmed_ids` 门禁、`verify_buckets_per_order()` 逐单证明首选桶与实际落库桶及 16 桶逐桶库存差、`inspect_fallback_path()` 区分批量路径与异常逐单回退、`verify_redis_db_user_set()` 精确集合差核验、全 6 队列空检、零死锁门禁、`429` 异常门禁、`drain_sec_is_estimate` 与 `multiplier_comparable` 及 `tx_per_order_approx` 显式标注；
    - `fault-mixed` / `fault-kill` / `fault-refund` 在本 S0–S2 复审版中显式禁用（退出码 `3`），待 S4–S6 单独修订复审后再启用。
 3. **`P0_REMAINING_ACCEPTANCE_PLAN.md`**：
-   - 收敛为 S0–S2 独立复审版（移除可选 `c32`、不重测旧版长窗口、不启 P1/P2），并在第 7 节单列基于实读 `OrderCreateConsumer.java` 契约的 S4–S6 修订清单。
+   - 收敛为 S0–S2 独立复审版（移除可选 `c32`、不重测旧版长窗口、不启 P1/P2），并在第 7 节单列 S4–S6 完整修订设计。
+
+---
+
+## 4. 相对 `f1494652312107751b7552f99e0995fdc95da778` 的第二轮最小修订（响应独立 Chat 第二轮复审）
+
+1. **强制独立锁定运行件哈希与只读采集分流（`p0v_harness.py`）**：
+   - 新增只读信息采集子命令 `inspect`（`verdict: "INFO_ONLY_NOT_RUN_APPROVAL"`，`run_approval: false`，退出码 `10`，绝不退出 `0`）；
+   - 正式 `preflight` / `hot-bucket` / `fallback` / `single` 强制要求 `compose.yml` 与目标 JAR 存在，且强制要求独立锁定的 `P0V_EXPECTED_HARNESS_SHA256`、`P0V_EXPECTED_LOAD_IDS_SHA256`、`P0V_EXPECTED_COMPOSE_SHA256`、`P0V_EXPECTED_P0_JAR_SHA256`（基线需 `P0V_EXPECTED_BASE_JAR_SHA256`），缺失即 `REFUSED`（退出码 `3`）。
+2. **专用栈身份精确绑定、镜像严格 AND 与 `stop_app()` 重验（`p0v_harness.py`）**：
+   - `image_matches_expected()` 改为 `Config.Image` **AND** `RepoTags`（且核验 `docker image inspect` 成功与锁定 `image_id`）；
+   - 正式模式强制要求 `P0V_EXPECTED_STACK_IDENTITY_FILE`（或 `P0V_EXPECTED_STACK_IDENTITY_JSON`）精确绑定受保护 MySQL 容器 ID、隔离网络 `ve-p0v-net` ID 及 4 个基础设施容器的容器 ID、镜像 ID 与精确卷名集合；
+   - `stop_app()` 在 `docker rm -f` 前强制重新执行 `assert_world()` 并重验 `ve-p0v-app` 容器 ID、标签、镜像、网络与挂载。
+3. **MQ 队列字段完整性、持久性、未完成 Outbox 与并发写入检查（`p0v_harness.py`）**：
+   - `queue_state()` 移除缺省 `0` 回退，缺字段或类型不符立即报 `error` 并触发 `SCENE_HOLD`；
+   - `queues_empty_check()` 默认强制核验 `durable is True`；
+   - 新增 `check_db_clean_and_idle()` 在 `preflight` 与 `before_reset` 检查未完成 Outbox（`tb_local_message WHERE status=0`）与活跃并发 MySQL 写入会话，异常立即保留现场停机。
+4. **单轮 verdict / 退出码 / 超时 / 参数一致性修复（`p0v_harness.py`）**：
+   - 将 `drain_capped`、`anomaly_rate > 0.02`、`sold_out > 0` 与唯一用户场景 `duplicate_user > 0` 全部前移至 `measure()` 的 `failure_reasons`，杜绝“JSON 写 `PASS` 但进程退出非 0”；
+   - `run_load()` 捕获 `subprocess.TimeoutExpired` 并清理子进程后统一 `SCENE_HOLD`（退出码 `2`）；
+   - `run_single_scenario()` 拒绝 `conc < 1`、`reps < 1`、`seconds < 1`（退出码 `3`）。
+5. **换桶间接证据防误判与证据分层标注（`p0v_harness.py`）**：
+   - `inspect_fallback_path()` 校验 `docker logs` 退出码 `returncode == 0`（失败判 `inconclusive_log_read_failed`）及 RabbitMQ `message_stats` 可用性（缺失判 `inconclusive_mq_stats_unavailable`）；
+   - 显式区分 `bucket_audit`（`direct_per_order_sql_proof`）与 `fallback_path_evidence`（`indirect_tx_log_mq_inference` + `indirect_batch_path_consistent`），不改业务代码、不加插桩。
+6. **`load_ids.py` 未改动**：保留已通过 EE317 6 轮 A/B 实跑验证的字节与 SHA-256；唯一用户场景下 `duplicate_user > 0` 的异常判定在 `p0v_harness.py` 中统一纳入 `anomaly_total` 与 `failure_reasons`。
