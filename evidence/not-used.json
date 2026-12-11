@@ -1,0 +1,41 @@
+{
+  "check": "Official normal-order numbers come only from files whose scenario is unique.",
+  "used_scenario": "unique",
+  "used_files": [
+    "results/ladder/p0/c0016-r1.json",
+    "results/ladder/p0/c0016-r2.json",
+    "results/ladder/p0/c0016-r3.json",
+    "results/ladder/p0/c0032-r1.json",
+    "results/ladder/p0/c0032-r2.json",
+    "results/ladder/p0/c0032-r3.json",
+    "results/ladder/p0/c0064-r1.json",
+    "results/ladder/p0/c0064-r2.json",
+    "results/ladder/p0/c0064-r3.json",
+    "results/ladder/baseline/c0016-r1.json",
+    "results/ladder/baseline/c0016-r2.json",
+    "results/ladder/baseline/c0016-r3.json",
+    "results-neon-ab-5c453ec/single/p0/ignore-close-c0016-r1.json",
+    "results-neon-ab-5c453ec/single/p0/ignore-close-c0016-r2.json",
+    "results-neon-ab-5c453ec/single/p0/ignore-close-c0016-r3.json",
+    "results-neon-ab-5c453ec/single/p0/respect-close-c0016-r1.json",
+    "results-neon-ab-5c453ec/single/p0/respect-close-c0016-r2.json",
+    "results-neon-ab-5c453ec/single/p0/respect-close-c0016-r3.json"
+  ],
+  "excluded": [
+    {
+      "file": "results/secondary/p0/hot-bucket-c32-r1.json",
+      "scenario": "hot-bucket",
+      "reason": "Not a unique normal-order round. Two of three planned rounds exist. Not used in the normal-order table."
+    },
+    {
+      "file": "results/secondary/p0/hot-bucket-c32-r2.json",
+      "scenario": "hot-bucket",
+      "reason": "Not a unique normal-order round. Not used in the normal-order table."
+    },
+    {
+      "file": "results/mismatch/baseline-hot-bucket-c16-r1.json",
+      "scenario": "hot-bucket",
+      "reason": "Truncated baseline hot-bucket snapshot. Not a unique normal-order result and not a completed loss finding."
+    }
+  ]
+}
