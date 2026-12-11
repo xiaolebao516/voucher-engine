@@ -27,12 +27,14 @@ def argval(name, default):
 CONC = int(sys.argv[1])
 AMOUNT = int(sys.argv[2])
 BY_DURATION = "--duration" in sys.argv
+RESPECT_CONN_CLOSE = "--ignore-conn-close" not in sys.argv
 USERS = argval("--users", "unique")
 BUCKET = int(argval("--bucket", "0"))
 PROC_ID = int(os.environ.get("LOAD_PROC_ID", argval("--proc-id", "0")))
 IDS_OUT = argval("--ids-out", "")
 UNCERTAIN_OUT = argval("--uncertain-out", "")
 USER_BASE = 50_000_000 + PROC_ID * 1_000_000_000
+READ_TIMEOUT = 15
 
 
 def user_id_for(i):
@@ -58,7 +60,25 @@ def classify(status, body):
         return "duplicate_user"
     if status == 200:
         return "biz_rejected"
-    return "error"
+    return f"http_{status}"
+
+
+def classify_exception(exc):
+    if isinstance(exc, (asyncio.TimeoutError, TimeoutError)):
+        return "err_timeout"
+    if isinstance(exc, asyncio.IncompleteReadError):
+        return "err_eof"
+    if isinstance(exc, (ConnectionResetError, BrokenPipeError, ConnectionAbortedError)):
+        return "err_reset"
+    if isinstance(exc, (ConnectionRefusedError, OSError)):
+        return "err_io"
+    if isinstance(exc, ValueError):
+        return "err_parse"
+    return "err_other"
+
+
+def is_error_cat(cat):
+    return cat == "error" or cat.startswith("err_") or cat.startswith("http_")
 
 
 def hist_add(hist, nanos):
@@ -73,30 +93,59 @@ async def connect():
     return await asyncio.wait_for(asyncio.open_connection(HOST, PORT), 10)
 
 
+async def close_writer(writer):
+    if writer is None:
+        return
+    try:
+        writer.close()
+        await writer.wait_closed()
+    except Exception:
+        pass
+
+
 async def read_response(reader):
-    status_line = await asyncio.wait_for(reader.readuntil(b"\r\n"), 15)
-    status = int(status_line.split()[1])
+    status_line = await asyncio.wait_for(reader.readuntil(b"\r\n"), READ_TIMEOUT)
+    parts = status_line.split()
+    if len(parts) < 2:
+        raise ValueError(f"malformed status line: {status_line!r}")
+    version = parts[0].decode("iso-8859-1", "replace").upper()
+    status = int(parts[1])
     headers = {}
     while True:
-        line = await asyncio.wait_for(reader.readuntil(b"\r\n"), 15)
+        line = await asyncio.wait_for(reader.readuntil(b"\r\n"), READ_TIMEOUT)
         if line == b"\r\n":
             break
         key, value = line.decode("iso-8859-1").split(":", 1)
-        headers[key.strip().lower()] = value.strip()
+        k = key.strip().lower()
+        v = value.strip()
+        if k in headers:
+            headers[k] = headers[k] + ", " + v
+        else:
+            headers[k] = v
     if "chunked" in headers.get("transfer-encoding", "").lower():
         chunks = []
         while True:
-            size = int((await reader.readuntil(b"\r\n")).strip() or b"0", 16)
+            size_line = await asyncio.wait_for(reader.readuntil(b"\r\n"), READ_TIMEOUT)
+            size_hex = size_line.split(b";", 1)[0].strip() or b"0"
+            size = int(size_hex, 16)
             if size == 0:
-                await reader.readuntil(b"\r\n")
+                await asyncio.wait_for(reader.readuntil(b"\r\n"), READ_TIMEOUT)
                 break
-            chunks.append(await reader.readexactly(size))
-            await reader.readexactly(2)
+            chunks.append(await asyncio.wait_for(reader.readexactly(size), READ_TIMEOUT))
+            await asyncio.wait_for(reader.readexactly(2), READ_TIMEOUT)
         body = b"".join(chunks)
     else:
         length = int(headers.get("content-length", "0"))
-        body = await reader.readexactly(length) if length else b""
-    return status, body.decode("utf-8", "replace")
+        body = await asyncio.wait_for(reader.readexactly(length), READ_TIMEOUT) if length else b""
+    conn_tokens = {
+        tok.strip()
+        for tok in headers.get("connection", "").lower().split(",")
+        if tok.strip()
+    }
+    should_close = ("close" in conn_tokens) or (
+        version == "HTTP/1.0" and "keep-alive" not in conn_tokens
+    )
+    return status, body.decode("utf-8", "replace"), should_close
 
 
 async def request(reader, writer, method, path):
@@ -107,12 +156,12 @@ async def request(reader, writer, method, path):
     start = time.perf_counter_ns()
     writer.write(payload)
     await writer.drain()
-    status, body = await read_response(reader)
-    return status, body, time.perf_counter_ns() - start
+    status, body, should_close = await read_response(reader)
+    return status, body, time.perf_counter_ns() - start, should_close
 
 
-async def lane(state, acc, ids, uncertain, deadline):
-    reader, writer = await connect()
+async def lane(state, acc, ids, uncertain, deadline, meta):
+    reader, writer = None, None
     try:
         while True:
             if BY_DURATION:
@@ -124,37 +173,39 @@ async def lane(state, acc, ids, uncertain, deadline):
             state["n"] += 1
             uid = user_id_for(i)
             path = f"/api/voucher/1/seckill?userId={uid}"
+            # Never auto-retry a request that fails after send: the server may
+            # have already accepted the order before the transport error.
             try:
-                status, body, nanos = await request(reader, writer, "POST", path)
-            except Exception:
-                acc.setdefault("error", {"n": 0, "ttfb": {}})
-                acc["error"]["n"] += 1
-                uncertain.append(f"{uid}\terror")
-                try:
-                    writer.close()
-                except Exception:
-                    pass
-                reader, writer = await connect()
+                if reader is None or writer is None:
+                    reader, writer = await connect()
+                status, body, nanos, should_close = await request(reader, writer, "POST", path)
+            except Exception as exc:
+                err_cat = classify_exception(exc)
+                slot = acc.setdefault(err_cat, {"n": 0, "resp": {}})
+                slot["n"] += 1
+                uncertain.append(f"{uid}\t{err_cat}\t{type(exc).__name__}")
+                await close_writer(writer)
+                reader, writer = None, None
                 continue
+            if RESPECT_CONN_CLOSE and should_close:
+                meta["keepalive_reconnects"] += 1
+                await close_writer(writer)
+                reader, writer = None, None
             cat = classify(status, body)
-            slot = acc.setdefault(cat, {"n": 0, "ttfb": {}})
+            slot = acc.setdefault(cat, {"n": 0, "resp": {}})
             slot["n"] += 1
-            hist_add(slot["ttfb"], nanos)
+            hist_add(slot["resp"], nanos)
             if cat == "success":
                 marker = "订单号："
                 pos = body.find(marker)
                 if pos >= 0 and body[pos + len(marker):].split()[0].isdigit():
                     ids.append(body[pos + len(marker):].split()[0])
                 else:
-                    uncertain.append(f"{uid}\tsuccess_no_id")
-            elif cat in ("success_no_id", "uncertain_body", "error"):
-                uncertain.append(f"{uid}\t{cat}")
+                    uncertain.append(f"{uid}\tsuccess_no_id\tmissing_order_id")
+            elif cat in ("success_no_id", "uncertain_body") or cat.startswith("http_"):
+                uncertain.append(f"{uid}\t{cat}\tstatus={status}")
     finally:
-        try:
-            writer.close()
-            await writer.wait_closed()
-        except Exception:
-            pass
+        await close_writer(writer)
 
 
 async def main():
@@ -163,21 +214,23 @@ async def main():
     try:
         await request(reader, writer, "GET", "/api/voucher/1")
     finally:
-        writer.close()
-        await writer.wait_closed()
+        await close_writer(writer)
     acc, ids, uncertain = {}, [], []
     state = {"n": 0}
+    meta = {"keepalive_reconnects": 0}
     started = time.monotonic()
     deadline = started + AMOUNT
     await asyncio.gather(*[
-        lane(state, acc, ids, uncertain, deadline) for _ in range(CONC)
+        lane(state, acc, ids, uncertain, deadline, meta) for _ in range(CONC)
     ])
     elapsed = time.monotonic() - started
     cats = {k: v["n"] for k, v in acc.items()}
+    error_breakdown = {k: v for k, v in cats.items() if is_error_cat(k)}
+    error_total = sum(error_breakdown.values())
     by_cat = {}
     for key, value in acc.items():
-        pairs = sorted(value["ttfb"].items())
-        by_cat[key] = {"n": value["n"], "hist": {"ttfb": pairs, "client_delay": []}}
+        pairs = sorted(value["resp"].items())
+        by_cat[key] = {"n": value["n"], "hist": {"resp": pairs}}
     if IDS_OUT:
         with open(IDS_OUT, "w", encoding="utf-8") as handle:
             handle.write("\n".join(ids) + ("\n" if ids else ""))
@@ -190,7 +243,12 @@ async def main():
         "concurrency": CONC,
         "total": total,
         "elapsed": round(elapsed, 3),
+        "respect_conn_close": RESPECT_CONN_CLOSE,
+        "keepalive_reconnects": meta["keepalive_reconnects"],
+        "latency_metric": "full_response_ms",
         "cats": cats,
+        "error_breakdown": error_breakdown,
+        "error_total": error_total,
         "by_cat": by_cat,
         "confirmed_ids": len(ids),
         "uncertain": len(uncertain),

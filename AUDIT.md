@@ -75,3 +75,20 @@
 ## 没有放进分支的内容
 
 账号和口令的实取值、认证头、本机路径、外部服务的真实容器名和端口、实跑订单号和用户号、原始日志、结果 JSON、JAR、Maven 缓存、基线源码归档、数据库数据文件，以及历史 `bench/results`。
+
+## 评审分支观测与客户端修复说明（相对 `4909a4a0d0032ce1d053af8729701294af3870f7`）
+
+以下改动仅限本评审分支的压测工具（`load_ids.py`、`p0v_harness.py`），**不改动任何业务代码、MQ 持久化配置或默认运行时参数**，也不包含现场 `compose.yml`：
+
+1. **`load_ids.py`**：
+   - `read_response()` 为 body/chunk 读取补齐 `15s` 超时，并解析 `Connection` 响应头返回 `should_close`；默认在收到 `Connection: close`（或 HTTP/1.0 非 keep-alive）后主动关闭并重建连接，单独计入 `keepalive_reconnects`（不记入错误）。保留 `--ignore-conn-close` 开关，仅供单变量对照实验复现旧客户端行为。
+   - 拆分 `error` 分类：传输/解析异常按 `err_timeout`、`err_eof`、`err_reset`、`err_io`、`err_parse`、`err_other` 分桶，非 200/429/503 HTTP 状态码按 `http_<status>` 分桶；`uncertain` 文件扩展为 `uid\tcat\tdetail`（首列仍为 `uid`，兼容原有对账入库）。
+   - **严格不自动重试**：任何发包后异常均直接记入 `uncertain` 并关闭旧连接，不重发可能已被服务端受理的下单请求。
+   - 将延迟直方图键名从 `ttfb` 改为 `resp`，并显式标注 `latency_metric: "full_response_ms"`（写完请求到读完完整响应体）。
+2. **`p0v_harness.py`**：
+   - `run_load()` / `measure()` 汇总 `error_breakdown`、`error_total`、`error_rate`、`keepalive_reconnects`、`resp_p50_ms` / `resp_p99_ms` 与显式 `denominators` 说明。
+   - `drain()` 修复首轮 `last = -1` 误把零积压核验墙时计入 `drain_sec` 的问题，拆分 `drain_sec`（真实排空时长，停压后无新增落库时为 `0.0`）与 `drain_verify_sec`（3 次稳态确认轮询墙时）；无排空积压时 `drain_only_tps` 输出 `null`，并保留 `persisted_tps_including_verify` 以便与 21:50 旧记录同口径比对。
+   - `ladder()` 默认 `allow_secondary=False`（不再自动接续 `hot-bucket` / `fallback`），`all` 默认不自动接续 `faults`；新增 `single <baseline|p0> <concurrency> [reps] [seconds] [--ignore-conn-close]` 子命令，仅供最小隔离普通下单对照。
+   - `app_cmd()` 保持全部默认参数不变；仅在显式设置 `P0V_DIAG_TOMCAT_MAX_KEEP_ALIVE` 时追加 `--server.tomcat.max-keep-alive-requests=<val>` 用于临时隔离诊断，并在日志和结果 JSON 中标注 `DIAG-ONLY`（测完必须立刻取消该环境变量，不得当作修复方案）。
+3. **现场应用边界**：
+   - 本分支仍故意不包含 `compose.yml`。在 EE317 隔离栈应用时，仅同步上述安全 diff（`load_ids.py`、`p0v_harness.py` 的观测/客户端/护栏逻辑），保留现场原有的隔离 `compose.yml`、凭据与路径绑定。

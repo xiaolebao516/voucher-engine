@@ -73,6 +73,24 @@ def env_required(name: str) -> str:
     return value
 
 
+def diag_tomcat_max_keep_alive() -> int | None:
+    """Optional diagnostic-only override for verifying keep-alive close behavior.
+
+    Unset by default (runtime defaults remain untouched). Not a fix; unset
+    immediately after any isolated diagnostic check.
+    """
+    raw = os.environ.get("P0V_DIAG_TOMCAT_MAX_KEEP_ALIVE", "").strip()
+    if not raw:
+        return None
+    try:
+        val = int(raw)
+    except ValueError:
+        refuse(f"invalid P0V_DIAG_TOMCAT_MAX_KEEP_ALIVE={raw!r}; expected integer -1 or >=1")
+    if val != -1 and val < 1:
+        refuse(f"invalid P0V_DIAG_TOMCAT_MAX_KEEP_ALIVE={val}; expected -1 or >=1")
+    return val
+
+
 def base_repo() -> Path:
     return Path(env_required("P0V_BASE_REPO"))
 
@@ -484,6 +502,9 @@ def app_cmd(version: str) -> list[str]:
         ]
     else:
         refuse("unknown version")
+    diag_keepalive = diag_tomcat_max_keep_alive()
+    if diag_keepalive is not None:
+        extra.append(f"--server.tomcat.max-keep-alive-requests={diag_keepalive}")
     return [
         "java", "-jar", "/app/app.jar",
         "--server.port=8081",
@@ -525,6 +546,7 @@ def start_app(version: str) -> dict:
         ensure_index(True)
         jar = JARS / "p0-50c1161.jar"
         expect = 4
+    diag_keepalive = diag_tomcat_max_keep_alive()
     cmd = [
         "docker", "run", "-d",
         "--name", "ve-p0v-app",
@@ -583,12 +605,19 @@ def start_app(version: str) -> dict:
         "host_pid": pid,
         "consumers": q.get("consumers"),
         "expected_consumers": expect,
+        "diag_tomcat_max_keep_alive": diag_keepalive,
         "cmd": cmdline,
         "top": top,
     }
     (LOGS / f"app-{version}-start.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     if q.get("consumers") != expect:
         hold_scene("consumer count mismatch", meta)
+    if diag_keepalive is not None:
+        print(
+            f"[app][DIAG-ONLY] server.tomcat.max-keep-alive-requests={diag_keepalive} "
+            "(temporary isolated diagnostic only; unset P0V_DIAG_TOMCAT_MAX_KEEP_ALIVE afterwards)",
+            flush=True,
+        )
     print(f"[app] {version} pid={pid} consumers={q.get('consumers')}", flush=True)
     return meta
 
@@ -672,7 +701,18 @@ def merge_hist(parts):
     return sorted(acc.items())
 
 
-def run_load(concurrency: int, amount: int, users: str, by_duration: bool, tag: str) -> dict:
+def is_error_cat(cat: str) -> bool:
+    return cat == "error" or cat.startswith("err_") or cat.startswith("http_")
+
+
+def run_load(
+    concurrency: int,
+    amount: int,
+    users: str,
+    by_duration: bool,
+    tag: str,
+    ignore_conn_close: bool = False,
+) -> dict:
     if concurrency <= 64:
         parts = [concurrency]
     else:
@@ -702,6 +742,8 @@ def run_load(concurrency: int, amount: int, users: str, by_duration: bool, tag: 
         ]
         if by_duration:
             cmd.append("--duration")
+        if ignore_conn_close:
+            cmd.append("--ignore-conn-close")
         procs.append(subprocess.Popen(
             cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             encoding="utf-8", errors="replace",
@@ -726,18 +768,29 @@ def run_load(concurrency: int, amount: int, users: str, by_duration: bool, tag: 
     for rep in reports:
         for k, v in rep["cats"].items():
             cats[k] = cats.get(k, 0) + v
+    error_breakdown = {k: v for k, v in sorted(cats.items()) if is_error_cat(k)}
+    error_total = sum(error_breakdown.values())
+    keepalive_reconnects = sum(int(r.get("keepalive_reconnects", 0)) for r in reports)
+    respect_conn_close = all(bool(r.get("respect_conn_close", True)) for r in reports)
     elapsed = max(r["elapsed"] for r in reports)
-    ttfb = merge_hist(r["by_cat"].get("success", {}).get("hist", {}).get("ttfb", []) for r in reports)
-    client = merge_hist(r["by_cat"].get("success", {}).get("hist", {}).get("client_delay", []) for r in reports)
+    resp = merge_hist(
+        (
+            r["by_cat"].get("success", {}).get("hist", {}).get("resp")
+            or r["by_cat"].get("success", {}).get("hist", {}).get("ttfb", [])
+        )
+        for r in reports
+    )
     return {
         "cats": cats,
+        "error_breakdown": error_breakdown,
+        "error_total": error_total,
+        "keepalive_reconnects": keepalive_reconnects,
+        "respect_conn_close": respect_conn_close,
         "elapsed": elapsed,
         "ids": ids,
         "uncertain": uncertain,
-        "ttfb_p50": hist_pct(ttfb, 50),
-        "ttfb_p99": hist_pct(ttfb, 99),
-        "client_delay_p50": hist_pct(client, 50),
-        "client_delay_p99": hist_pct(client, 99),
+        "resp_p50": hist_pct(resp, 50),
+        "resp_p99": hist_pct(resp, 99),
         "procs": len(procs),
     }
 
@@ -840,9 +893,19 @@ def sample_stats() -> list[str]:
     return [ln for ln in proc.stdout.splitlines() if ln.startswith("ve-p0v-")]
 
 
-def drain(cap=DRAIN_CAP) -> tuple[float, bool]:
+def drain(initial_orders: int | None = None, cap=DRAIN_CAP) -> tuple[float, float, bool]:
+    """Wait until MQ is idle and persisted order count is stable for 3 polls.
+
+    Returns (drain_sec, verify_sec, capped):
+    - drain_sec: time from stop-load until the last new order persisted
+      (0.0 when no new orders arrive after stop-load and the queue is already idle).
+    - verify_sec: total wall time spent polling until 3 consecutive idle checks.
+    """
     start = time.time()
-    last, stable, last_change = -1, 0, start
+    last = initial_orders if initial_orders is not None else -1
+    stable = 0
+    last_change = start
+    had_new_orders = False
     while time.time() - start < cap:
         q = queue_state()
         cnt = sql_int("SELECT COUNT(*) FROM tb_voucher_order")
@@ -850,16 +913,29 @@ def drain(cap=DRAIN_CAP) -> tuple[float, bool]:
         if cnt == last and idle:
             stable += 1
             if stable >= 3:
-                return max(last_change - start, 0.0), False
+                verify_sec = max(time.time() - start, 0.0)
+                drain_sec = max(last_change - start, 0.0) if had_new_orders else 0.0
+                return drain_sec, verify_sec, False
         else:
             if cnt != last:
+                if last != -1:
+                    had_new_orders = True
                 last_change = time.time()
             stable, last = 0, cnt
         time.sleep(1)
-    return time.time() - start, True
+    elapsed = time.time() - start
+    return elapsed, elapsed, True
 
 
-def measure(version: str, scenario: str, conc: int, seconds: int, stock: int, tag: str) -> dict:
+def measure(
+    version: str,
+    scenario: str,
+    conc: int,
+    seconds: int,
+    stock: int,
+    tag: str,
+    ignore_conn_close: bool = False,
+) -> dict:
     users = "unique" if scenario == "unique" else "same-bucket"
     reset_state(stock, bucket_plan(scenario, stock))
     series = []
@@ -882,10 +958,10 @@ def measure(version: str, scenario: str, conc: int, seconds: int, stock: int, ta
     PROBE["n"] = 0
     PROBE["on"] = True
     t0 = time.time()
-    load = run_load(conc, seconds, users, True, tag)
+    load = run_load(conc, seconds, users, True, tag, ignore_conn_close=ignore_conn_close)
     inject = time.time() - t0
     orders_mid = sql_int("SELECT COUNT(*) FROM tb_voucher_order")
-    drain_sec, capped = drain()
+    drain_sec, drain_verify_sec, capped = drain(initial_orders=orders_mid)
     PROBE["on"] = False
     stop.set()
     after = status_map()
@@ -893,7 +969,11 @@ def measure(version: str, scenario: str, conc: int, seconds: int, stock: int, ta
     cpu1 = cgroup_cpu()
     recon = reconcile(stock, load["ids"], load["uncertain"])
     orders = recon["orders"]
-    total_time = inject + drain_sec
+    drain_orders = max(orders - orders_mid, 0)
+    end_to_end_sec = inject + drain_sec
+    end_to_end_with_verify_sec = inject + drain_verify_sec
+    total_requests = sum(load["cats"].values())
+    error_total = load["error_total"]
     commits = after["Com_commit"] - before["Com_commit"]
     probe = PROBE["n"]
     report = {
@@ -902,19 +982,37 @@ def measure(version: str, scenario: str, conc: int, seconds: int, stock: int, ta
         "concurrency": conc,
         "seconds": seconds,
         "stock": stock,
+        "respect_conn_close": load["respect_conn_close"],
+        "keepalive_reconnects": load["keepalive_reconnects"],
+        "diag_tomcat_max_keep_alive": diag_tomcat_max_keep_alive(),
         "inject_sec": round(inject, 2),
         "drain_sec": round(drain_sec, 2),
+        "drain_verify_sec": round(drain_verify_sec, 2),
+        "end_to_end_sec": round(end_to_end_sec, 2),
+        "end_to_end_with_verify_sec": round(end_to_end_with_verify_sec, 2),
         "drain_capped": capped or drain_sec > SLOW_DRAIN_SEC,
+        "total_requests": total_requests,
         "http_cats": load["cats"],
+        "error_total": error_total,
+        "error_rate": round(error_total / total_requests, 6) if total_requests else 0.0,
+        "error_breakdown": load["error_breakdown"],
         "entry_success_qps": round(load["cats"].get("success", 0) / inject, 2) if inject else 0,
         "orders_at_inject_end": orders_mid,
         "orders_persisted": orders,
-        "persisted_tps": round(orders / total_time, 2) if total_time else 0,
-        "drain_only_tps": round(max(orders - orders_mid, 0) / drain_sec, 2) if drain_sec else 0,
-        "ttfb_p50_ms": load["ttfb_p50"],
-        "ttfb_p99_ms": load["ttfb_p99"],
-        "client_delay_p50_ms": load["client_delay_p50"],
-        "client_delay_p99_ms": load["client_delay_p99"],
+        "drain_orders": drain_orders,
+        "persisted_tps": round(orders / end_to_end_sec, 2) if end_to_end_sec else 0,
+        "persisted_tps_including_verify": round(orders / end_to_end_with_verify_sec, 2) if end_to_end_with_verify_sec else 0,
+        "drain_only_tps": round(drain_orders / drain_sec, 2) if (drain_orders > 0 and drain_sec > 0) else None,
+        "latency_metric": "full_response_ms",
+        "resp_p50_ms": load["resp_p50"],
+        "resp_p99_ms": load["resp_p99"],
+        "denominators": {
+            "entry_success_qps": "http_cats.success / inject_sec",
+            "persisted_tps": "orders_persisted / (inject_sec + drain_sec)",
+            "persisted_tps_including_verify": "orders_persisted / (inject_sec + drain_verify_sec)",
+            "drain_only_tps": "drain_orders / drain_sec (null when drain_orders == 0)",
+            "error_rate": "error_total / total_requests",
+        },
         "client_procs": load["procs"],
         "mq_ready_max": max((p.get("ready", 0) for p in series), default=0),
         "mq_unacked_max": max((p.get("unacked", 0) for p in series), default=0),
@@ -957,11 +1055,45 @@ def smoke(version: str) -> None:
         hold_scene("smoke stock did not cover the window", report)
     write_json(RESULTS / f"smoke-{version}.json", report)
     print(json.dumps({k: report[k] for k in (
-        "version", "entry_success_qps", "persisted_tps", "orders_persisted", "consistency", "ttfb_p99_ms"
+        "version", "entry_success_qps", "persisted_tps", "orders_persisted",
+        "consistency", "resp_p99_ms", "error_total", "keepalive_reconnects",
     )}, ensure_ascii=False), flush=True)
 
 
-def ladder(version: str) -> None:
+def single(
+    version: str,
+    conc: int,
+    reps: int = OFFICIAL_REPS,
+    seconds: int = OFFICIAL_SECONDS,
+    ignore_conn_close: bool = False,
+) -> None:
+    """Run isolated unique normal-order rounds at a single concurrency.
+
+    Never auto-chains into hot-bucket, fallback, or fault injection.
+    """
+    if version not in ("baseline", "p0"):
+        refuse(f"unknown version {version!r}; expected 'baseline' or 'p0'")
+    start_app(version)
+    mode = "ignore-close" if ignore_conn_close else "respect-close"
+    diag_ka = diag_tomcat_max_keep_alive()
+    if diag_ka is not None:
+        mode = f"{mode}-ka{diag_ka}"
+    for rep in range(1, reps + 1):
+        tag = f"{version}-single-{mode}-c{conc}-r{rep}"
+        print(f"[single] {tag}", flush=True)
+        report = measure(
+            version, "unique", conc, seconds, STOCK, tag,
+            ignore_conn_close=ignore_conn_close,
+        )
+        write_json(RESULTS / "single" / version / f"{mode}-c{conc:04d}-r{rep}.json", report)
+        print(json.dumps({k: report[k] for k in (
+            "version", "concurrency", "respect_conn_close", "diag_tomcat_max_keep_alive",
+            "entry_success_qps", "resp_p99_ms", "persisted_tps", "drain_only_tps",
+            "error_total", "error_rate", "error_breakdown", "keepalive_reconnects", "consistency",
+        )}, ensure_ascii=False), flush=True)
+
+
+def ladder(version: str, allow_secondary: bool = False) -> None:
     start_app(version)
     previous = None
     completed = []
@@ -978,7 +1110,7 @@ def ladder(version: str) -> None:
             write_json(RESULTS / "ladder" / version / f"c{conc:04d}-r{rep}.json", report)
             reps.append(report)
             sold += report["http_cats"].get("sold_out", 0)
-            errors += report["http_cats"].get("error", 0) + report["http_cats"].get("unavailable", 0)
+            errors += report["error_total"] + report["http_cats"].get("unavailable", 0)
             if report["drain_capped"]:
                 print("[ladder] drain cap reached; this tier will be the last", flush=True)
                 capped_tier = True
@@ -990,9 +1122,10 @@ def ladder(version: str) -> None:
             best = point
         if capped_tier:
             summarize_partial(version, completed, "drain_cap", conc)
-            run_secondary(version, best["concurrency"])
+            if allow_secondary:
+                run_secondary(version, best["concurrency"])
             return
-        total_req = sum(sum(r["http_cats"].values()) for r in reps)
+        total_req = sum(r["total_requests"] for r in reps)
         if sold:
             summarize_partial(version, completed, "stock_bound", conc)
             return
@@ -1004,11 +1137,12 @@ def ladder(version: str) -> None:
             gain_qps = med_qps / previous["median_entry_qps"] - 1 if previous["median_entry_qps"] else 0
             if gain_tps < 0.05 and gain_qps < 0.05:
                 summarize_partial(version, completed, "saturated", conc)
-                run_secondary(version, best["concurrency"])
+                if allow_secondary:
+                    run_secondary(version, best["concurrency"])
                 return
         previous = point
     summarize_partial(version, completed, "ladder_complete", LADDER[-1])
-    if best:
+    if allow_secondary and best:
         run_secondary(version, best["concurrency"])
 
 
@@ -1322,7 +1456,12 @@ def summary() -> None:
 
 
 def main() -> None:
-    step = sys.argv[1] if len(sys.argv) > 1 else "all"
+    flags = {arg for arg in sys.argv[1:] if arg.startswith("--")}
+    pos = [arg for arg in sys.argv[1:] if not arg.startswith("--")]
+    step = pos[0] if pos else "all"
+    allow_secondary = "--allow-secondary" in flags
+    with_faults = "--with-faults" in flags
+    ignore_conn_close = "--ignore-conn-close" in flags
     if step in ("preflight", "all"):
         preflight()
     if step == "preflight":
@@ -1340,24 +1479,36 @@ def main() -> None:
         smoke("p0")
     if step == "smoke":
         return
+    if step == "single":
+        if len(pos) < 3:
+            refuse("usage: p0v_harness.py single <baseline|p0> <concurrency> [reps] [seconds] [--ignore-conn-close]")
+        if not BOUND:
+            bind_stack()
+        version = pos[1]
+        conc = int(pos[2])
+        reps = int(pos[3]) if len(pos) > 3 else OFFICIAL_REPS
+        seconds = int(pos[4]) if len(pos) > 4 else OFFICIAL_SECONDS
+        single(version, conc, reps=reps, seconds=seconds, ignore_conn_close=ignore_conn_close)
+        summary()
+        return
     if step in ("ladder", "all"):
         if not BOUND:
             bind_stack()
-        which = sys.argv[2] if len(sys.argv) > 2 and step == "ladder" else None
+        which = pos[1] if len(pos) > 1 and step == "ladder" else None
         if which in (None, "baseline"):
-            ladder("baseline")
+            ladder("baseline", allow_secondary=allow_secondary)
         if which in (None, "p0"):
-            ladder("p0")
+            ladder("p0", allow_secondary=allow_secondary)
     if step == "ladder":
         summary()
         return
     if step == "secondary":
         if not BOUND:
             bind_stack()
-        resume_secondary(sys.argv[2], int(sys.argv[3]))
+        resume_secondary(pos[1], int(pos[2]))
         summary()
         return
-    if step in ("faults", "all"):
+    if step == "faults" or (step == "all" and with_faults):
         if not BOUND:
             bind_stack()
         if HOLD.exists():
