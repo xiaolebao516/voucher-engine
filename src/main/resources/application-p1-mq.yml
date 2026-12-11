@@ -1,0 +1,15 @@
+# P1 可选 MQ 通道缓存优化 Profile（--spring.profiles.active=p1-mq）
+#
+# 目标：在不放宽任何 RabbitMQ Publisher Confirm / Returns / Mandatory 可靠性语义的前提下，
+# 扩大 Spring AMQP Channel 缓存池，缓解高并发发布时的通道争用与频繁开关开销。
+# 注意：Confirm 语义变更（如关闭或切换 simple 模式）需经用户明确裁决，本 Profile 严格保持原语义。
+spring:
+  rabbitmq:
+    cache:
+      channel:
+        size: 64
+        checkout-timeout: 5000
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
