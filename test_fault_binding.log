@@ -1,0 +1,34 @@
+REFUSED: p0v_fault_harness.py SHA-256 mismatch: actual=a596164ee1223e44a0392d03fd9ac3ed312b6c6cddff2b2c8306e0c5864ed16f expected=0000000000000000000000000000000000000000000000000000000000000000
+REFUSED: expected stack identity missing container entry for 've-p0vfault-mysql'
+REFUSED: expected stack identity missing container entry for 've-p0vfault-mysql'
+REFUSED: network isolation violation on ve-p0vfault-probe: attached=['ve-p0v2-net'], expected only ['ve-p0vfault-net']
+REFUSED: network isolation violation on ve-p0vfault-probe: attached=['ve-p0vs2re-net'], expected only ['ve-p0vfault-net']
+REFUSED: ve-p0vfault-probe /work mount mismatch: '<local-path>' != '<local-path>'
+REFUSED: ve-p0vfault-redis ID drifted: ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff != 0000000000000000000000000000000000000000000000000000000000000002
+REFUSED: ve-p0vfault-redis label mismatch
+REFUSED: non-isolated volume mounted on ve-p0vfault-redis: 've-p0v2-20261212-redis' -> '/data'
+REFUSED: network isolation violation on ve-p0vfault-redis: attached=['ve-p0vs2re-net'], expected only ['ve-p0vfault-net']
+test_actual_patched_modules_and_identity (test_fault_binding.FaultBindingPatchTest.test_actual_patched_modules_and_identity) ... refusing target ve-p0v2-app:8081
+refusing target ve-p0v2-mysql:8081
+refusing target ve-p0v2-redis:8081
+refusing target ve-p0v2-mq:8081
+refusing target ve-p0vs2re-app:8081
+refusing target ve-p0vs2re-mysql:8081
+refusing target ve-p0vs2re-redis:8081
+refusing target ve-p0vs2re-mq:8081
+refusing target finservice-mysql84:8081
+refusing target 127.0.0.1:8081
+refusing target mysql:8081
+refusing target :8081
+refusing target ve-p0vfault-app:8080
+ok
+test_added_lines_are_exact_rebinding (test_fault_binding.FaultBindingPatchTest.test_added_lines_are_exact_rebinding) ... ok
+test_guards_thresholds_and_normal_stop_are_not_deleted (test_fault_binding.FaultBindingPatchTest.test_guards_thresholds_and_normal_stop_are_not_deleted) ... ok
+test_load_guard_refuses_old_s2re_and_fin_targets (test_fault_binding.FaultBindingPatchTest.test_load_guard_refuses_old_s2re_and_fin_targets) ... ok
+test_new_side_drops_old_and_s2re_stacks (test_fault_binding.FaultBindingPatchTest.test_new_side_drops_old_and_s2re_stacks) ... ok
+test_only_three_reviewed_files (test_fault_binding.FaultBindingPatchTest.test_only_three_reviewed_files) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.036s
+
+OK

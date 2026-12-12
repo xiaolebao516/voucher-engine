@@ -1,0 +1,10 @@
+test_actual_containment (__main__.BindMountIsolationTests.test_actual_containment) ... ok
+test_invalid_or_unverified_paths (__main__.BindMountIsolationTests.test_invalid_or_unverified_paths) ... ok
+test_symlink_containment (__main__.BindMountIsolationTests.test_symlink_containment) ... ok
+test_windows_alias_resolves_actual_file (__main__.BindMountIsolationTests.test_windows_alias_resolves_actual_file) ... ok
+test_windows_mapping (__main__.BindMountIsolationTests.test_windows_mapping) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.006s
+
+OK
