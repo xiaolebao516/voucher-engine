@@ -1,28 +1,36 @@
 #!/usr/bin/env python3
 """Offline verification for p0-fault2-s5-backlog.patch (zero Docker, zero credentials).
 
+MANDATORY ACTUAL-MODULE REGRESSION (no stub fallback):
+- Requires S5B_REVIEW_PATCHED_DIR pointing to a directory containing the actual patched
+  fault2 p0v_fault_harness.py (after p0-fault2-binding.patch + p0-fault-s4a-seed-wait.patch
+  + p0-fault2-s5-backlog.patch) and p0v_harness.py.
+- Optionally checks S5B_EXPECTED_FAULT_HARNESS_SHA256 (64-hex) when supplied so the tested
+  patched copy is pinned to an independently computed digest.
+
 Verifies:
 1. Patch hygiene: touches only p0v_fault_harness.py, strictly additive (0 deleted lines),
-   preserves existing run_s5_restart / S4 / S6 scenarios untouched, uses normal container
-   lifecycle (docker stop / docker start on ve-p0vfault2-app only; no SIGKILL/docker kill/
-   FLUSHDB/queue purge), and contains no legacy-stack or secret literals.
-2. wait_consumers_zero() bounded polling and fail-closed behavior (delayed drop to 0,
+   preserves existing run_s5_restart / S4 / S6 / main() HOLD guards untouched, uses normal
+   container lifecycle (docker stop / docker start on ve-p0vfault2-app only; no SIGKILL /
+   docker kill / FLUSHDB / queue purge), and contains no legacy-stack or secret literals.
+2. Applied-module integration: imports the actual patched p0v_fault_harness.py (never a
+   fallback stub), confirms SCENARIOS registers "s5b-restart-backlog" alongside existing
+   scenarios, and verifies main() refuses an active SCENE_HOLD without any mutation.
+3. wait_consumers_zero() bounded polling and fail-closed behavior (delayed drop to 0,
    immediate 0, negative/inconsistent/nonzero ready or unacked rejection, late-read
    rejection, no new poll after deadline).
-3. run_s5b_restart_backlog() mocked end-to-end paths (PASS, INVALID when consumers!=0,
-   INVALID when backlog not seeded or orders_before_restart!=0, FAIL on post-restart
-   order/stock mismatch).
-
-Set S5B_REVIEW_PATCHED_DIR to a directory containing the patched fault2 p0v_fault_harness.py
-and p0v_harness.py to run directly against the real patched module.
+4. run_s5b_restart_backlog() mocked end-to-end paths on the actual patched module (PASS,
+   INVALID when consumers!=0, INVALID when backlog not seeded or orders_before_restart!=0,
+   FAIL on post-restart order/stock mismatch).
 """
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import importlib.util
 import os
 import sys
-import types
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -51,83 +59,43 @@ def _snap(
     }
 
 
-def _load_s5b_module():
-    patched_dir_env = os.environ.get("S5B_REVIEW_PATCHED_DIR")
-    if patched_dir_env:
-        patched_dir = Path(patched_dir_env)
-        target = patched_dir / "p0v_fault_harness.py"
-        if not target.is_file():
-            raise FileNotFoundError(f"Missing patched p0v_fault_harness.py in {patched_dir}")
-        sys.path.insert(0, str(patched_dir))
-        try:
-            spec = importlib.util.spec_from_file_location("p0v_fault_harness_s5b_actual", target)
-            mod = importlib.util.module_from_spec(spec)
-            assert spec and spec.loader
-            spec.loader.exec_module(mod)
-            return mod
-        finally:
-            if sys.path and sys.path[0] == str(patched_dir):
-                sys.path.pop(0)
+def _require_patched_dir() -> Path:
+    raw = os.environ.get("S5B_REVIEW_PATCHED_DIR", "").strip()
+    if not raw:
+        raise AssertionError(
+            "S5B_REVIEW_PATCHED_DIR must be set to a directory containing the actual "
+            "patched p0v_fault_harness.py and p0v_harness.py (stub fallback is disabled)"
+        )
+    patched_dir = Path(raw).resolve()
+    for required in ("p0v_fault_harness.py", "p0v_harness.py"):
+        if not (patched_dir / required).is_file():
+            raise AssertionError(f"Missing {required} in S5B_REVIEW_PATCHED_DIR={patched_dir}")
+    expected_sha = os.environ.get("S5B_EXPECTED_FAULT_HARNESS_SHA256", "").strip().lower()
+    if expected_sha:
+        actual_sha = hashlib.sha256((patched_dir / "p0v_fault_harness.py").read_bytes()).hexdigest()
+        if actual_sha != expected_sha:
+            raise AssertionError(
+                f"p0v_fault_harness.py SHA-256 mismatch: actual={actual_sha} expected={expected_sha}"
+            )
+    return patched_dir
 
-    # Fallback when S5B_REVIEW_PATCHED_DIR is unset: extract added code from the patch
-    # into a minimal isolated module so offline static checks still execute real functions.
-    added_lines = []
-    for ln in PATCH_FILE.read_text(encoding="utf-8").splitlines():
-        if ln.startswith("+++") or ln.startswith("---") or ln.startswith("@@"):
-            continue
-        if ln.startswith("+"):
-            line = ln[1:]
-            if line.strip() == '"s5b-restart-backlog": run_s5b_restart_backlog,':
-                continue
-            added_lines.append(line)
 
-    stub_h = types.ModuleType("p0v_harness")
-    stub_h.BUCKETS = 16
-    stub_h.EXIT_PASS = 0
-    stub_h.EXIT_HOLD_OR_FAIL = 1
-    stub_h.EXIT_REFUSED = 2
-    stub_h.EXIT_INVALID = 4
-    stub_h.BOUND = {"ve-p0vfault2-app": "a" * 64}
-    stub_h.stop_app = lambda: None
-    stub_h.start_app = lambda _v: {"container_id": "a" * 64}
-    stub_h.assert_world = lambda require_app=False: None
-    stub_h.docker_inspect = lambda _name: None
-    stub_h.mark_scene_mutated = lambda _tag: None
-    stub_h.run = lambda *a, **kw: None
-    stub_h.app_ready = lambda: True
-    stub_h.sql = lambda _q, mutate=False: ""
-    stub_h.sql_int = lambda _q: 0
-    stub_h.redis = lambda *a: "0"
-    stub_h.bucket_plan = lambda _mode, stock: [
-        stock // 16 + (1 if i < stock % 16 else 0) for i in range(16)
-    ]
-    stub_h.bucket_stocks_map = lambda: {}
-
-    def _refuse(msg: str):
-        raise RuntimeError(f"REFUSED: {msg}")
-
-    def _hold(msg: str, _meta=None, exit_code=1):
-        raise RuntimeError(f"HOLD({exit_code}): {msg}")
-
-    stub_h.refuse = _refuse
-    stub_h.hold_scene = _hold
-
-    mod = types.ModuleType("p0v_fault_harness_s5b_extracted")
-    mod.h = stub_h
-    mod.time = __import__("time")
-    mod.Any = object
-    mod.queue_snapshot = lambda: _snap(0)
-    mod.wait_queue_seeded = lambda _q, _n: (_snap(200), True)
-    mod.wait_queues_drained = lambda _t=180: _snap(0, consumers=4)
-    mod.reset_synthetic_voucher = lambda *a, **kw: None
-    mod.publish_mq_messages = lambda _msgs: None
-    mod.check_comp_keys = lambda _p, _a: {"ok": True}
-    mod.fetch_order_ids = lambda: set()
-    mod.fetch_order_user_ids = lambda: set()
-    mod.fetch_redis_set_ints = lambda _k: set()
-
-    exec("\n".join(added_lines), mod.__dict__)
-    return mod
+def _load_actual_s5b_module():
+    patched_dir = _require_patched_dir()
+    target = patched_dir / "p0v_fault_harness.py"
+    sys.path.insert(0, str(patched_dir))
+    saved_h = sys.modules.pop("p0v_harness", None)
+    try:
+        spec = importlib.util.spec_from_file_location("p0v_fault_harness_s5b_actual", target)
+        mod = importlib.util.module_from_spec(spec)
+        assert spec and spec.loader
+        spec.loader.exec_module(mod)
+        return mod
+    finally:
+        if sys.path and sys.path[0] == str(patched_dir):
+            sys.path.pop(0)
+        if saved_h is not None:
+            sys.modules["p0v_harness"] = saved_h
 
 
 class TestS5bRestartBacklog(unittest.TestCase):
@@ -167,8 +135,45 @@ class TestS5bRestartBacklog(unittest.TestCase):
         ):
             self.assertNotIn(forbidden, patch_text)
 
+    def test_actual_module_registration_and_main_refuses_active_hold_without_mutation(self):
+        fh = _load_actual_s5b_module()
+        self.assertIn("s5b-restart-backlog", fh.SCENARIOS)
+        self.assertIs(fh.SCENARIOS["s5b-restart-backlog"], fh.run_s5b_restart_backlog)
+        self.assertIn("s5-restart", fh.SCENARIOS)
+        self.assertIs(fh.SCENARIOS["s5-restart"], fh.run_s5_restart)
+
+        with tempfile.TemporaryDirectory() as td:
+            hold_path = Path(td) / "SCENE_HOLD"
+            hold_content = '{"scenario":"s5-restart","verdict":"INVALID"}\n'
+            hold_path.write_text(hold_content, encoding="utf-8")
+
+            with contextlib.ExitStack() as stack:
+                stack.enter_context(patch.object(fh.h, "HOLD", hold_path))
+                stack.enter_context(patch.object(fh.h, "acquire_exclusive_run_lock"))
+                run_s5b_mock = stack.enter_context(patch.object(fh, "run_s5b_restart_backlog"))
+                stack.enter_context(patch.dict(fh.SCENARIOS, {"s5b-restart-backlog": run_s5b_mock}))
+                reset_mock = stack.enter_context(patch.object(fh, "reset_synthetic_voucher"))
+                pub_mock = stack.enter_context(patch.object(fh, "publish_mq_messages"))
+                h_run_mock = stack.enter_context(patch.object(fh.h, "run"))
+                h_sql_mock = stack.enter_context(patch.object(fh.h, "sql"))
+                h_redis_mock = stack.enter_context(patch.object(fh.h, "redis"))
+                mutate_mock = stack.enter_context(patch.object(fh.h, "mark_scene_mutated"))
+
+                with self.assertRaises(SystemExit) as cm:
+                    fh.main(["p0v_fault_harness.py", "s5b-restart-backlog"])
+
+            self.assertEqual(cm.exception.code, fh.h.EXIT_REFUSED)
+            self.assertEqual(hold_path.read_text(encoding="utf-8"), hold_content)
+            reset_mock.assert_not_called()
+            pub_mock.assert_not_called()
+            h_run_mock.assert_not_called()
+            h_sql_mock.assert_not_called()
+            h_redis_mock.assert_not_called()
+            mutate_mock.assert_not_called()
+            run_s5b_mock.assert_not_called()
+
     def test_wait_consumers_zero_bounds_and_fail_closed(self):
-        fh = _load_s5b_module()
+        fh = _load_actual_s5b_module()
         self.assertEqual(fh.S5B_CONSUMERS_ZERO_WAIT_SEC, 15.0)
         self.assertEqual(fh.S5B_CONSUMERS_ZERO_POLL_INTERVAL_SEC, 0.5)
 
@@ -226,7 +231,7 @@ class TestS5bRestartBacklog(unittest.TestCase):
         self.assertAlmostEqual(sleep_mock.call_args.args[0], 0.2)
 
     def test_run_s5b_restart_backlog_pass_path(self):
-        fh = _load_s5b_module()
+        fh = _load_actual_s5b_module()
         cid = "b" * 64
         seed_oids = list(range(550_001, 550_201))
         seed_uids = list(range(650_000, 650_200))
@@ -293,7 +298,7 @@ class TestS5bRestartBacklog(unittest.TestCase):
         )
 
     def test_run_s5b_invalid_when_stop_consumers_not_zero(self):
-        fh = _load_s5b_module()
+        fh = _load_actual_s5b_module()
         cid = "c" * 64
         inspect_seq = [
             {"Id": cid, "State": {"Status": "running", "StartedAt": "2026-12-12T08:00:00Z"}},
@@ -322,7 +327,7 @@ class TestS5bRestartBacklog(unittest.TestCase):
         self.assertEqual([c.args[0] for c in run_mock.call_args_list], [["docker", "stop", cid]])
 
     def test_run_s5b_invalid_when_backlog_not_seeded(self):
-        fh = _load_s5b_module()
+        fh = _load_actual_s5b_module()
         cid = "d" * 64
         inspect_seq = [
             {"Id": cid, "State": {"Status": "running", "StartedAt": "2026-12-12T08:00:00Z"}},
@@ -352,7 +357,7 @@ class TestS5bRestartBacklog(unittest.TestCase):
         self.assertEqual([c.args[0] for c in run_mock.call_args_list], [["docker", "stop", cid]])
 
     def test_run_s5b_fail_on_stock_or_order_mismatch(self):
-        fh = _load_s5b_module()
+        fh = _load_actual_s5b_module()
         cid = "e" * 64
         seed_oids = list(range(550_001, 550_201))
         seed_uids = list(range(650_000, 650_200))
