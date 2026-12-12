@@ -43,15 +43,19 @@
  * a new management session alone is NOT effective app isolation evidence.
  *
  * out/timing.json after load: {"drain_sec":0,"verify_wait_sec":...,
- * "sql_per_order":..., "transactions_per_order":...,"metrics_evidence":"..."}
+ * "sql_per_order":..., "transactions_per_order":...,"metrics_evidence":"...",
+ * "queue_evidence":"<raw queue snapshots/timestamps reference>",
+ * "queue_samples":[{"elapsed_sec":0,"ready":0,"unacked":0}, ...]}
  * Required only for performance, not for first correctness rounds. Use the exact
  * read-only collection and timing contract in spec/F1_NORMAL_LOCAL_HANDOFF.md.
  * Metrics are app-account Questions and instrumented transaction events per order,
  * including app background work, not exact consumer-only counts.
- * For performance preparation, f1-normal-inputs/acceptance.json must be
- * owner-approved before any timed run, contain correctness_old and
- * correctness_candidate run names, and tps_loss_pct/p95_increase_pct/
- * p99_increase_pct. No default thresholds. Both correctness runs are rechecked.
+ * Measurement-only (owner's 18:29 ruling): stage "performance" collects
+ * data, never grades speed or recommends replacement. Before a timed run,
+ * f1-normal-inputs/measurement.json must contain correctness_old,
+ * correctness_candidate and authorization_reference (actual separate owner
+ * execution authorization, not a placeholder). Both correctness runs are
+ * rechecked, and the exact tested JARs/hardware remain bound. No thresholds.
  *
  * Limits: only single app / four consumers, RR, ordinary unique-user order-only
  * flow. This is fast-path coverage only, not evidence of exercised F1 claim
@@ -195,18 +199,28 @@ function parseSnapshot(db,redis,mq,run){
   return s;
 }
 
-function compareResults(old,neu,tol){
+function compareResults(old,neu){
   need(old.length===3&&neu.length===3,"need three rounds per arm");
-  const a=old[0];const all=[...old,...neu];
-  need(all.every(x=>x.stage==="performance"&&x.config_fingerprint===a.config_fingerprint&&x.effective_isolation==="REPEATABLE-READ"&&x.hardware_fingerprint===a.hardware_fingerprint&&x.verdict==="PASS"),"incomparable or unpassed rounds");
-  need(old.every(x=>x.arm==="old")&&neu.every(x=>x.arm==="candidate")&&new Set(all.map(x=>x.project)).size===6&&new Set(old.map(x=>x.round)).size===3&&new Set(neu.map(x=>x.round)).size===3,"round identity mismatch");
-  for(const k of ["tps_loss_pct","p95_increase_pct","p99_increase_pct"])need(Number.isFinite(tol[k])&&tol[k]>=0&&tol[k]<=100,"missing/invalid pre-agreed threshold: "+k);
+  const a=old[0],all=[...old,...neu];
+  need(all.every(x=>x.stage==="performance"&&x.config_fingerprint===a.config_fingerprint&&x.effective_isolation==="REPEATABLE-READ"&&x.hardware_fingerprint===a.hardware_fingerprint&&x.evidence_status==="COMPLETE"&&x.correctness_verified===true),"incomparable or incomplete evidence");
+  need(old.every(x=>x.arm==="old"&&x.business_sha===PINS.old.sha)&&neu.every(x=>x.arm==="candidate"&&x.business_sha===PINS.candidate.sha)&&new Set(all.map(x=>x.project)).size===6&&new Set(old.map(x=>x.round)).size===3&&new Set(neu.map(x=>x.round)).size===3,"round identity mismatch");
   const median=(xs,key)=>xs.map(x=>x[key]).sort((u,v)=>u-v)[1];
-  const stats={};for(const k of ["persisted_tps","p95_ms","p99_ms"]){need(all.every(x=>Number.isFinite(x[k])&&x[k]>0),"missing performance metric: "+k);const l=median(old,k),r=median(neu,k);stats[k]={old:l,candidate:r,change_pct:100*(r/l-1),old_range:[Math.min(...old.map(x=>x[k])),Math.max(...old.map(x=>x[k]))],candidate_range:[Math.min(...neu.map(x=>x[k])),Math.max(...neu.map(x=>x[k]))]}}
-  for(const k of ["sql_per_order","transactions_per_order"]){need(all.every(x=>Number.isFinite(x[k])&&x[k]>=0),"missing counter: "+k);stats[k]={old:median(old,k),candidate:median(neu,k),delta:median(neu,k)-median(old,k)}}
-  const slower=stats.persisted_tps.change_pct < -tol.tps_loss_pct||stats.p95_ms.change_pct>tol.p95_increase_pct||stats.p99_ms.change_pct>tol.p99_increase_pct;
-  return {verdict:"COMPARABLE",performance:stats,decision:slower?"RETAIN_OLD_PER_USER_RULE_IF_NO_OLD_CORRECTNESS_FAILURE":"OWNER_REVIEW_REQUIRED_NO_AUTOMATIC_REPLACEMENT"};
+  const stats={};
+  for(const k of ["persisted_tps","interface_qps","success_qps","p95_ms","p99_ms","sql_per_order","transactions_per_order","queue_ready_sampled_peak","queue_unacked_sampled_peak","drain_sec"]){
+    need(all.every(x=>Number.isFinite(x[k])&&x[k]>=0),"missing metric: "+k);
+    const l=median(old,k),r=median(neu,k);
+    stats[k]={old_median:l,candidate_median:r,change_pct:l===0?null:100*(r/l-1),old_range:[Math.min(...old.map(x=>x[k])),Math.max(...old.map(x=>x[k]))],candidate_range:[Math.min(...neu.map(x=>x[k])),Math.max(...neu.map(x=>x[k]))]};
+  }
+  return {evidence_status:"COMPARABLE",scope:"normal unique-user c16, measurement only",rounds:{old:old.slice().sort((x,y)=>x.round-y.round),candidate:neu.slice().sort((x,y)=>x.round-y.round)},statistics:stats};
 }
+function queueObservation(timing){
+  const q=timing.queue_samples;
+  need(typeof timing.queue_evidence==="string"&&timing.queue_evidence.trim().length>0&&Array.isArray(q)&&q.length>=2,"missing queue sampling evidence");
+  need(q.every((x,i)=>Number.isFinite(x.elapsed_sec)&&x.elapsed_sec>=0&&(i===0||x.elapsed_sec>q[i-1].elapsed_sec)&&integer(x.ready)&&integer(x.unacked)),"invalid queue observations");
+  need(q[0].ready===0&&q[0].unacked===0&&q.at(-1).ready===0&&q.at(-1).unacked===0,"queue observations lack settled endpoints");
+  return {queue_ready_sampled_peak:Math.max(...q.map(x=>x.ready)),queue_unacked_sampled_peak:Math.max(...q.map(x=>x.unacked)),queue_sample_count:q.length};
+}
+
 const INPUT=path.resolve("f1-normal-inputs"),OUTPUT=path.resolve("f1-normal-local");
 const sha256=b=>crypto.createHash("sha256").update(b).digest("hex");
 const blob=b=>crypto.createHash("sha1").update("blob "+b.length+"\0").update(b).digest("hex");
@@ -236,15 +250,16 @@ function verify(n){
   if(m.stage==="correctness")return {verdict:"PASS",scope:"ordinary unique-user fast-path correctness only; F1 claim branches not established",project:n,arm:m.arm,stage:m.stage,round:m.round,business_sha:m.business_sha,config_fingerprint:m.config_fingerprint,hardware_fingerprint:e.hardware_fingerprint,effective_isolation:e.effective_isolation,orders:result.orders,stock:result.stock};
   const timing=json(path.join(out,"timing.json"));
   need(Number.isFinite(timing.drain_sec)&&timing.drain_sec>=0&&Number.isFinite(timing.verify_wait_sec)&&timing.verify_wait_sec>=0,"missing drain/verification timing");
-  if(m.stage==="performance")need(Number.isFinite(timing.sql_per_order)&&timing.sql_per_order>=0&&Number.isFinite(timing.transactions_per_order)&&timing.transactions_per_order>=0&&typeof timing.metrics_evidence==="string"&&timing.metrics_evidence.length>0,"missing performance counter evidence");
-  return {verdict:"PASS",scope:"ordinary unique-user evidence gate only",project:n,arm:m.arm,stage:m.stage,round:m.round,business_sha:m.business_sha,config_fingerprint:m.config_fingerprint,hardware_fingerprint:e.hardware_fingerprint,effective_isolation:e.effective_isolation,...result,persisted_tps:result.orders/(result.inject_sec+timing.drain_sec),verify_wait_sec:timing.verify_wait_sec,sql_per_order:timing.sql_per_order,transactions_per_order:timing.transactions_per_order,acceptance_sha256:m.acceptance_sha256};
+  need(Number.isFinite(timing.sql_per_order)&&timing.sql_per_order>0&&Number.isFinite(timing.transactions_per_order)&&timing.transactions_per_order>0&&typeof timing.metrics_evidence==="string"&&timing.metrics_evidence.trim().length>0,"missing measurement counter evidence");
+  return {evidence_status:"COMPLETE",correctness_verified:true,scope:"ordinary unique-user measurement only",project:n,arm:m.arm,stage:m.stage,round:m.round,business_sha:m.business_sha,jar_sha256:m.jar_sha256,config_fingerprint:m.config_fingerprint,hardware_fingerprint:e.hardware_fingerprint,effective_isolation:e.effective_isolation,...result,interface_qps:result.success_qps,confirmed_orders:result.orders,uncertain_responses:0,settled_queues:true,inventory_reconciled:true,persisted_tps:result.orders/(result.inject_sec+timing.drain_sec),drain_sec:timing.drain_sec,verify_wait_sec:timing.verify_wait_sec,sql_per_order:timing.sql_per_order,transactions_per_order:timing.transactions_per_order,...queueObservation(timing),measurement_sha256:m.measurement_sha256};
 }
-function approval(){
-  const bytes=fs.readFileSync(path.join(INPUT,"acceptance.json")),a=JSON.parse(bytes.toString("utf8"));
-  for(const k of ["tps_loss_pct","p95_increase_pct","p99_increase_pct"])need(Number.isFinite(a[k])&&a[k]>=0&&a[k]<=100,"threshold not set: "+k);
+function measurementBinding(){
+  const bytes=fs.readFileSync(path.join(INPUT,"measurement.json")),a=JSON.parse(bytes.toString("utf8"));
+  need(typeof a.authorization_reference==="string"&&a.authorization_reference.trim().length>0,"separate execution authorization reference required");
+  need(Object.keys(a).sort().join("|")==="authorization_reference|correctness_candidate|correctness_old","measurement input accepts only authorization and correctness references");
   const o=verify(a.correctness_old),c=verify(a.correctness_candidate);
-  need(o.arm==="old"&&c.arm==="candidate"&&o.stage==="correctness"&&c.stage==="correctness"&&o.hardware_fingerprint===c.hardware_fingerprint&&o.config_fingerprint===c.config_fingerprint,"paired correctness gate not satisfied");
-  return {a,digest:sha256(bytes),hardware:o.hardware_fingerprint};
+  need(o.verdict==="PASS"&&c.verdict==="PASS"&&o.arm==="old"&&c.arm==="candidate"&&o.stage==="correctness"&&c.stage==="correctness"&&o.hardware_fingerprint===c.hardware_fingerprint&&o.config_fingerprint===c.config_fingerprint,"paired correctness gate not satisfied");
+  return {digest:sha256(bytes),hardware:o.hardware_fingerprint,jars:{old:openRun(a.correctness_old).m.jar_sha256,candidate:openRun(a.correctness_candidate).m.jar_sha256}};
 }
 const probeSource=(stage)=>`import os, pathlib, subprocess, sys
 out=pathlib.Path("/out")
@@ -270,9 +285,10 @@ print(json.dumps({"vhost":"f1normal","queues":[{k:r[k] for k in fields} for r in
 `;
 function prepare(arm,stage,round){
   need(Object.hasOwn(PINS,arm)&&["old","candidate"].includes(arm)&&["correctness","performance"].includes(stage)&&integer(round)&&round>=1&&round<=(stage==="correctness"?1:3),"invalid fixed arm/stage/round");
-  const approved=stage==="performance"?approval():null;
+  const approved=stage==="performance"?measurementBinding():null;
   const src=path.join(INPUT,arm),build=json(path.join(src,"build.json")),jar=fs.readFileSync(path.join(src,"app.jar")),init=fs.readFileSync(path.join(src,"init.sql")),client=fs.readFileSync(path.join(INPUT,"load_ids.py"));
   need(build.business_sha===PINS[arm].sha&&build.jar_sha256===sha256(jar),"jar provenance/digest mismatch");
+  if(approved)need(approved.jars[arm]===build.jar_sha256,"measurement JAR differs from accepted correctness JAR");
   need(blob(init)===PINS[arm].schema&&blob(client)===PINS.client.blob,"source blob mismatch");
   const project="ve-f1normal-"+arm+"-"+stage+"-"+round+"-"+crypto.randomBytes(12).toString("hex"),dir=located(project);
   const initText=init.toString("utf8");need(initText.startsWith("USE voucher_engine;"),"unexpected init header");
@@ -293,14 +309,14 @@ function prepare(arm,stage,round){
   write(path.join(dir,".env"),"F1_DB_PASSWORD="+db+"\nF1_ROOT_PASSWORD="+root+"\nF1_MQ_PASSWORD="+mq+"\nF1_AUDIT_PASSWORD="+audit+"\n");
   write(path.join(dir,"compose.json"),compose);
   const fingerprint=configFingerprint(stage);
-  jwrite(path.join(dir,"manifest.json"),{project,arm,stage,round,business_sha:PINS[arm].sha,jar_sha256:build.jar_sha256,config_sha256:sha256(compose),config_fingerprint:fingerprint,files:Object.fromEntries(Object.entries(materials).map(([n,v])=>[n,sha256(v)])),expected_image_ids:PINS.images,acceptance_sha256:approved?.digest??null,expected_hardware:approved?.hardware??null});
+  jwrite(path.join(dir,"manifest.json"),{project,arm,stage,round,business_sha:PINS[arm].sha,jar_sha256:build.jar_sha256,config_sha256:sha256(compose),config_fingerprint:fingerprint,files:Object.fromEntries(Object.entries(materials).map(([n,v])=>[n,sha256(v)])),expected_image_ids:PINS.images,measurement_sha256:approved?.digest??null,expected_hardware:approved?.hardware??null});
   console.log(JSON.stringify({project,stage,arm,prepared:true,execution_authorized:false,required_next:"independent fresh-stack binding and owner authorization; do not commit local materials"}));
 }
 try{
  const [cmd,...args]=process.argv.slice(2);
  if(cmd==="prepare"&&args.length===3)prepare(args[0],args[1],Number(args[2]));
- else if(cmd==="before"&&args.length===1){const {dir,m,e}=openRun(args[0]);if(m.stage==="performance")need(m.expected_hardware===e.hardware_fingerprint&&m.acceptance_sha256===approval().digest,"performance approval or hardware drift");checkSnapshot(snapshot(dir,"before",m),true,m);write(path.join(dir,"out","before.ok"),m.project+"\n");console.log(JSON.stringify({preflight:"EVIDENCE_CHECK_ONLY",project:m.project}));}
+ else if(cmd==="before"&&args.length===1){const {dir,m,e}=openRun(args[0]);if(m.stage==="performance"){const binding=measurementBinding();need(m.expected_hardware===e.hardware_fingerprint&&e.hardware_fingerprint===binding.hardware&&m.measurement_sha256===binding.digest&&m.jar_sha256===binding.jars[m.arm],"measurement authorization/correctness/identity drift");}checkSnapshot(snapshot(dir,"before",m),true,m);write(path.join(dir,"out","before.ok"),m.project+"\n");console.log(JSON.stringify({preflight:"EVIDENCE_CHECK_ONLY",project:m.project}));}
  else if(cmd==="verify"&&args.length===1)console.log(JSON.stringify(verify(args[0]),null,2));
- else if(cmd==="compare"&&args.length===6){const {a,digest,hardware}=approval(),rs=args.map(verify);need(rs.every(r=>r.acceptance_sha256===digest&&r.hardware_fingerprint===hardware),"approval/hardware mismatch");console.log(JSON.stringify(compareResults(rs.slice(0,3),rs.slice(3),a),null,2));}
+ else if(cmd==="compare"&&args.length===6){const {digest,hardware,jars}=measurementBinding(),rs=args.map(verify);need(rs.every(r=>r.measurement_sha256===digest&&r.hardware_fingerprint===hardware&&r.jar_sha256===jars[r.arm]),"measurement binding mismatch");console.log(JSON.stringify(compareResults(rs.slice(0,3),rs.slice(3)),null,2));}
  else throw Error("use prepare, before, verify or compare with fixed documented arguments");
-}catch(e){console.error(JSON.stringify({verdict:"NOT_PASS",reason:e.message}));process.exitCode=2;}
+}catch(e){console.error(JSON.stringify({evidence_status:"INCOMPLETE_OR_INVALID",reason:e.message}));process.exitCode=2;}
