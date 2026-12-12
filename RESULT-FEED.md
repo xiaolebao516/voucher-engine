@@ -11,3 +11,10 @@ Fixed SHA: `a3f5c490ca07b08a5ff4578ffa4336f32a8bcbbf`
 S4-S6 fault rebind review candidate (pending independent GPT review, not executed): [`88ff0fc` checklist](https://github.com/xiaolebao516/voucher-engine/blob/88ff0fc3dcc3ae4239285cbc235d07a6199a6dce/FAULT_REBIND_CHECKLIST.md) | [`p0-fault-binding.patch`](https://github.com/xiaolebao516/voucher-engine/blob/88ff0fc3dcc3ae4239285cbc235d07a6199a6dce/p0-fault-binding.patch) | [`test_fault_binding.py`](https://github.com/xiaolebao516/voucher-engine/blob/88ff0fc3dcc3ae4239285cbc235d07a6199a6dce/test_fault_binding.py)
 
 <!-- DOT-VOUCHER-WAKE-CHECK-20261212: synthetic event check only; not a benchmark result. -->
+
+## S4–S6 independent fault rebind review — static PASS (pending execution gates)
+
+- Candidate: [88ff0fc](https://github.com/xiaolebao516/voucher-engine/commit/88ff0fc3dcc3ae4239285cbc235d07a6199a6dce); reviewed correction: [f6ed03e](https://github.com/xiaolebao516/voucher-engine/commit/f6ed03e0116ea4ce0baf5d4c2e671ab1158a0606), awaiting Neon confirmation. Business SHA remains `a3f5c490ca07b08a5ff4578ffa4336f32a8bcbbf`.
+- Independent static comparison: 44 binding hunks have unique matching contexts; corrected two header offsets only. All three resulting scripts equal the reviewed baselines with exact target substitutions. No old/S2-retest target references remain; existing identity, path, hash, protected-service, queue, HOLD and recovery guards are unchanged.
+- Review corrections: [mandatory actual-module regression](https://github.com/xiaolebao516/voucher-engine/blob/f6ed03e0116ea4ce0baf5d4c2e671ab1158a0606/test_fault_binding.py) including mocked dedicated Redis identity checks; [updated checklist](https://github.com/xiaolebao516/voucher-engine/blob/f6ed03e0116ea4ce0baf5d4c2e671ab1158a0606/FAULT_REBIND_CHECKLIST.md). No business changes.
+- No tests or live operations executed by this reviewer. Before any separately authorized run, mandatory offline regression and independent real new-stack identity, path/hash pin and formal S0 verification must pass. Old scenes and Fin remain untouched. This is not a fault experiment PASS or authorization to start.
