@@ -38,6 +38,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.StringJoiner;
 import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static com.engine.voucher.config.RabbitMqConfig.ORDER_DLQ_ROUTING_KEY;
 import static com.engine.voucher.config.RabbitMqConfig.ORDER_DLX_EXCHANGE;
@@ -64,6 +65,7 @@ public class OrderCreateConsumer {
     private static final String SECKILL_COMP_PREFIX = "seckill:comp:";
     private static final int MAX_DIAG_CAUSES = 5;
     private static final int MAX_DIAG_FRAMES = 8;
+    private static final AtomicBoolean FULL_FALLBACK_DIAG_LOGGED = new AtomicBoolean(false);
     private static final DefaultRedisScript<Long> COMPENSATE_STOCK_SCRIPT =
             LuaScripts.loadLong("lua/seckill_compensate_stock.lua");
 
@@ -153,12 +155,7 @@ public class OrderCreateConsumer {
                 totalCommitted += outcome.committedCount();
                 allDuplicateOrders.addAll(outcome.duplicateOrders());
             } catch (Exception batchEx) {
-                log.warn("批量落库回退至逐单处理，voucherId={}, size={}, bucketCount={}, phase={}, exClass={}, causeChain={}, frames={}, rootFrames={}",
-                        voucherId, group.size(), diag.bucketCount, diag.phase,
-                        batchEx.getClass().getName(),
-                        formatCauseClasses(batchEx),
-                        formatStackFrames(batchEx),
-                        formatRootCauseFrames(batchEx));
+                logBatchFallbackDiag(voucherId, group.size(), diag, batchEx);
                 for (ParsedOrder item : group) {
                     SingleOutcome single = processSingleFallback(item);
                     if (single == SingleOutcome.COMMITTED) {
@@ -439,6 +436,25 @@ public class OrderCreateConsumer {
         } catch (Exception e) {
             log.error("[ALERT][REDIS_COMP_ERROR] 重复下单补偿Redis库存异常，需对账修复，orderId={}, voucherId={}",
                     dup.orderId(), dup.voucherId(), e);
+        }
+    }
+
+    private static void logBatchFallbackDiag(Long voucherId, int groupSize, BatchDiagContext diag, Exception batchEx) {
+        try {
+            String exClass = batchEx.getClass().getName();
+            if (FULL_FALLBACK_DIAG_LOGGED.compareAndSet(false, true)) {
+                log.warn("批量落库回退至逐单处理，voucherId={}, size={}, bucketCount={}, phase={}, exClass={}, causeChain={}, frames={}, rootFrames={}",
+                        voucherId, groupSize, diag.bucketCount, diag.phase,
+                        exClass,
+                        formatCauseClasses(batchEx),
+                        formatStackFrames(batchEx),
+                        formatRootCauseFrames(batchEx));
+            } else {
+                log.warn("批量落库回退至逐单处理，voucherId={}, size={}, bucketCount={}, phase={}, exClass={}",
+                        voucherId, groupSize, diag.bucketCount, diag.phase, exClass);
+            }
+        } catch (Throwable ignored) {
+            // 诊断日志异常与业务回退隔离，确保逐单兜底继续执行
         }
     }
 
