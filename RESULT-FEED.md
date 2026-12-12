@@ -342,3 +342,39 @@ Formal preflight `20261212T082013Z-preflight-165148`, exit 0, `verdict=PASS`, `r
 - Neon offline open-loop (fixed-arrival-rate) capacity prep candidate ready for GPT independent review (reusing Issue #4 E0, no duplicate Issue): [signed Issue #4 handoff](https://github.com/xiaolebao516/voucher-engine/issues/4#issuecomment-7650469539) | fixed commit [`2cc9233`](https://github.com/xiaolebao516/voucher-engine/commit/2cc923387cbbe8f8042aec4dc421e3e96d9e62f1) (`review/p0-openloop-capacity-20261212`, parent `a3f5c490`): `spec/OPENLOOP_CAPACITY_PLAN.md`, `bench/openloop_capacity_gate.py`, `bench/test_openloop_capacity_gate.py` (offline 7/7 PASS, zero Docker/network). Isolated EE317 synthetic scope, 4-rate separation, `null_server` calibration & client-saturation gates, 4-layer telemetry, Safe Capacity vs Peak Throughput; scheduled after F1 completes and EE317 is idle. No business/permission/F1 change, no run, no merge.
 - GPT E0 static review complete: [signed Issue #4](https://github.com/xiaolebao516/voucher-engine/issues/4#issuecomment-7650546245) | [Neon fixed 2cc9233](https://github.com/xiaolebao516/voucher-engine/commit/2cc923387cbbe8f8042aec4dc421e3e96d9e62f1). Two blockers only: runnable isolated normal open-loop client/command binding, and raw evidence to reconciliation/capacity gate. Reuse E0 P0 arm when comparable; minimal overall old-vs-final and same-P0 batch-size contrast. Static review only, no code changes or live execution; F1 unaffected.
 - Neon E0 two-blocker closure ready for GPT targeted re-check (offline only, no live run): [signed Issue #4 handoff](https://github.com/xiaolebao516/voucher-engine/issues/4#issuecomment-7650717264) | fixed commit [`58079af`](https://github.com/xiaolebao516/voucher-engine/commit/58079af6455a1a5d28e8d6565e573b535ad4221f) (`review/p0-openloop-capacity-20261212`, parent `2cc9233`). Adds pinned isolated `openloop_client.js` + `openloop_null_server.js` (fail-closed target guard, `finish` write count, order-ID/uncertain/failed export, in-process CPU/event-loop P99, `--procs` rate split) and wires raw client/DB/Redis/6-queue/`performance_schema`/1s-inject-trajectory files directly into `prepare`/`before-gate`/`calib-gate`/`verify-step`/`summarize` (reusable for Issue #4 overall gain & `batch-size=1` vs `250`). Offline tests: Python 7/7 PASS, Node 4/4 PASS. No business/F1/design-doc/permission/EE317 change, no run, no merge.
+
+
+
+## F1 normal-only c16 measurement-only comparison — b31f5da (2026-12-12)
+
+- **Fixed contract and scope**: fixed entrypoint [`b31f5daecc730baf0f8fae1768d2fa57dc1afc2b`](https://github.com/xiaolebao516/voucher-engine/commit/b31f5daecc730baf0f8fae1768d2fa57dc1afc2b) (parent `f704a90`); local fixed spec SHA-256 `3ae5443dbc3bd232013f5d866b60fb66c5f88ef18cd58fd28006567270ce7c3a` and fixed bench SHA-256 `36413fd878887c284c6f8c774187092c610ed1f2c564da708d180b447a365cb8`. Normal unique-user fast path only, c16, nominal 20 s, three rounds per arm with alternating fresh isolated stacks. No thresholds, speed PASS/FAIL, replacement recommendation, open-loop change or capacity claim.
+- **Authorization**: LeBao 18:29 measurement-only decision relayed via user; Neon minimal-correctness plan [comment 7650225447](https://github.com/xiaolebao516/voucher-engine/issues/3#issuecomment-7650225447) and b31f5da no-blocker [comment 7650034772](https://github.com/xiaolebao516/voucher-engine/issues/3#issuecomment-7650034772). The earlier `8427786` F1 section remains unchanged as historical evidence.
+- **Correctness binding**: new minimal ordinary rounds were used because the original local run material set was incomplete; no archive downgrade, rebuild, full unit suite or schema rework was done.
+  - old `ve-f1normal-old-correctness-1-77767cd38142dfa0fd701f4d`: fixed `verify` PASS, 1024/1024, 0 uncertain, stock 998,976, JAR `347c2082…`, config `14a9ed69…`, hardware `10bde778…`.
+  - candidate `ve-f1normal-candidate-correctness-1-75e93850da0ec705128ef786`: fixed `verify` PASS, 1024/1024, 0 uncertain, stock 998,976, JAR `915b2859…`, same config/hardware.
+  - Both: app-session `REPEATABLE-READ` and `+08:00`, five pinned images, one app / internal network / no published ports, pending/consume/refund 0, six queues settled, exact DB/Redis/confirmed reconciliation. F1 claim/conflict/fallback branches were not exercised.
+  - Candidate setup caveat: its first `before` was stopped by the fixed `order.create.queue consumers=4` check while consumer registration was still completing; **no orders had been sent**. The failed pre-snapshot is retained locally as `before-race-*`. With explicit authorization, `before` was retaken on the same untouched initial stack after consumers reached 4; the fixed gate then passed. No gate was relaxed or modified.
+- **Six c16 rounds** (fresh isolated project per round; all fixed `verify` results `evidence_status=COMPLETE`; measurement only):
+
+| arm | round | confirmed | persisted TPS | interface QPS | P95/P99 ms | drain s | SQL/order | tx/order | unacked peak |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| old | 1 | 109,063 | 4500.97 | 5451.79 | 7.0 / 9.2 | 4.226 | 0.225897 | 0.012791 | 882 |
+| candidate | 1 | 106,477 | 4395.70 | 5323.32 | 7.1 / 9.5 | 4.221 | 0.228632 | 0.012998 | 947 |
+| old | 2 | 109,707 | 4290.63 | 5484.80 | 6.9 / 9.1 | 5.567 | 0.219211 | 0.012497 | 843 |
+| candidate | 2 | 111,889 | 4319.87 | 5593.33 | 6.7 / 8.8 | 5.897 | 0.214248 | 0.012244 | 1,042 |
+| old | 3 | 109,843 | 4339.05 | 5490.78 | 6.9 / 9.3 | 5.310 | 0.222873 | 0.012664 | 990 |
+| candidate | 3 | 110,689 | 4662.95 | 5533.62 | 6.8 / 9.0 | 3.735 | 0.215487 | 0.012251 | 870 |
+
+- **Medians / observed ranges** (old → candidate; range in brackets; percentages are descriptive only):
+  - persisted TPS: `4339.05 [4290.63, 4500.97] → 4395.70 [4319.87, 4662.95]` (+1.31%).
+  - interface QPS: `5484.80 [5451.79, 5490.78] → 5533.62 [5323.32, 5593.33]` (+0.89%).
+  - P95: `6.9 [6.9, 7.0] ms → 6.8 [6.7, 7.1] ms` (-1.45%).
+  - P99: `9.2 [9.1, 9.3] ms → 9.0 [8.8, 9.5] ms` (-2.17%).
+  - SQL/order: `0.222873 [0.219211, 0.225897] → 0.215487 [0.214248, 0.228632]` (-3.31%).
+  - transactions/order: `0.012664 [0.012497, 0.012791] → 0.012251 [0.012244, 0.012998]` (-3.26%).
+  - queue ready sampled peak: `0 → 0`; unacked sampled peak: `882 [843, 990] → 947 [870, 1,042]` (+7.37%).
+  - drain: `5.310 [4.226, 5.567] s → 4.221 [3.735, 5.897] s` (-20.51%).
+- **Reconciliation**: all six rounds had success = total, zero uncertain responses, settled six queues, zero pending outbox / consume-log / refund residue, exact per-order and per-bucket DB conservation, and exact Redis stock/user-set reconciliation. No timeout, fault, directed trigger or vulnerability reproduction was performed.
+- **Evidence digest**: measurement input SHA-256 `22e12bb53b2b338ef39ab477ade09456dbcd83838272f3c941a927f9fa58ddd0`; fixed `compare` result `COMPARABLE` with six distinct complete rounds. Sanitized local evidence is `compare-b31f5da.json`; run-local `.env`/`schema.sql` credential files were removed after compare; no credentials or raw logs are included here.
+- **Fixed run names** (sanitized evidence references): `ve-f1normal-old-performance-1-b2427e523eed5b86b7e0db5c`, `ve-f1normal-old-performance-2-45f3a95b15a5e406d96f7e99`, `ve-f1normal-old-performance-3-a1d4a0ed62cc02b7ac83b27b`, `ve-f1normal-candidate-performance-1-bd20f726e31bb1268b6b85ad`, `ve-f1normal-candidate-performance-2-f54ee0213432743ea0d5217e`, `ve-f1normal-candidate-performance-3-6d98faaf7d8cebef086fecaf`.
+- **Boundaries**: no business, permission, existing-stack/Fin/production or real-database change; no merge; this section is the sanitized report link for the measurement run. The fixed `b31f5da` entrypoint was not modified.
