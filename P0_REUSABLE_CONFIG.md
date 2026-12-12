@@ -48,7 +48,7 @@
 
 ## Redis 与 MQ
 
-Redis 启动为 `appendonly yes`、`maxmemory 256mb`、`maxmemory-policy noeviction`。预检读到 `PONG`、`maxmemory=268435456`、策略 `noeviction`。键数量这次预检文件没有记录，标缺测。
+统一可复用 Redis 基线锁定为：`appendonly yes`、`maxmemory 256mb`（实际生效 `268435456`）、`maxmemory-policy noeviction`，不映射宿主机 `6379` 端口。旧 S0 预检读到 `PONG`、`maxmemory=268435456`、策略 `noeviction`；键数量那次预检文件没有记录，标缺测。S6c 执行前必须将上述三项实际生效值（`CONFIG GET appendonly/maxmemory/maxmemory-policy`）作为强制前置核验门禁。
 
 RabbitMQ 配置文件只有 `loopback_users = none`。队列由该 JAR 的 `RabbitMqConfig` 在本栈 vhost 上声明，不是导入的旧定义。预检看到 6 条持久队列，消息都是 0：
 
@@ -100,3 +100,13 @@ JAR 自带的本机地址和示例口令不是这次通过的配置。实际进�
 本环境文件哈希：harness `d4601d2b6f2a28cbc73afbe45abd54d5e0efa5c0c4210984b910197a493071ac`，故障脚本 `5032c1fdad5aac82dbee18685ff998b7eb78f2b6935a9fc5f7922480d5b02ecf`，`load_ids.py` `7130beb6ba6f70971bb32c72f7501da4d1ddf44fa3d2f4bf1552124ab78c6576`，compose `c249f881e7cf659b0eae7c9e942667f2155909e7fd502a48b937b2339bdfbd8a`，init `6e903e0dfd09de9bb9992531415ae8a3087a4691908d9825adfd555a626dcb24`，JAR 仍是 `6b4eb9230afb5c48919dd4128377391ff4b8c540e3cb890f07f0c74289515cb8`。
 
 S4a 于 `2026-12-12T07:24:16Z` 开始。场景结果另记。全文仍不标已验证，因为复位步骤和场景结果还没补完。
+
+## fault2 Redis 最小修正与 S6c 生效值前置门禁（待复核与 S6c 补跑）
+
+按乐宝裁决，原 `fault2` 候选已提交最小 Redis 配置修正 [`a6ff5c6`](https://github.com/xiaolebao516/voucher-engine/commit/a6ff5c69f2d4e0f98818ee2cb12d2dcac20fa468)（`review/p0v-fault2-binding-20261212`，相对 `d9a8179` 仅改动 `compose.fault2.template.yml`、`test_fault2_binding.py`、`FAULT2_REBIND_CHECKLIST.md`）：
+
+- 固定 `ve-p0vfault2-redis` 启动参数为 `redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy noeviction`，不映射宿主机 `6379` 端口；业务 `a3f5c490`、权限、其他端口、补丁与 `init.fault2.sql` 均不变。
+- 将 Redis 实际生效运行时值（`CONFIG GET appendonly == yes`、`CONFIG GET maxmemory == 268435456`、`CONFIG GET maxmemory-policy == noeviction`）设为 `s6c-redis-outage` 的强制前置核验门禁；任一项不符拒跑。
+- 保留当前 `fault2` 已在跑/已完成的 S4a–S6b 独立结果、不中断在跑场景；待原 GPT 静态复核通过且 S4a–S6b 完成后，仅更新 `compose.yml` 中 `redis` 配置、重跑 `test_fault2_binding.py`、重新采集并钉死新 `compose.yml` SHA-256 与重建后的 `ve-p0vfault2-redis` 容器 ID，并在通过 Redis 生效值门禁与正式只读预检后只补跑同口径 S6c。
+
+全文仍保持**草案**（不标已验证），待 S6c 补跑及复位/重建步骤补齐后再更新。
