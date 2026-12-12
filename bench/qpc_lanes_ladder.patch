@@ -1,0 +1,548 @@
+diff --git a/bench/openloop_capacity_gate.py b/bench/openloop_capacity_gate.py
+--- a/bench/openloop_capacity_gate.py
++++ b/bench/openloop_capacity_gate.py
+@@ -1411,7 +1411,7 @@
+     }
+     if merged.get("clock_basis") == qpc.BASIS:
+         out.update(guest_clock_eligible=False, guest_clock_deviation_ms=merged["guest_clock_deviation_ms"],
+-                   qpc_trace_sha256=sha256_file(calib_dir / "qpc.json"), lanes=128,
++                   qpc_trace_sha256=sha256_file(calib_dir / "qpc.json"), lanes=merged["lanes"],
+                    controller_cpu_pct=merged["controller_cpu_pct"],
+                    delay_basis="scheduled_slot_to_host_write_receipt_upper_bound")
+     if not write:
+@@ -1428,9 +1428,13 @@
+     return out
+ 
+ 
+-def _matching_qpc_calibration(calib, path, manifest):
++def _matching_qpc_calibration(calib, path, manifest, *, expected_procs=None, expected_lanes=None):
+     if calib.get("clock_basis") != qpc.BASIS or calib.get("verdict") != "PASS":
+         return False
++    if expected_procs is not None and calib.get("procs") != expected_procs:
++        return False
++    if expected_lanes is not None and calib.get("lanes") != expected_lanes:
++        return False
+     replayed = run_calib_gate(path.parent, manifest, write=False)
+     return replayed.get("verdict") == "PASS" and all(
+         calib.get(k) == v for k, v in replayed.items() if k != "project"
+@@ -1738,8 +1742,11 @@
+         host_clock = client.get("clock_basis") == qpc.BASIS
+         if host_clock != (calib.get("clock_basis") == qpc.BASIS):
+             missing_reasons.append("calibration/step clock basis mismatch")
+-        elif host_clock and not _matching_qpc_calibration(calib, calib_verdict_path, manifest_path):
+-            missing_reasons.append("fresh matching raw QPC calibration required")
++        elif host_clock and not _matching_qpc_calibration(
++            calib, calib_verdict_path, manifest_path,
++            expected_procs=client["procs"], expected_lanes=client.get("lanes"),
++        ):
++            missing_reasons.append("fresh matching raw QPC calibration (same procs/lanes) required")
+     if client["missing_fields"]:
+         missing_reasons.append(f"missing/invalid client fields: {client['missing_fields']}")
+ 
+@@ -2158,7 +2165,6 @@
+         out["rates"]["written_semantics"] = "host_received_socket_finish_before_qpc_stop_lower_bound"
+         out["rates"]["accepted_semantics"] = "host_received_success_with_id_before_qpc_stop_lower_bound"
+         out["latency_ms"]["timing_basis"] = "host_receipt_upper_bounds_including_pipe"
+-        out["should_stop_ladder"] = True
+     (step_dir / "step_verdict.json").write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
+     return out
+ 
+@@ -2287,7 +2293,10 @@
+         command += ["calib-loadgen", "--mode=null-calib", f"--rate={rate}", f"--duration-sec={duration_sec}",
+                     f"--procs={procs}", f"--lanes={lanes}", f"--out-dir={container_out}"]
+         if windows_qpc:
+-            session = qpc.Session(command, run_dir, calib_dir, "null-calib", manifest["config_fingerprint"])
++            session = qpc.Session(
++                command, run_dir, calib_dir, "null-calib", manifest["config_fingerprint"],
++                rate=rate, duration=duration_sec, procs=procs, lanes=lanes,
++            )
+             session.join()
+             session.save()
+         else:
+@@ -2332,8 +2341,10 @@
+     calib = json.loads(calib_verdict_path.read_text(encoding="utf-8"))
+     if windows_qpc:
+         qpc.require_config("seckill", rate, duration_sec, procs, lanes)
+-        if not _matching_qpc_calibration(calib, calib_verdict_path, manifest_path):
+-            raise RuntimeError("cannot start step without matching raw QPC calibration")
++        if not _matching_qpc_calibration(
++            calib, calib_verdict_path, manifest_path, expected_procs=procs, expected_lanes=lanes
++        ):
++            raise RuntimeError("cannot start step without matching raw QPC calibration (same procs/lanes)")
+     elif calib.get("clock_basis") == qpc.BASIS:
+         raise RuntimeError("cannot use QPC calibration for a guest-clock step")
+     if calib.get("verdict") != "PASS":
+@@ -2483,7 +2494,10 @@
+             f"--calib-verdict={calib_container_path}",
+         ]
+         if windows_qpc:
+-            session = qpc.Session(loadgen_cmd, run_dir, step_dir, "seckill", manifest["config_fingerprint"])
++            session = qpc.Session(
++                loadgen_cmd, run_dir, step_dir, "seckill", manifest["config_fingerprint"],
++                rate=rate, duration=duration_sec, procs=procs, lanes=lanes,
++            )
+             mono_start_s = session.origin / 1e9
+             anchor = session.anchor
+         else:
+@@ -2598,8 +2612,9 @@
+ 
+ def summarize_ladder(step_results: list[dict[str, Any]], manifest: dict[str, Any] | None = None) -> dict[str, Any]:
+     """Summarize ladder results honestly without conflating post-drain avg with sustained capacity."""
+-    if any(r.get("clock_basis") == qpc.BASIS for r in step_results):
+-        raise ValueError("QPC controls are standalone and cannot establish a guest-clock ladder tier")
++    clock_bases = {r.get("clock_basis", "shared_loadgen_hrtime") for r in step_results}
++    if len(clock_bases) > 1:
++        raise ValueError("cannot mix QPC and guest-clock steps in one ladder summary")
+     safe_steps = [r for r in step_results if r.get("verdict") == "SAFE"]
+     valid_steps = [
+         r for r in step_results if r.get("verdict") in ("SAFE", "VALID_ABOVE_CANDIDATE_SLA", "SATURATED")
+@@ -2628,6 +2643,8 @@
+         "consumers": (manifest or first).get("consumers"),
+         "threshold_policy": "candidate_experimental_criteria_not_owner_approved_sla",
+         "sustained_capacity_basis": "in_window_persistence_and_backlog_stability_only_not_post_drain_avg",
++        "clock_basis": qpc.BASIS if clock_bases == {qpc.BASIS} else "shared_loadgen_hrtime",
++        "guest_clock_eligible": False if clock_bases == {qpc.BASIS} else True,
+         "steps_evaluated": len(step_results),
+         "candidate_stable_tier_qps": candidate_stable_qps,
+         "verified_lower_bound_only": hit_client_or_cap,
+@@ -2675,7 +2692,7 @@
+ 
+     p_rc = sub.add_parser("run-calib", help="Run isolated null-server calibration + calib-gate locally")
+     p_rc.add_argument("--windows-qpc", action="store_true",
+-                      help="Standalone Windows control, requires --rate 2000, 15 seconds, 4 x 128")
++                      help="Windows QPC host-timed control (procs=4, rate divisible by 4, lanes in [128, 2048])")
+     p_rc.add_argument("--run-dir", default=".")
+     p_rc.add_argument("--calib-dir", required=True)
+     p_rc.add_argument("--rate", type=int, default=12000)
+@@ -2685,7 +2702,7 @@
+ 
+     p_rs = sub.add_parser("run-step", help="Run one normal-tier step end-to-end on the prepared isolated stack")
+     p_rs.add_argument("--windows-qpc", action="store_true",
+-                      help="Standalone Windows control, requires matching raw QPC calibration, 2k for 30s, 4 x 128")
++                      help="Windows QPC host-timed control (requires matching raw QPC calibration with same procs/lanes)")
+     p_rs.add_argument("--run-dir", default=".")
+     p_rs.add_argument("--step-dir", required=True)
+     p_rs.add_argument("--rate", type=int, required=True)
+diff --git a/bench/openloop_client.js b/bench/openloop_client.js
+--- a/bench/openloop_client.js
++++ b/bench/openloop_client.js
+@@ -650,12 +650,13 @@
+ // QPC control: each host token authorizes one attempt per worker. No
+ // guest timers, retry queue or guessed conversion to Windows time.
+ async function qpcWorker(opts, userBase, agent, oneRequest) {
+-  const { procId, mode, host, port, lanes, durationSec, idsOut, uncertainOut, failedOut } = opts;
++  const { procId, mode, host, port, lanes, rate, procs = 1, durationSec, idsOut, uncertainOut, failedOut } = opts;
+   const confirmed = [], uncertain = [], failed = [], pairs = [];
+   const monitor = monitorEventLoopDelay({ resolution: 1 });
+   monitor.enable();
+   let next = 0, active = 0, peak = 0, start, cpu;
+-  const count = 500 * durationSec;
++  const perRate = rate / procs;
++  const count = Math.round(perRate * durationSec);
+   await new Promise((resolve, reject) => {
+     process.on('message', seq => {
+       if (seq === 'stop') {
+@@ -667,7 +668,7 @@
+       if (seq !== next++ || seq >= count) return reject(Error('bad QPC sequence'));
+       const now = process.hrtime.bigint();
+       if (!seq) { start = now; cpu = process.cpuUsage(); }
+-      if (seq % 500 === 0) pairs.push([seq / 500, Number(now - start) / 1e6, Date.now()]);
++      if (seq % perRate === 0) pairs.push([seq / perRate, Number(now - start) / 1e6, Date.now()]);
+       if (active >= lanes) {
+         process.send([seq, 'drop', null]);
+         return;
+@@ -753,9 +754,11 @@
+ 
+   const qpc = argv.includes('--windows-qpc');
+   const qpcChild = argv.includes('--qpc-child');
+-  if (qpc && (rate !== 2000 || procs !== 4 || lanes !== 128 || !outDir || isChildWorker ||
+-      durationSec !== (mode === 'null-calib' ? 15 : 30) || (qpcChild && !process.send))) {
+-    throw Error('QPC control requires 2k, 4x128, 15s calibration or 30s step');
++  if (qpc && (procs !== 4 || !Number.isInteger(rate) || rate <= 0 || rate % procs !== 0 ||
++      !Number.isInteger(lanes) || lanes < 128 || lanes > 2048 ||
++      !Number.isInteger(durationSec) || durationSec <= 0 || !outDir || isChildWorker ||
++      (qpcChild && !process.send))) {
++    throw Error('QPC requires procs=4, positive integer rate divisible by 4, positive integer durationSec, and lanes in [128, 2048]');
+   }
+ 
+   // Fail-closed prerequisite gate for live seckill runs
+@@ -768,6 +771,9 @@
+     });
+     const calibration = JSON.parse(fs.readFileSync(calibVerdictPath, 'utf8'));
+     if (qpc !== (calibration.clock_basis === 'windows-qpc-v1')) throw Error('clock basis mismatch');
++    if (qpc && (calibration.procs !== procs || calibration.lanes !== lanes)) {
++      throw Error(`QPC calibration procs/lanes mismatch: calib=${calibration.procs}x${calibration.lanes} step=${procs}x${lanes}`);
++    }
+   }
+   if (qpc && !qpcChild) return qpcFleet(argv);
+   let commonStartEpochMs = startEpochArg ? parseInt(startEpochArg, 10) : null;
+@@ -838,6 +844,7 @@
+     host,
+     port,
+     lanes,
++    procs: qpc ? procs : 1,
+     durationSec,
+     rate,
+     procId,
+diff --git a/bench/openloop_qpc.py b/bench/openloop_qpc.py
+--- a/bench/openloop_qpc.py
++++ b/bench/openloop_qpc.py
+@@ -1,4 +1,4 @@
+-"""Independent Windows measurement for the fixed 2k control.
++"""Independent Windows QPC open-loop measurement for parameterized 4-worker runs.
+ 
+ Use run-calib and run-step with --windows-qpc on a fresh prepared stack.
+ QPC determines the schedule, socket-finish and successful-response receipt
+@@ -16,25 +16,46 @@
+ from collections import Counter
+ 
+ BASIS = "windows-qpc-v1"
+-STEP_NS = 2_000_000  # 500 markers/s, one request per worker and marker
+ SECOND = 1_000_000_000
++MIN_LANES = 128
++MAX_LANES = 2048
++FIXED_PROCS = 4
++
++
++def _validate_params(rate, duration, procs, lanes, *, min_lanes=MIN_LANES):
++    if (type(procs) is not int or procs != FIXED_PROCS
++            or type(rate) is not int or rate <= 0 or rate % procs != 0
++            or type(duration) is not int or duration <= 0
++            or type(lanes) is not int or not min_lanes <= lanes <= MAX_LANES):
++        raise ValueError(
++            f"QPC requires procs={FIXED_PROCS}, positive integer rate divisible by {FIXED_PROCS}, "
++            f"positive integer duration_sec, and lanes in [{min_lanes}, {MAX_LANES}]"
++        )
+ 
+ 
+ def require_config(mode, rate, duration, procs, lanes):
+     if sys.platform != "win32" or "QueryPerformanceCounter" not in time.get_clock_info("perf_counter").implementation:
+         raise RuntimeError("Windows QPC required")
+-    if (rate, duration, procs, lanes) != (2000, 15 if mode == "null-calib" else 30, 4, 128):
+-        raise ValueError("QPC control requires 2k, 4x128, 15s calibration or 30s step")
++    if mode not in ("null-calib", "seckill"):
++        raise ValueError(f"unsupported QPC mode: {mode!r}")
++    _validate_params(rate, duration, procs, lanes)
+ 
+ 
+ class Session:
+     """Absolute open-loop schedule. Neither acknowledgements nor audit I/O pace the sender."""
+ 
+-    def __init__(self, command, root, output, mode, fingerprint):
++    def __init__(self, command, root, output, mode, fingerprint, *, rate=2000, duration=None, procs=4, lanes=128):
+         self.output = output
+         self.mode = mode
+         self.fingerprint = fingerprint
+-        self.count = 7500 if mode == "null-calib" else 15000
++        self.duration = duration if duration is not None else (15 if mode == "null-calib" else 30)
++        _validate_params(rate, self.duration, procs, lanes)
++        self.rate = rate
++        self.procs = procs
++        self.lanes = lanes
++        self.per_worker_rate = rate // procs
++        self.count = self.per_worker_rate * self.duration
++        self.end_ns = self.duration * SECOND
+         self.cancelled = threading.Event()
+         self.issued, self.events = [], []
+         self.ready = queue.Queue()
+@@ -66,11 +87,11 @@
+         with self.proc.stdin as pipe:
+             for i in range(self.count):
+                 packet = f"{i}\n".encode()
+-                due = self.origin + i * STEP_NS
++                due = self.origin + (i * SECOND) // self.per_worker_rate
+                 while (left := due - time.perf_counter_ns()) > 0:
+                     time.sleep(left / SECOND)
+                 now = time.perf_counter_ns()
+-                if self.cancelled.is_set() or now >= self.origin + self.count * STEP_NS:
++                if self.cancelled.is_set() or now >= self.origin + self.end_ns:
+                     break
+                 self.issued.append([now - self.origin, time.time_ns() // 1_000_000])
+                 pipe.write(packet)
+@@ -87,19 +108,20 @@
+         self.proc.wait(timeout=30)
+ 
+     def join(self):
+-        self.writer.join(timeout=self.count / 500 + 5)
++        self.writer.join(timeout=self.duration + 5)
+         rc = self.proc.wait(timeout=40)
+         self.reader.join(timeout=5)
+         if rc or len(self.issued) != self.count or self.reader.is_alive() or self.writer.is_alive():
+             raise RuntimeError("incomplete QPC stream")
+-        self.cpu_pct = (time.process_time_ns() - self.cpu_start) * 100 / (self.count * STEP_NS)
++        self.cpu_pct = (time.process_time_ns() - self.cpu_start) * 100 / self.end_ns
+         self.proc.stdout.close()
+-        while (left := self.origin + self.count * STEP_NS - time.perf_counter_ns()) > 0:
++        while (left := self.origin + self.end_ns - time.perf_counter_ns()) > 0:
+             time.sleep(left / SECOND)
+         return self.stamp()
+ 
+     def save(self):
+         trace = dict(mode=self.mode, fingerprint=self.fingerprint, anchor=self.anchor,
++                     rate=self.rate, duration_sec=self.duration, procs=self.procs, lanes=self.lanes,
+                      controller_cpu_pct=self.cpu_pct,
+                      issued=self.issued, events=[[ns - self.origin, wall, *json.loads(line)]
+                                                  for ns, wall, line in self.events])
+@@ -110,8 +132,13 @@
+ def replay(folder, mode, fingerprint):
+     """Derive every window count from QPC receipt time. Reject missing or duplicated evidence."""
+     data = json.loads((folder / "qpc.json").read_text(encoding="utf-8"))
+-    duration = 15 if mode == "null-calib" else 30
+-    count = duration * 500
++    duration = data.get("duration_sec", 15 if mode == "null-calib" else 30)
++    rate = data.get("rate", 2000)
++    procs = data.get("procs", FIXED_PROCS)
++    lanes = data.get("lanes", 128)
++    _validate_params(rate, duration, procs, lanes, min_lanes=1)
++    per_worker_rate = rate // procs
++    count = duration * per_worker_rate
+     end = duration * SECOND
+     anchor = data["anchor"]
+     issued = data["issued"]
+@@ -134,10 +161,11 @@
+     prev = (0, 0)
+     for i, (ns, wall) in enumerate(issued):
+         prev = check_host(ns, wall, prev)
+-        if not i * STEP_NS <= ns < end or ns - i * STEP_NS > 50_000_000:
++        due = (i * SECOND) // per_worker_rate
++        if not due <= ns < end or ns - due > 50_000_000:
+             raise ValueError("early, late or misaligned QPC release")
+ 
+-    writes, completed, confirmed = {}, set(), [set() for _ in range(4)]
++    writes, completed, confirmed = {}, set(), [set() for _ in range(procs)]
+     delays, e2e, resp, accepted_ns = [], [], [], []
+     cats = Counter()
+     uncertain = 0
+@@ -145,15 +173,16 @@
+     prev = (0, 0)
+     for ns, wall, p, i, kind, value in data["events"]:
+         prev = check_host(ns, wall, prev)
+-        if (type(p) is not int or not 0 <= p < 4 or type(i) is not int or not 0 <= i < count
++        if (type(p) is not int or not 0 <= p < procs or type(i) is not int or not 0 <= i < count
+                 or ns < issued[i][0] or (p, i) in completed):
+             raise ValueError("bad worker, slot, chronology or duplicate completion")
+         uid = 50_000_000 + p * 1_000_000_000 + i
++        due = (i * SECOND) // per_worker_rate
+         if kind == "w":
+             if value != uid or (p, i) in writes:
+                 raise ValueError("invalid request finish acknowledgement")
+             writes[p, i] = ns
+-            delays.append(ns - i * STEP_NS)
++            delays.append(ns - due)
+             if ns < end:
+                 series[ns // SECOND]["written_cum"] += 1
+             continue
+@@ -170,7 +199,7 @@
+             if not isinstance(value, str) or not value.isascii() or not value.isdecimal():
+                 raise ValueError("missing accepted order ID")
+             confirmed[p].add(f"{value}\t{uid}")
+-            e2e.append(ns - i * STEP_NS)
++            e2e.append(ns - due)
+             resp.append(ns - issued[i][0])  # upper bound, not guest HTTP duration
+             if ns < end:
+                 series[ns // SECOND]["accepted_cum"] += 1
+@@ -179,13 +208,13 @@
+             uncertain += 1
+         elif kind not in ("sold_out", "duplicate_user", "rate_limited", "unavailable", "biz_rejected"):
+             raise ValueError("unknown response category")
+-    if len(completed) != 4 * count or len(writes) != 4 * count:
++    if len(completed) != procs * count or len(writes) != procs * count:
+         raise ValueError("incomplete QPC writes or responses")
+-    starts = [writes[p, 0] for p in range(4)]
++    starts = [writes[p, 0] for p in range(procs)]
+     # Recheck the transport bound on each worker every second. Actual
+     # writes include IPC and socket delay, so this is a conservative check.
+-    if any(writes[p, i] - i * STEP_NS > 50_000_000
+-           for p in range(4) for i in range(0, count, 500)):
++    if any(writes[p, i] - (i * SECOND) // per_worker_rate > 50_000_000
++           for p in range(procs) for i in range(0, count, per_worker_rate)):
+         raise ValueError("per-second write acknowledgement exceeds 50ms")
+     controller = data["controller_cpu_pct"]
+     if type(controller) not in (float, int) or not math.isfinite(controller) or controller < 0:
+@@ -193,13 +222,13 @@
+     cpu, loop, peak = [controller], [], []
+     guest_drift = 0
+     target = ("cap-openloop-null", 8099) if mode == "null-calib" else ("cap-openloop-app", 8081)
+-    if len(list(folder.glob("client_p*.json"))) != 4:
++    if len(list(folder.glob("client_p*.json"))) != procs:
+         raise ValueError("QPC requires four workers")
+-    for p in range(4):
++    for p in range(procs):
+         report = json.loads((folder / f"client_p{p}.json").read_text(encoding="utf-8"))
+         lines = (folder / f"confirmed_p{p}.txt").read_text(encoding="utf-8").splitlines()
+         if (report["schema_version"] != BASIS or report["mode"] != mode or report["proc_id"] != p
+-                or (report["target_host"], report["target_port"]) != target or report["lanes"] != 128
++                or (report["target_host"], report["target_port"]) != target or report["lanes"] != lanes
+                 or report["accepted_total"] != len(lines) or len(lines) != len(confirmed[p])
+                 or set(lines) != confirmed[p]):
+             raise ValueError("QPC worker or order receipt mismatch")
+@@ -207,7 +236,7 @@
+         loop.append(report["client_event_loop_p99_ms"])
+         peak.append(report["max_in_flight"])
+         if (not all(type(x) in (int, float) and math.isfinite(x) and x >= 0 for x in (cpu[-1], loop[-1]))
+-                or type(peak[-1]) is not int or not 1 <= peak[-1] <= 128):
++                or type(peak[-1]) is not int or not 1 <= peak[-1] <= lanes):
+             raise ValueError("invalid QPC worker telemetry")
+         pairs = report["guest_pairs"]
+         if len(pairs) != duration:
+@@ -232,11 +261,12 @@
+                 window_start_mono_ns=str(origin), actual_finish_offset_us=prev[0] // 1000,
+                 elapsed_with_tail_sec=prev[0] / SECOND, inject_window_sec=duration,
+                 worker_start_skew_ms=(max(starts)-min(starts))/1e6, fleet_window_series=buckets,
+-                procs=4, total_lanes=512, max_in_flight=sum(peak), user_overlaps=[], target_qps=2000,
+-                planned_slots=count*4, unissued_slots=0, written_total=len(writes),
+-                written_in_window=totals["written_cum"], accepted_in_window=totals["accepted_cum"],
+-                completed_total=len(completed), accepted_total=cats["success"], cats=dict(cats),
+-                uncertain_count=uncertain, failed_count=len(completed)-cats["success"]-uncertain,
++                procs=procs, lanes=lanes, total_lanes=procs * lanes, max_in_flight=sum(peak),
++                user_overlaps=[], target_qps=rate, planned_slots=count * procs, unissued_slots=0,
++                written_total=len(writes), written_in_window=totals["written_cum"],
++                accepted_in_window=totals["accepted_cum"], completed_total=len(completed),
++                accepted_total=cats["success"], cats=dict(cats), uncertain_count=uncertain,
++                failed_count=len(completed)-cats["success"]-uncertain,
+                 client_cpu_pct_max=max(cpu), client_event_loop_p99_ms_max=max(loop),
+                 client_delay_p99_ms=pct(delays, 99), slot_to_http_resp_p95_ms=pct(e2e, 95),
+                 slot_to_http_resp_p99_ms=pct(e2e, 99), http_resp_p95_ms=pct(resp, 95), http_resp_p99_ms=pct(resp, 99))
+diff --git a/bench/test_openloop_client.js b/bench/test_openloop_client.js
+--- a/bench/test_openloop_client.js
++++ b/bench/test_openloop_client.js
+@@ -388,8 +388,46 @@
+     [false, true, true, false]);
+ }
+ 
++
++async function testQpcParameterizedRateAndLanes() {
++  const srv = createNullServer();
++  await new Promise(resolve => srv.listen(0, '127.0.0.1', resolve));
++  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qpc-param-'));
++  const events = [];
++  const send = process.send;
++  const listeners = process.listeners('message');
++  try {
++    process.send = msg => {
++      if (msg === 'ready') {
++        process.emit('message', 0);
++        process.emit('message', 1);
++        process.emit('message', 'stop');
++      } else events.push(msg);
++    };
++    const report = await client.runLoad({
++      qpc: true, mode: 'null-calib', host: '127.0.0.1', port: srv.address().port,
++      lanes: 512, procs: 4, durationSec: 0.002, rate: 4000, skipWarmup: true,
++      idsOut: path.join(dir, 'ids'), uncertainOut: path.join(dir, 'unknown'), failedOut: path.join(dir, 'fail'),
++    });
++    assert.strictEqual(report.lanes, 512);
++    assert.strictEqual(report.accepted_total, 2);
++    assert.strictEqual(report.guest_pairs.length, 1);
++    assert.strictEqual(events.filter(e => e[1] === 'w').length, 2);
++    assert.strictEqual(events.filter(e => e[1] === 'success').length, 2);
++  } finally {
++    for (const handler of process.listeners('message')) {
++      if (!listeners.includes(handler)) process.off('message', handler);
++    }
++    if (send) process.send = send;
++    else delete process.send;
++    srv.close();
++    fs.rmSync(dir, { recursive: true, force: true });
++  }
++}
++
+ (async () => {
+   await testQpcSocketReceipts();
++  await testQpcParameterizedRateAndLanes();
+   await testWallStepsWithScriptedRequest();
+   testClockStreamAndWindowEdges();
+   await testTargetGuard();
+@@ -398,7 +436,7 @@
+   await testInProcessNullServerSmoke();
+   await testUncertainAndFailedRecording();
+   await testMonotonicWindowAndClockDriftTelemetry();
+-  console.log('test_openloop_client.js: ALL 9 TESTS PASSED');
++  console.log('test_openloop_client.js: ALL 10 TESTS PASSED');
+ })().catch((err) => {
+   console.error(err);
+   process.exit(1);
+diff --git a/bench/test_openloop_qpc.py b/bench/test_openloop_qpc.py
+--- a/bench/test_openloop_qpc.py
++++ b/bench/test_openloop_qpc.py
+@@ -92,7 +92,10 @@
+             self.assertFalse(gate._matching_qpc_calibration(report, path, manifest))
+             self.assertEqual(gate.run_calib_gate(d, manifest)["verdict"], "FAIL_CALIBRATION")
+             with self.assertRaises(ValueError):
+-                gate.summarize_ladder([{"clock_basis": qpc.BASIS, "verdict": "SAFE"}])
++                gate.summarize_ladder([
++                    {"clock_basis": qpc.BASIS, "verdict": "SAFE"},
++                    {"clock_basis": "shared_loadgen_hrtime", "verdict": "SAFE"},
++                ])
+ 
+     def test_db_completion_uses_receipts_at_that_instant(self):
+         rows = []
+@@ -131,3 +134,68 @@
+             self.assertTrue(gate._check_timeline({**timing, key: value}, client, samples, drains, 4))
+         drains[0]["mq_stamp"]["qpc_ns"] += 1_000_000
+         self.assertTrue(gate._check_timeline(timing, client, samples, drains, 4))
++
++    def test_parameterized_qpc_lanes_and_rational_rate_and_lane_parity(self):
++        with tempfile.TemporaryDirectory() as td:
++            d = Path(td)
++            zero = 1_770_000_000_000
++            rate, duration, procs, lanes = 6000, 2, 4, 512
++            per_worker = rate // procs
++            count = per_worker * duration
++            anchor = dict(origin_ns="9000000000", t_us=-250000, wall_ms=zero - 250, qpc_ns=8750000000)
++            trace = dict(anchor=anchor, issued=[], events=[], controller_cpu_pct=2,
++                         mode="null-calib", fingerprint="test",
++                         rate=rate, duration_sec=duration, procs=procs, lanes=lanes)
++            for p in range(procs):
++                report = dict(schema_version=qpc.BASIS, proc_id=p, mode="null-calib", lanes=lanes,
++                              target_host=gate.PINNED_NULL_HOST, target_port=gate.PINNED_NULL_PORT,
++                              accepted_total=count, max_in_flight=120, client_cpu_pct=18,
++                              client_event_loop_p99_ms=1.5,
++                              guest_pairs=[[i, i * 1000, zero + i * 1000] for i in range(duration)])
++                (d / f"client_p{p}.json").write_text(json.dumps(report))
++                (d / f"confirmed_p{p}.txt").write_text("".join(
++                    f"{p * count + i + 1}\t{50_000_000 + p * 1_000_000_000 + i}\n" for i in range(count)))
++            for i in range(count):
++                due = (i * qpc.SECOND) // per_worker
++                wall = zero + due // 1_000_000
++                trace["issued"].append([due, wall])
++                for p in range(procs):
++                    trace["events"].append([due + 200_000, wall, p, i, "w", 50_000_000 + p * 1_000_000_000 + i])
++                    trace["events"].append([due + 400_000, wall, p, i, "success", [200, str(p * count + i + 1)]])
++            trace["events"].sort()
++            (d / "qpc.json").write_text(json.dumps(trace))
++            manifest = d / "manifest.json"
++            manifest.write_text(json.dumps(dict(config_fingerprint="test", project="test")))
++            report = gate.run_calib_gate(d, manifest)
++            self.assertEqual(report["verdict"], "PASS", report)
++            self.assertEqual(report["target_qps"], 6000)
++            self.assertEqual(report["lanes"], 512)
++            self.assertAlmostEqual(report["lane_utilization"], 480 / 2048, places=4)
++            path = d / "calib_verdict.json"
++            self.assertTrue(gate._matching_qpc_calibration(report, path, manifest, expected_procs=4, expected_lanes=512))
++            self.assertFalse(gate._matching_qpc_calibration(report, path, manifest, expected_procs=4, expected_lanes=128))
++            self.assertFalse(gate._matching_qpc_calibration(report, path, manifest, expected_procs=2, expected_lanes=512))
++
++    def test_homogeneous_qpc_ladder_summary_and_lane_gate_preserved(self):
++        step_2k = {
++            "clock_basis": qpc.BASIS,
++            "verdict": "SAFE",
++            "should_stop_ladder": False,
++            "bottleneck_clue": "NONE",
++            "rates": {"planned_qps": 2000, "accepted_qps": 1999.9, "inject_persisted_tps": 1990.0, "post_drain_avg_tps": 1900.0},
++            "db_efficiency": {"sql_per_order": 0.23, "transactions_per_order": 0.014},
++        }
++        step_4k = {
++            "clock_basis": qpc.BASIS,
++            "verdict": "SATURATED",
++            "should_stop_ladder": True,
++            "bottleneck_clue": "APP_OR_DB_BOUND_CLUE",
++            "rates": {"planned_qps": 4000, "accepted_qps": 3950.0, "inject_persisted_tps": 3100.0, "post_drain_avg_tps": 2800.0},
++            "db_efficiency": {"sql_per_order": 0.25, "transactions_per_order": 0.016},
++        }
++        summary = gate.summarize_ladder([step_2k, step_4k])
++        self.assertEqual(summary["clock_basis"], qpc.BASIS)
++        self.assertFalse(summary["guest_clock_eligible"])
++        self.assertEqual(summary["candidate_stable_tier_qps"], 2000)
++        self.assertEqual(summary["stop_verdict"], "SATURATED")
++        self.assertEqual(gate.MAX_LANE_UTILIZATION, 0.85)
