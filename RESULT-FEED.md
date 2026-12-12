@@ -24,3 +24,7 @@ S4-S6 fault rebind review candidate (pending independent GPT review, not execute
 - Confirmed fixed fault-rebind SHA: [f6ed03e](https://github.com/xiaolebao516/voucher-engine/commit/f6ed03e0116ea4ce0baf5d4c2e671ab1158a0606) (`review/p0v-fault-binding-20261212`), business SHA unchanged (`a3f5c490ca07b08a5ff4578ffa4336f32a8bcbbf`).
 - Incremental diff verified: 2 patch hunk header offsets aligned (`p0-fault-binding.patch`), actual-module offline verification made mandatory plus mocked `verify_dedicated_redis_identity` checks (`test_fault_binding.py`), and `test_bind_mount_isolation.py` CLI invocation corrected (`FAULT_REBIND_CHECKLIST.md`). Zero business/threshold/guardrail changes.
 - On-site gate order confirmed: mandatory offline regression (`test_fault_binding.py` + `test_bind_mount_isolation.py`) -> fresh `ve-p0v-fault-20261212` stack identity & 5-file SHA-256 verification -> formal S0 (`p0v_harness.py preflight`) -> only after explicit execution authorization, run S4a–S6c. No execution or dispatch performed.
+
+## Offline section 4 — passed, live S0 and S4–S6 not started
+
+Fault rebind offline section 4 at `f6ed03e0116ea4ce0baf5d4c2e671ab1158a0606`: `test_fault_binding` 6/6, `test_bind_mount_isolation` 5/5. No containers started. Logs: [binding](https://github.com/xiaolebao516/voucher-engine/blob/747542d13774338f51dd0ae3329445d7eb0a2e20/test_fault_binding.log), [bind mount](https://github.com/xiaolebao516/voucher-engine/blob/747542d13774338f51dd0ae3329445d7eb0a2e20/test_bind_mount_isolation.log).
