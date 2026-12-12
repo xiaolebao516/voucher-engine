@@ -17,11 +17,11 @@ from pathlib import Path
 PATCH = Path(__file__).with_name("p0-fault2-s6a-stdin.patch")
 BASE_HARNESS_SHA256 = "d4601d2b6f2a28cbc73afbe45abd54d5e0efa5c0c4210984b910197a493071ac"
 BASE_FAULT_SHA256 = "a4306e367589068f9147698d659a26595e0f0bb507322144ca334b3e94c57d8c"
-PATCHED_HARNESS_SHA256 = "39520cfdaa91c041a8b52f9de11678d06f9031880013e782932ad18efa3e9bf0"
+PATCHED_HARNESS_SHA256 = "9e006b692ca31d7078ac39052f93403f0d0877cff1b221763240450473e9e46a"
 STATEMENT_SHA256 = "ff679fa58f0079381d2898dd88e0ea82297654c96592cf554c3315c4b6a0b26f"
 WINDOWS_COMMAND_LIMIT = 32767
 SHELL = (
-    'sql=$(cat; printf x); sql=${sql%x}; '
+    'sql=$(cat && printf x) || exit $?; sql=${sql%x}; '
     'exec mysql -u"$1" -p"$2" -N -D "$3" -e "$sql"'
 )
 
@@ -91,6 +91,26 @@ def load_harness(dest: Path):
     return module
 
 
+def _unix_dir(shell: str, path: Path) -> str:
+    proc = subprocess.run(
+        [shell, "-c", 'cd "$1" && pwd', "sh", str(path)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return proc.stdout.strip()
+
+
+def _run_guard(shell: str, env: dict, unix_bin: str, stdin: bytes) -> subprocess.CompletedProcess:
+    script = 'export PATH="$4:$PATH"; ' + SHELL
+    return subprocess.run(
+        [shell, "-c", script, "sh", "user", "pw", "voucher_p0vfault2", unix_bin],
+        input=stdin,
+        capture_output=True,
+        env=env,
+    )
+
+
 def find_sh() -> str:
     for candidate in ("sh", r"C:\Program Files\Git\bin\sh.exe"):
         try:
@@ -118,6 +138,7 @@ class PatchHygieneTest(unittest.TestCase):
         self.assertIn("input_text", added)
         self.assertIn('"-i"', added)
         self.assertIn(SHELL, added)
+        self.assertNotIn("cat;", added)
         self.assertIn('"-e", statement', removed)
         for forbidden in ("GRANT", "FLUSHDB", "docker kill", "SIGKILL", "appendonly", "S6_BATCH_ORDERS", "chunk = 1000"):
             self.assertNotIn(forbidden, added)
@@ -256,6 +277,7 @@ class ActualModuleTest(unittest.TestCase):
         self.assertIsNone(calls[0]["input_text"])
 
     def test_shell_delivers_exact_statement_bytes(self):
+        # Local sh only. This is not Windows text-mode, Docker, or MySQL execution.
         shell = find_sh()
         samples = [
             s6a_first_chunk(),
@@ -265,7 +287,8 @@ class ActualModuleTest(unittest.TestCase):
             "START TRANSACTION;DELETE FROM tb_voucher_stock_bucket WHERE voucher_id=1;COMMIT;",
             "line1\nline2\n",
         ]
-        script = 'sql=$(cat; printf x); sql=${sql%x}; printf %s "$sql"'
+        script = 'sql=$(cat && printf x) || exit $?; sql=${sql%x}; printf %s "$sql"'
+        self.assertIn(script.split("; printf")[0], SHELL)
         for sample in samples:
             proc = subprocess.run(
                 [shell, "-c", script],
@@ -274,6 +297,62 @@ class ActualModuleTest(unittest.TestCase):
                 check=True,
             )
             self.assertEqual(proc.stdout, sample.encode(), len(sample))
+
+    def test_failed_read_exits_before_mysql(self):
+        # Local sh stand-ins only. A failing cat must not reach exec mysql.
+        shell = find_sh()
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            bindir = root / "bin"
+            bindir.mkdir()
+            marker = root / "mysql-invoked"
+            (bindir / "cat").write_bytes(b"#!/bin/sh\nprintf 'partial-bytes\\n'\nexit 41\n")
+            (bindir / "mysql").write_bytes(b"#!/bin/sh\nprintf invoked >\"$MYSQL_MARKER\"\nexit 0\n")
+            subprocess.run(
+                [shell, "-c", 'chmod +x "$1"/cat "$1"/mysql', "sh", str(bindir)],
+                check=True,
+            )
+            unix_bin = _unix_dir(shell, bindir)
+            env = os.environ.copy()
+            env["MYSQL_MARKER"] = _unix_dir(shell, root) + "/mysql-invoked"
+            # Git's sh prepends /usr/bin, so the stand-ins are placed first inside the shell.
+            failed = _run_guard(shell, env, unix_bin, b"should-not-be-used")
+            self.assertEqual(failed.returncode, 41)
+            self.assertFalse(marker.exists())
+            self.assertNotIn(b"invoked", failed.stdout)
+            self.assertNotIn(b"partial-bytes", failed.stdout)
+
+            (bindir / "cat").write_bytes(b"#!/bin/sh\nexit 1\n")
+            empty = _run_guard(shell, env, unix_bin, b"")
+            self.assertEqual(empty.returncode, 1)
+            self.assertFalse(marker.exists())
+
+            okdir = root / "ok"
+            okdir.mkdir()
+            (okdir / "mysql").write_bytes(
+                b"#!/bin/sh\n"
+                b"while [ $# -gt 0 ]; do\n"
+                b"  if [ \"$1\" = \"-e\" ]; then printf %s \"$2\" >\"$MYSQL_MARKER\"; exit 0; fi\n"
+                b"  shift\n"
+                b"done\n"
+                b"exit 2\n"
+            )
+            subprocess.run([shell, "-c", 'chmod +x "$1"/mysql', "sh", str(okdir)], check=True)
+            ok_bin = _unix_dir(shell, okdir)
+            for sample in (
+                b"SELECT 1",
+                b"SELECT 1\n",
+                b"ends-with-x",
+                s6a_first_chunk().encode(),
+            ):
+                if marker.exists():
+                    marker.unlink()
+                passed = _run_guard(shell, env, ok_bin, sample)
+                self.assertEqual(passed.returncode, 0, sample[:24])
+                self.assertEqual(
+                    hashlib.sha256(marker.read_bytes()).hexdigest(),
+                    hashlib.sha256(sample).hexdigest(),
+                )
 
     def _install_success(self, stdout="ok\n"):
         calls = []

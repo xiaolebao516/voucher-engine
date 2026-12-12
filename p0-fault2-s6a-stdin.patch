@@ -1,5 +1,5 @@
 diff --git a/p0v_harness.py b/p0v_harness.py
-index 1248b59..7a7847d 100644
+index 1248b59..bd29392 100644
 --- a/p0v_harness.py
 +++ b/p0v_harness.py
 @@ -180,10 +180,10 @@ def mq_auth_header() -> str:
@@ -32,13 +32,14 @@ index 1248b59..7a7847d 100644
      if check and proc.returncode != 0:
          raise RuntimeError(f"docker exec {name} {args} failed\n{proc.stderr}")
      return proc
-@@ -661,15 +664,21 @@ def sql(statement: str, mutate: bool = False) -> str:
+@@ -661,15 +664,22 @@ def sql(statement: str, mutate: bool = False) -> str:
          db = sql("SELECT DATABASE()")
          if sentinel != RUN_ID or db != DB:
              refuse(f"refusing SQL on sentinel={sentinel!r} db={db!r}")
 +    # The statement is delivered unchanged to mysql -e. Stdin keeps it off the
 +    # Windows CreateProcess command line. The trailing x protects every byte,
 +    # including trailing newlines, from POSIX command-substitution stripping.
++    # A failed read must exit before mysql; a later successful printf must not hide it.
      proc = dexec(
          "ve-p0vfault2-mysql",
          [
@@ -47,7 +48,7 @@ index 1248b59..7a7847d 100644
 -            "-p" + env_required("P0V_MYSQL_PASSWORD"),
 -            "-N", "-D", DB, "-e", statement,
 +            "sh", "-c",
-+            'sql=$(cat; printf x); sql=${sql%x}; exec mysql -u"$1" -p"$2" -N -D "$3" -e "$sql"',
++            'sql=$(cat && printf x) || exit $?; sql=${sql%x}; exec mysql -u"$1" -p"$2" -N -D "$3" -e "$sql"',
 +            "sh",
 +            env_required("P0V_MYSQL_USER"),
 +            env_required("P0V_MYSQL_PASSWORD"),
