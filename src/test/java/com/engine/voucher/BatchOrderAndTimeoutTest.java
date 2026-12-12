@@ -1,7 +1,11 @@
 package com.engine.voucher;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import cn.hutool.json.JSONUtil;
 import com.engine.voucher.config.RabbitMqConfig;
+import com.engine.voucher.mq.OrderCreateConsumer;
 import com.engine.voucher.task.OrderTimeoutScanTask;
 import com.engine.voucher.task.RedisRefundRelayTask;
 import org.junit.jupiter.api.AfterEach;
@@ -9,6 +13,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.amqp.core.QueueInformation;
 import org.springframework.amqp.rabbit.core.RabbitAdmin;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -96,24 +101,39 @@ class BatchOrderAndTimeoutTest {
         // 模拟 Redis 已预扣 3 次（含 1 次重复用户下单的异常穿透）
         redis.opsForValue().set("seckill:stock:" + VOUCHER, String.valueOf(STOCK - 3));
 
-        // 1. 合法新单（userId=8000 首选空桶 0，触发回退分配）
-        sendCreate(8800000101L, 8000L);
-        // 2. 合法新单（userId=8004 首选空桶 0）
-        sendCreate(8800000102L, 8004L);
-        // 3. 与 8800000101 相同 orderId 的重投消息（应幂等跳过，不补偿 Redis）
-        sendCreate(8800000101L, 8000L);
-        // 4. 与 userId=8000 相同用户、不同 orderId 的重复下单（应触发 uk_user_voucher 并补偿 Redis +1）
-        sendCreate(8800000103L, 8000L);
+        Logger consumerLogger = (Logger) LoggerFactory.getLogger(OrderCreateConsumer.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        consumerLogger.addAppender(appender);
+        try {
+            // 1. 合法新单（userId=8000 首选空桶 0，触发回退分配）
+            sendCreate(8800000101L, 8000L);
+            // 2. 合法新单（userId=8004 首选空桶 0）
+            sendCreate(8800000102L, 8004L);
+            // 3. 与 8800000101 相同 orderId 的重投消息（应幂等跳过，不补偿 Redis）
+            sendCreate(8800000101L, 8000L);
+            // 4. 与 userId=8000 相同用户、不同 orderId 的重复下单（应触发 uk_user_voucher 并补偿 Redis +1）
+            sendCreate(8800000103L, 8000L);
 
-        waitQueueDrained(20);
-        sleep(600);
+            waitQueueDrained(20);
+            sleep(600);
 
-        Integer orderCount = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM tb_voucher_order WHERE voucher_id=?", Integer.class, VOUCHER);
-        Assertions.assertEquals(2, orderCount, "只应落库 2 笔不重复用户的有效订单");
-        Assertions.assertEquals(STOCK - 2, dbStock(), "DB 总库存应精确扣减 2");
-        Assertions.assertEquals(String.valueOf(STOCK - 2), redis.opsForValue().get("seckill:stock:" + VOUCHER),
-                "重复用户下单应补偿 1 张 Redis 库存，重投消息不得误补偿");
+            Integer orderCount = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM tb_voucher_order WHERE voucher_id=?", Integer.class, VOUCHER);
+            Assertions.assertEquals(2, orderCount, "只应落库 2 笔不重复用户的有效订单");
+            Assertions.assertEquals(STOCK - 2, dbStock(), "DB 总库存应精确扣减 2");
+            Assertions.assertEquals(String.valueOf(STOCK - 2), redis.opsForValue().get("seckill:stock:" + VOUCHER),
+                    "重复用户下单应补偿 1 张 Redis 库存，重投消息不得误补偿");
+            long singleFallbackLogs = appender.list.stream()
+                    .map(ILoggingEvent::getFormattedMessage)
+                    .filter(msg -> msg != null && msg.contains("批量落库回退至逐单处理"))
+                    .count();
+            Assertions.assertEquals(0L, singleFallbackLogs,
+                    "首选桶为空且其余桶有库存时应走批量换桶提交，不得回退至逐单处理");
+        } finally {
+            consumerLogger.detachAppender(appender);
+            appender.stop();
+        }
     }
 
     @Test

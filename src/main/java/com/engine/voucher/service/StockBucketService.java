@@ -73,8 +73,9 @@ public class StockBucketService {
         if (bucketDeltas == null || bucketDeltas.isEmpty()) {
             return;
         }
-        if (bucketDeltas.containsKey(null)) {
-            int delta = bucketDeltas.get(null);
+        Map.Entry<Integer, Integer> legacyEntry = findNullKeyEntry(bucketDeltas);
+        if (legacyEntry != null) {
+            int delta = legacyEntry.getValue();
             if (delta > 0 && voucherMapper.deductStockByDelta(voucherId, delta) == 0) {
                 throw new StockExhaustedException();
             }
@@ -110,8 +111,9 @@ public class StockBucketService {
         if (bucketDeltas == null || bucketDeltas.isEmpty()) {
             return;
         }
-        if (bucketDeltas.containsKey(null)) {
-            int delta = bucketDeltas.get(null);
+        Map.Entry<Integer, Integer> legacyEntry = findNullKeyEntry(bucketDeltas);
+        if (legacyEntry != null) {
+            int delta = legacyEntry.getValue();
             if (delta > 0) {
                 int rows = voucherMapper.refundStockByDelta(voucherId, delta);
                 if (rows != 1) {
@@ -131,6 +133,15 @@ public class StockBucketService {
                 throw new IllegalStateException("订单对应的库存桶不存在: " + voucherId + "/" + entry.getKey());
             }
         }
+    }
+
+    private static Map.Entry<Integer, Integer> findNullKeyEntry(Map<Integer, Integer> bucketDeltas) {
+        for (Map.Entry<Integer, Integer> entry : bucketDeltas.entrySet()) {
+            if (entry.getKey() == null) {
+                return entry;
+            }
+        }
+        return null;
     }
 
     // 详情及预热使用真实库存总和；禁止逐单更新 tb_voucher.stock 造成新热点。
