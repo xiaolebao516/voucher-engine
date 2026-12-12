@@ -1,0 +1,50 @@
+--- a/p0v_fault_harness.py
++++ b/p0v_fault_harness.py
+@@ -32,5 +32,7 @@
+ 
+ S4_INITIAL_STOCK = 1000
+ S4_BUCKETS = 16
++S4A_SEED_WAIT_SEC = 15.0
++S4A_SEED_POLL_INTERVAL_SEC = 0.5
+ S6_BATCH_ORDERS = 10_000
+ S6_PER_BUCKET = S6_BATCH_ORDERS // h.BUCKETS  # 625
+@@ -124,6 +126,28 @@
+     if not ok:
+         h.hold_scene("fault queue state changed after drain", {"issues": issues, "queues": snap})
+     return snap
++
++
++def wait_queue_seeded(
++    queue_name: str,
++    expected_ready: int,
++    *,
++    timeout_sec: float = S4A_SEED_WAIT_SEC,
++    poll_interval: float = S4A_SEED_POLL_INTERVAL_SEC,
++) -> dict[str, dict[str, Any]]:
++    """Poll briefly for RabbitMQ management queue-depth stats after publish while consumers==0."""
++    deadline = time.monotonic() + timeout_sec
++    snap = queue_snapshot()
++    while True:
++        oc = snap[queue_name]
++        if oc["consumers"] != 0 or oc["unacked"] != 0 or oc["ready"] > expected_ready:
++            return snap
++        if oc["ready"] == expected_ready:
++            return snap
++        if time.monotonic() >= deadline:
++            return snap
++        time.sleep(poll_interval)
++        snap = queue_snapshot()
+ 
+ 
+ def fetch_order_ids() -> set[int]:
+@@ -215,8 +239,8 @@
+     h.redis("SADD", "seckill:order:1", *[str(u) for u in sorted(expected_users)])
+     publish_mq_messages(msgs)
+-    pre_snap = queue_snapshot()
++    pre_snap = wait_queue_seeded("order.create.queue", len(msgs))
+     oc = pre_snap["order.create.queue"]
+-    if oc["ready"] != 200 or oc["consumers"] != 0:
++    if oc["ready"] != len(msgs) or oc["unacked"] != 0 or oc["consumers"] != 0:
+         return h.EXIT_INVALID, {"scenario": "s4a-intrabatch", "verdict": "INVALID", "pre_snap": pre_snap}, None
+ 
+     t_start_iso = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
