@@ -28,3 +28,7 @@ S4-S6 fault rebind review candidate (pending independent GPT review, not execute
 ## Offline section 4 — passed, live S0 and S4–S6 not started
 
 Fault rebind offline section 4 at `f6ed03e0116ea4ce0baf5d4c2e671ab1158a0606`: `test_fault_binding` 6/6, `test_bind_mount_isolation` 5/5. No containers started. Logs: [binding](https://github.com/xiaolebao516/voucher-engine/blob/747542d13774338f51dd0ae3329445d7eb0a2e20/test_fault_binding.log), [bind mount](https://github.com/xiaolebao516/voucher-engine/blob/747542d13774338f51dd0ae3329445d7eb0a2e20/test_bind_mount_isolation.log).
+
+## Fault stack S0 — PASS
+
+Formal preflight on `ve-p0v-fault-20261212` at batch `20261212T061930Z-preflight-172244`: exit 0, `verdict=PASS`. Fixed tree `f6ed03e0116ea4ce0baf5d4c2e671ab1158a0606`, business SHA `a3f5c490ca07b08a5ff4578ffa4336f32a8bcbbf`, JAR `6b4eb9230afb5c48919dd4128377391ff4b8c540e3cb890f07f0c74289515cb8`. Report: [`1c42ea4`](https://github.com/xiaolebao516/voucher-engine/blob/1c42ea4bac84bb8ef1b71a6aa67a59b242f8d4cb/REPORT.md). S4a started `2026-12-12T06:20:13Z`.
