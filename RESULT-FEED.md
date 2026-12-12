@@ -32,3 +32,7 @@ Fault rebind offline section 4 at `f6ed03e0116ea4ce0baf5d4c2e671ab1158a0606`: `t
 ## Fault stack S0 — PASS
 
 Formal preflight on `ve-p0v-fault-20261212` at batch `20261212T061930Z-preflight-172244`: exit 0, `verdict=PASS`. Fixed tree `f6ed03e0116ea4ce0baf5d4c2e671ab1158a0606`, business SHA `a3f5c490ca07b08a5ff4578ffa4336f32a8bcbbf`, JAR `6b4eb9230afb5c48919dd4128377391ff4b8c540e3cb890f07f0c74289515cb8`. Report: [`1c42ea4`](https://github.com/xiaolebao516/voucher-engine/blob/1c42ea4bac84bb8ef1b71a6aa67a59b242f8d4cb/REPORT.md). S4a started `2026-12-12T06:20:13Z`.
+
+## Fault S4a — INVALID, later scenarios not started
+
+`2026-12-12T06:20:13Z`–`2026-12-12T06:23:42Z`, batch `20261212T062013Z-s4a-intrabatch-161596`, exit 4. Immediate create-queue read: ready 0, messages 0, consumers 0, publish 200, deliver and ack absent. App was not started. Recount by `2026-12-12T06:25:44Z`: ready 200, messages 200, publish 200, still no deliver or ack; orders 0. SCENE_HOLD kept. S4b, S5, S6a, S6b, S6c not started. Report: [`a39732d`](https://github.com/xiaolebao516/voucher-engine/blob/a39732d73abd401a04036df9104a22c27dedd091/REPORT.md).
