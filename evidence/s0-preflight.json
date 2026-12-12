@@ -1,0 +1,349 @@
+{
+  "verdict": "PASS",
+  "run_approval": true,
+  "readonly_preflight": true,
+  "batch_id": "20261212T010914Z-preflight-169892",
+  "run_id": "ve-p0v-20261212",
+  "p0_sha": "50c1161a1de792558b82577b7520551d72c91d63",
+  "baseline_sha": null,
+  "runtime_hashes": {
+    "pinned_hashes_enforced": true,
+    "verified_pinned": {
+      "p0v_harness.py": true,
+      "load_ids.py": true,
+      "compose.yml": true,
+      "p0-50c1161.jar": true,
+      "baseline-86dbf35.jar": false
+    },
+    "harness_path": "D:\\wyl\\voucher-engine-p0-verify\\runs\\p0-verify-20261212\\p0v_harness.py",
+    "harness_sha256": "f6a031fb8dc3c2731046b22ff9b930aaf5559482dc6f0a5f2a990a9be833e02b",
+    "load_ids_host_sha256": "eedc6ce4069429afed9ce95059f1ef8b53785c98625ebc9c841de6e6806467a8",
+    "load_ids_probe_sha256": "eedc6ce4069429afed9ce95059f1ef8b53785c98625ebc9c841de6e6806467a8",
+    "load_ids_host_probe_match": true,
+    "compose_yml_present": true,
+    "compose_yml_sha256": "d55a8c2af27ec290c6ab0b3756d5b1a05f161debc7d82c885835d4773716f214",
+    "p0_jar_sha256": "71da9fc50c833e1eea4848c5ab48593aaa9c2a1e4972a94f5e8a59536746fd1c",
+    "baseline_jar_sha256": null
+  },
+  "stack": {
+    "pinned_identity_verified": true,
+    "protected": {
+      "finservice-mysql84": {
+        "id": "4802a63d4c8f1d86e21f43ed70afcbd0633eea0e2b0b7866ffa1e6e18d415be2",
+        "status": "running",
+        "image": "mysql:8.4.13@sha256:32e5836cf9530d670b55a27114f647c7d6bca27efacb87b47f83b41e7362c378",
+        "image_id": "sha256:32e5836cf9530d670b55a27114f647c7d6bca27efacb87b47f83b41e7362c378",
+        "port_verified": "33306"
+      }
+    },
+    "network": {
+      "network_id": "b3078f76b84563dd360b94262b3ea5be3d8926942d223857d9fff15c0562df06",
+      "containers": {
+        "ve-p0v2-mq": "4b4398890eaf",
+        "ve-p0v2-redis": "4f65b67b54ff",
+        "ve-p0v2-mysql": "76bde748551c",
+        "ve-p0v2-probe": "e041a36e7590",
+        "ve-p0v2-app": "e2a8ca16fe8a"
+      }
+    },
+    "bound": {
+      "ve-p0v2-mysql": {
+        "id": "76bde748551c5f6d6a5ba3ee5f20dd6ad273fab246311c60a7c8ec6bc006dccb",
+        "status": "running",
+        "label_p0v_run": "ve-p0v-20261212",
+        "image": {
+          "expected": "mysql:8.0",
+          "expected_image_id": "sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b",
+          "config_image": "mysql:8.0",
+          "image_id": "sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b",
+          "repo_tags": [
+            "mysql:8.0"
+          ],
+          "repo_digests": [
+            "mysql@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b"
+          ]
+        },
+        "networks": [
+          "ve-p0v2-net"
+        ],
+        "network_id": "b3078f76b84563dd360b94262b3ea5be3d8926942d223857d9fff15c0562df06",
+        "ip_address": "172.26.0.3",
+        "volumes": [
+          "ve-p0v2-20261212-mysql"
+        ],
+        "mounts": [
+          {
+            "type": "bind",
+            "name": "",
+            "source": "/run/desktop/mnt/host/d/wyl/voucher-engine-p0-verify/runs/p0-verify-20261212/init.sql",
+            "destination": "/docker-entrypoint-initdb.d/01-init.sql",
+            "rw": false
+          },
+          {
+            "type": "volume",
+            "name": "ve-p0v2-20261212-mysql",
+            "source": "/var/lib/docker/volumes/ve-p0v2-20261212-mysql/_data",
+            "destination": "/var/lib/mysql",
+            "rw": true
+          }
+        ]
+      },
+      "ve-p0v2-redis": {
+        "id": "4f65b67b54ff71de9133b8409eb5c4901b006245f2e9f95f67048f2a2b33c965",
+        "status": "running",
+        "label_p0v_run": "ve-p0v-20261212",
+        "image": {
+          "expected": "redis:7-alpine",
+          "expected_image_id": "sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe",
+          "config_image": "redis:7-alpine",
+          "image_id": "sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe",
+          "repo_tags": [
+            "redis:7-alpine"
+          ],
+          "repo_digests": [
+            "redis@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe"
+          ]
+        },
+        "networks": [
+          "ve-p0v2-net"
+        ],
+        "network_id": "b3078f76b84563dd360b94262b3ea5be3d8926942d223857d9fff15c0562df06",
+        "ip_address": "172.26.0.2",
+        "volumes": [
+          "ve-p0v2-20261212-redis"
+        ],
+        "mounts": [
+          {
+            "type": "volume",
+            "name": "ve-p0v2-20261212-redis",
+            "source": "/var/lib/docker/volumes/ve-p0v2-20261212-redis/_data",
+            "destination": "/data",
+            "rw": true
+          }
+        ]
+      },
+      "ve-p0v2-mq": {
+        "id": "4b4398890eafe867608c1d31436c6f7b11032680117639bd8688f5f55eafa743",
+        "status": "running",
+        "label_p0v_run": "ve-p0v-20261212",
+        "image": {
+          "expected": "rabbitmq:3.13-management-alpine",
+          "expected_image_id": "sha256:606d8c0d6b3c18d1da9afc53bc7cdb2a8d5486df91b5a9830e9e07626c9ae281",
+          "config_image": "rabbitmq:3.13-management-alpine",
+          "image_id": "sha256:606d8c0d6b3c18d1da9afc53bc7cdb2a8d5486df91b5a9830e9e07626c9ae281",
+          "repo_tags": [
+            "rabbitmq:3.13-management-alpine"
+          ],
+          "repo_digests": [
+            "rabbitmq@sha256:606d8c0d6b3c18d1da9afc53bc7cdb2a8d5486df91b5a9830e9e07626c9ae281"
+          ]
+        },
+        "networks": [
+          "ve-p0v2-net"
+        ],
+        "network_id": "b3078f76b84563dd360b94262b3ea5be3d8926942d223857d9fff15c0562df06",
+        "ip_address": "172.26.0.4",
+        "volumes": [
+          "ve-p0v2-20261212-mq"
+        ],
+        "mounts": [
+          {
+            "type": "bind",
+            "name": "",
+            "source": "/run/desktop/mnt/host/d/wyl/voucher-engine-p0-verify/runs/p0-verify-20261212/rabbitmq.conf",
+            "destination": "/etc/rabbitmq/rabbitmq.conf",
+            "rw": false
+          },
+          {
+            "type": "volume",
+            "name": "ve-p0v2-20261212-mq",
+            "source": "/var/lib/docker/volumes/ve-p0v2-20261212-mq/_data",
+            "destination": "/var/lib/rabbitmq",
+            "rw": true
+          }
+        ]
+      },
+      "ve-p0v2-probe": {
+        "id": "e041a36e7590d3919e209ef287610a73e4422b93fbf838db83deeb46060b3467",
+        "status": "running",
+        "label_p0v_run": "ve-p0v-20261212",
+        "image": {
+          "expected": "python:3.12-slim",
+          "expected_image_id": "sha256:2f17fc044b579bab302c2e8054d3a686e2cb9a83de48e70534b94cd8ebbe06a9",
+          "config_image": "python:3.12-slim",
+          "image_id": "sha256:2f17fc044b579bab302c2e8054d3a686e2cb9a83de48e70534b94cd8ebbe06a9",
+          "repo_tags": [
+            "python:3.12-slim"
+          ],
+          "repo_digests": [
+            "python@sha256:2f17fc044b579bab302c2e8054d3a686e2cb9a83de48e70534b94cd8ebbe06a9"
+          ]
+        },
+        "networks": [
+          "ve-p0v2-net"
+        ],
+        "network_id": "b3078f76b84563dd360b94262b3ea5be3d8926942d223857d9fff15c0562df06",
+        "ip_address": "172.26.0.5",
+        "volumes": [],
+        "mounts": [
+          {
+            "type": "bind",
+            "name": "",
+            "source": "D:\\wyl\\voucher-engine-p0-verify\\runs\\p0-verify-20261212",
+            "destination": "/work",
+            "rw": true
+          }
+        ]
+      },
+      "ve-p0v2-app": {
+        "id": "e2a8ca16fe8a557e74c423d8b930bcc055cc24b478dc5fe2e512c7f25b5fffb9",
+        "status": "running",
+        "label_p0v_run": "ve-p0v-20261212",
+        "image": {
+          "expected": "eclipse-temurin:17-jre",
+          "expected_image_id": "sha256:d5ba8a33c5ed157816c148ec3010926438430d197cd435324c9ef17fd86df75f",
+          "config_image": "eclipse-temurin:17-jre",
+          "image_id": "sha256:d5ba8a33c5ed157816c148ec3010926438430d197cd435324c9ef17fd86df75f",
+          "repo_tags": [
+            "eclipse-temurin:17-jre"
+          ],
+          "repo_digests": [
+            "eclipse-temurin@sha256:d5ba8a33c5ed157816c148ec3010926438430d197cd435324c9ef17fd86df75f"
+          ]
+        },
+        "networks": [
+          "ve-p0v2-net"
+        ],
+        "network_id": "b3078f76b84563dd360b94262b3ea5be3d8926942d223857d9fff15c0562df06",
+        "ip_address": "172.26.0.6",
+        "volumes": [],
+        "mounts": [
+          {
+            "type": "bind",
+            "name": "",
+            "source": "D:\\wyl\\voucher-engine-p0-verify\\runs\\p0-verify-20261212\\jars\\p0-50c1161.jar",
+            "destination": "/app/app.jar",
+            "rw": false
+          }
+        ]
+      }
+    }
+  },
+  "durability": {
+    "deadlock_metric": "lock_deadlocks\tenabled\t0",
+    "mysql": {
+      "innodb_buffer_pool_size": "268435456",
+      "innodb_flush_log_at_trx_commit": "1",
+      "sync_binlog": "1"
+    },
+    "redis_ping": "PONG",
+    "redis_maxmemory": "maxmemory\n268435456",
+    "redis_policy": "maxmemory-policy\nnoeviction"
+  },
+  "rabbitmq_version": "3.13.7",
+  "vhost": "p0v2",
+  "queues_preflight": {
+    "order.create.queue": {
+      "error": null,
+      "fields_complete": true,
+      "ready": 0,
+      "unacked": 0,
+      "consumers": 4,
+      "messages": 0,
+      "durable": true,
+      "stats_present": false,
+      "publish": null,
+      "deliver_get": null,
+      "ack": null,
+      "redeliver": null,
+      "redeliver_field_present": false
+    },
+    "order.dlq.queue": {
+      "error": null,
+      "fields_complete": true,
+      "ready": 0,
+      "unacked": 0,
+      "consumers": 1,
+      "messages": 0,
+      "durable": true,
+      "stats_present": false,
+      "publish": null,
+      "deliver_get": null,
+      "ack": null,
+      "redeliver": null,
+      "redeliver_field_present": false
+    },
+    "order.timeout.dlq": {
+      "error": null,
+      "fields_complete": true,
+      "ready": 0,
+      "unacked": 0,
+      "consumers": 1,
+      "messages": 0,
+      "durable": true,
+      "stats_present": false,
+      "publish": null,
+      "deliver_get": null,
+      "ack": null,
+      "redeliver": null,
+      "redeliver_field_present": false
+    },
+    "order.delay.queue": {
+      "error": null,
+      "fields_complete": true,
+      "ready": 0,
+      "unacked": 0,
+      "consumers": 0,
+      "messages": 0,
+      "durable": true,
+      "stats_present": false,
+      "publish": null,
+      "deliver_get": null,
+      "ack": null,
+      "redeliver": null,
+      "redeliver_field_present": false
+    },
+    "order.retry.5s.queue": {
+      "error": null,
+      "fields_complete": true,
+      "ready": 0,
+      "unacked": 0,
+      "consumers": 0,
+      "messages": 0,
+      "durable": true,
+      "stats_present": false,
+      "publish": null,
+      "deliver_get": null,
+      "ack": null,
+      "redeliver": null,
+      "redeliver_field_present": false
+    },
+    "order.retry.30s.queue": {
+      "error": null,
+      "fields_complete": true,
+      "ready": 0,
+      "unacked": 0,
+      "consumers": 0,
+      "messages": 0,
+      "durable": true,
+      "stats_present": false,
+      "publish": null,
+      "deliver_get": null,
+      "ack": null,
+      "redeliver": null,
+      "redeliver_field_present": false
+    }
+  },
+  "db_state_preflight": {
+    "context": "preflight",
+    "pending_outbox_status0": 0,
+    "total_outbox_rows": 0,
+    "order_rows": 0,
+    "consume_log_rows": 0,
+    "active_concurrent_writers": []
+  },
+  "database": "voucher_p0v2",
+  "sentinel": "ve-p0v-20261212",
+  "scene_hold": false,
+  "note": "strictly read-only preflight with pinned stack identity & artifact hashes; no containers started, no queues purged"
+}

@@ -1,0 +1,16 @@
+{
+  "reason": "round failed consistency/gate check",
+  "batch_id": "20261212T013429Z-fallback-p0-c16-165916",
+  "evidence": {
+    "tag": "p0-fallback-respect-close-c16-r1",
+    "failure_reasons": [
+      "confirmed_persisted_failed",
+      "stock_or_redis_db_set_not_conserved",
+      "per_order_bucket_audit_failed",
+      "queues_non_empty=['order.create.queue: ready=61480 unacked=2000 messages=63480']",
+      "drain_capped (drain_sec=607.57s, capped=True)",
+      "fallback_indirect_path_not_batch=exception_single_fallback_detected"
+    ]
+  },
+  "at": 1797040339.3613603
+}

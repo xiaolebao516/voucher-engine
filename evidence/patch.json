@@ -1,0 +1,39 @@
+{
+  "commit": "f3acf48d04fbbfe0e2816a9dd73bc12a4b478ee7",
+  "parent": "99d7c1212bcb73c2e23a9e3a30f438cd708c98e9",
+  "html": "https://github.com/xiaolebao516/voucher-engine/commit/f3acf48d04fbbfe0e2816a9dd73bc12a4b478ee7",
+  "files": {
+    "p0v_harness_docker_desktop_bind_fix.patch": {
+      "blob": "5f1c2c2857d2b8055e3cc78fbb0c12f8a37081be",
+      "bytes": 3509
+    },
+    "test_bind_mount_isolation.py": {
+      "blob": "81312c3e4a51c4542674c316adc27bcce29fc626",
+      "bytes": 4824
+    }
+  },
+  "baseline_harness": {
+    "commit": "3fb571017ba0d43bfe6e54501c6cfd3d5ca4d2d3",
+    "blob": "9ece135b14be8aa33b2e41eb0280e1c8b4ebb067",
+    "sha256": "604b6d728928232e6df9e09b8f28ccef2fc7cdbc8b659edaa5b7f5fbe3cfc00a"
+  },
+  "patched_harness": {
+    "blob": "49fb23c3c5cec72ae33fe4bc36e423d9a3781dd3",
+    "sha256": "f6a031fb8dc3c2731046b22ff9b930aaf5559482dc6f0a5f2a990a9be833e02b"
+  },
+  "regression": {
+    "host": "Windows",
+    "python": "3.11.5 Anaconda",
+    "tests": 5,
+    "result": "OK",
+    "elapsed_sec": 0.006,
+    "names": [
+      "test_actual_containment",
+      "test_invalid_or_unverified_paths",
+      "test_symlink_containment",
+      "test_windows_alias_resolves_actual_file",
+      "test_windows_mapping"
+    ],
+    "fixture": "synthetic temp files only"
+  }
+}
