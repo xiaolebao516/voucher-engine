@@ -279,11 +279,45 @@ class Fault2BindingPatchTest(unittest.TestCase):
             "25683",
             "25723",
             "25733",
-            "MYSQL_USER:",
-            "MYSQL_PASSWORD:",
             ":3306",
         ):
             self.assertNotIn(banned, yml)
+
+        # This fixed template uses block-style YAML mappings. Check mapping
+        # keys, not substrings of values such as ${P0V_MYSQL_PASSWORD:?set ...}.
+        self.assertNotRegex(yml, r"""(?m)^[ \t]+(?:MYSQL_USER|MYSQL_PASSWORD|'MYSQL_USER'|'MYSQL_PASSWORD'|"MYSQL_USER"|"MYSQL_PASSWORD")[ \t]*:""")
+
+        def service_environment(name):
+            service = re.search(rf"(?ms)^  {re.escape(name)}:\n(.*?)(?=^  \S|^\S|\Z)", yml)
+            self.assertIsNotNone(service, name)
+            body = service.group(1)
+            env = re.search(r"(?ms)^    environment:\n(.*?)(?=^    \S|\Z)", body)
+            self.assertIsNotNone(env, name)
+            # Require the reviewed block-mapping shape and exact values;
+            # do not silently ignore malformed, duplicate or additional keys.
+            entries = {}
+            for line in env.group(1).splitlines():
+                match = re.fullmatch(r"      ([A-Z][A-Z0-9_]*): (.+)", line)
+                self.assertIsNotNone(match, f"{name}: unexpected environment mapping")
+                key, value = match.groups()
+                self.assertNotIn(key, entries, f"{name}: duplicate environment key")
+                entries[key] = value
+            return body, entries
+
+        mysql, mysql_env = service_environment("mysql")
+        self.assertEqual(mysql_env, {
+            "TZ": "Asia/Shanghai",
+            "MYSQL_DATABASE": "voucher_p0vfault2",
+            "MYSQL_ROOT_PASSWORD": "${P0V_MYSQL_PASSWORD:?set P0V_MYSQL_PASSWORD}",
+        })
+        self.assertNotRegex(mysql, r"""(?m)^    (?:ports|'ports'|"ports")[ \t]*:""")
+        _, mq_env = service_environment("rabbitmq")
+        self.assertEqual(mq_env, {
+            "TZ": "Asia/Shanghai",
+            "RABBITMQ_DEFAULT_VHOST": "p0vfault2",
+            "RABBITMQ_DEFAULT_USER": "${P0V_RABBIT_USER:?set P0V_RABBIT_USER}",
+            "RABBITMQ_DEFAULT_PASS": "${P0V_RABBIT_PASSWORD:?set P0V_RABBIT_PASSWORD}",
+        })
 
     def test_actual_patched_modules_and_identity(self):
         self.assertTrue(
