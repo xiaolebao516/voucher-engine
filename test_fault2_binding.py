@@ -6,6 +6,7 @@ Requires FAULT2_REVIEW_BASE_DIR and FAULT2_REVIEW_PATCHED_DIR for mandatory actu
 import importlib.util
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -20,6 +21,7 @@ COMPOSE_TEMPLATE = Path(__file__).with_name("compose.fault2.template.yml")
 # on p0v_fault_harness.py).
 BASE_DIR = os.environ.get("FAULT2_REVIEW_BASE_DIR")
 PATCHED_DIR = os.environ.get("FAULT2_REVIEW_PATCHED_DIR")
+SEED_PATCH = os.environ.get("FAULT2_REVIEW_SEED_PATCH")
 
 OLD_SHA = "50c1161a1de792558b82577b7520551d72c91d63"
 NEW_SHA = "a3f5c490ca07b08a5ff4578ffa4336f32a8bcbbf"
@@ -101,6 +103,43 @@ def apply_bindings(text: str) -> str:
     for old, new in REPLACEMENTS:
         text = text.replace(old, new)
     return text
+
+
+def apply_reviewed_seed_patch(source: str, patch_text: str) -> str:
+    """Apply the pinned seed patch in memory with exact line counts and context."""
+    lines = patch_text.splitlines()
+    if lines[:2] != ["--- a/p0v_fault_harness.py", "+++ b/p0v_fault_harness.py"]:
+        raise AssertionError("unexpected seed patch file")
+    result = source.splitlines(keepends=False)
+    offset = 0
+    i = 2
+    hunks = 0
+    while i < len(lines):
+        header = re.fullmatch(r"@@ -(\d+),(\d+) \+(\d+),(\d+) @@", lines[i])
+        if header is None:
+            raise AssertionError("invalid seed patch header")
+        old_start, old_count, new_start, new_count = map(int, header.groups())
+        i += 1
+        old, new = [], []
+        while i < len(lines) and not lines[i].startswith("@@"):
+            line = lines[i]
+            if not line or line[0] not in " +-":
+                raise AssertionError("invalid seed patch line")
+            if line[0] in " -":
+                old.append(line[1:])
+            if line[0] in " +":
+                new.append(line[1:])
+            i += 1
+        pos = old_start - 1 + offset
+        if (len(old) != old_count or len(new) != new_count
+                or new_start != old_start + offset or result[pos:pos + old_count] != old):
+            raise AssertionError("seed patch context mismatch")
+        result[pos:pos + old_count] = new
+        offset += new_count - old_count
+        hunks += 1
+    if hunks != 3:
+        raise AssertionError("expected three reviewed seed hunks")
+    return "\n".join(result) + ("\n" if source.endswith("\n") else "")
 
 
 def parse_files(text: str) -> dict[str, list[str]]:
@@ -205,6 +244,7 @@ class Fault2BindingPatchTest(unittest.TestCase):
     def test_compose_template_matches_fault2_and_has_no_secrets(self):
         yml = COMPOSE_TEMPLATE.read_text(encoding="utf-8")
         for required in (
+            "name: ve-p0v-fault2-20261212",
             'p0v.run: "ve-p0v-fault2-20261212"',
             "container_name: ve-p0vfault2-mysql",
             "container_name: ve-p0vfault2-redis",
@@ -219,6 +259,7 @@ class Fault2BindingPatchTest(unittest.TestCase):
             "name: ve-p0v-fault2-20261212-mq",
             "--innodb-flush-log-at-trx-commit=1",
             "--sync-binlog=1",
+            "--innodb-buffer-pool-size=268435456",
             ".:/work",
             "${P0V_MYSQL_USER:?set P0V_MYSQL_USER}",
             "${P0V_MYSQL_PASSWORD:?set P0V_MYSQL_PASSWORD}",
@@ -256,7 +297,12 @@ class Fault2BindingPatchTest(unittest.TestCase):
             for stale in ("ve-p0v2-", "ve-p0vs2re-", "ve-p0vfault-"):
                 self.assertNotIn(stale, actual, name)
 
+        self.assertTrue(SEED_PATCH, "Set FAULT2_REVIEW_SEED_PATCH to the fixed 04fa36b seed patch")
+        seed_text = Path(SEED_PATCH).read_text(encoding="utf-8")
+        fault_expected = apply_reviewed_seed_patch(
+            apply_bindings((base / "p0v_fault_harness.py").read_text(encoding="utf-8")), seed_text)
         fault_actual = (target / "p0v_fault_harness.py").read_text(encoding="utf-8")
+        self.assertEqual(fault_actual, fault_expected, "complete fault harness after both reviewed patches")
         for stale in ("ve-p0v2-", "ve-p0vs2re-", "ve-p0vfault-", "ve-p0v-fault-20261212"):
             self.assertNotIn(stale, fault_actual, "p0v_fault_harness.py")
         self.assertIn("def wait_queue_seeded(", fault_actual)

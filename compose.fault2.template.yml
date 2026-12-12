@@ -3,6 +3,7 @@
 # sentinel=ve-p0v-fault2-20261212), jars/p0-a3f5c490.jar, and the patched harness scripts.
 # All credentials MUST come from local environment variables; never commit real secrets.
 
+name: ve-p0v-fault2-20261212
 services:
   mysql:
     image: mysql:8.0
@@ -21,6 +22,7 @@ services:
       - --collation-server=utf8mb4_unicode_ci
       - --innodb-flush-log-at-trx-commit=1
       - --sync-binlog=1
+      - --innodb-buffer-pool-size=268435456
     volumes:
       - ve-p0v-fault2-20261212-mysql:/var/lib/mysql
       - ./init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
