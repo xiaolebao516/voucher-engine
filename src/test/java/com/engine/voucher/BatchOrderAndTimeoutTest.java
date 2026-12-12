@@ -2,28 +2,39 @@ package com.engine.voucher;
 
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
-import ch.qos.logback.core.read.ListAppender;
+import ch.qos.logback.core.AppenderBase;
 import cn.hutool.json.JSONUtil;
 import com.engine.voucher.config.RabbitMqConfig;
 import com.engine.voucher.mq.OrderCreateConsumer;
 import com.engine.voucher.task.OrderTimeoutScanTask;
 import com.engine.voucher.task.RedisRefundRelayTask;
+import com.rabbitmq.client.Channel;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
+import org.springframework.amqp.core.Message;
 import org.springframework.amqp.core.QueueInformation;
 import org.springframework.amqp.rabbit.core.RabbitAdmin;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.doAnswer;
 
 /**
  * P0 核心能力集成测试：
@@ -47,6 +58,7 @@ class BatchOrderAndTimeoutTest {
     @Autowired RabbitAdmin rabbitAdmin;
     @Autowired OrderTimeoutScanTask timeoutScanTask;
     @Autowired RedisRefundRelayTask refundRelayTask;
+    @SpyBean OrderCreateConsumer orderCreateConsumer;
 
     @BeforeEach
     void init() {
@@ -97,12 +109,37 @@ class BatchOrderAndTimeoutTest {
 
     @Test
     @DisplayName("混合冲突批次（新单+重投orderId+重复userId）与空桶回退：零超卖且精准补偿Redis")
-    void mixedConflictAndEmptyBucketFallback() {
+    void mixedConflictAndEmptyBucketFallback() throws Exception {
         // 模拟 Redis 已预扣 3 次（含 1 次重复用户下单的异常穿透）
         redis.opsForValue().set("seckill:stock:" + VOUCHER, String.valueOf(STOCK - 3));
 
         Logger consumerLogger = (Logger) LoggerFactory.getLogger(OrderCreateConsumer.class);
-        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        ConcurrentLinkedQueue<String> fallbackLogs = new ConcurrentLinkedQueue<>();
+        AppenderBase<ILoggingEvent> appender = new AppenderBase<>() {
+            @Override
+            protected void append(ILoggingEvent event) {
+                String message = event.getFormattedMessage();
+                if (message != null && message.contains("批量落库回退至逐单处理")) {
+                    fallbackLogs.add(message);
+                }
+            }
+        };
+        CountDownLatch completed = new CountDownLatch(4);
+        ConcurrentLinkedQueue<Long> completedIds = new ConcurrentLinkedQueue<>();
+        doAnswer(invocation -> {
+            List<Message> messages = invocation.getArgument(0);
+            // Completion is recorded only after the real listener returns,
+            // including its compensation and manual ACK. Ready=0 is not sufficient.
+            Object result = invocation.callRealMethod();
+            for (Message message : messages) {
+                var body = JSONUtil.parseObj(new String(message.getBody(), StandardCharsets.UTF_8));
+                if (Long.valueOf(VOUCHER).equals(body.getLong("voucherId"))) {
+                    completedIds.add(body.getLong("orderId"));
+                    completed.countDown();
+                }
+            }
+            return result;
+        }).when(orderCreateConsumer).handleOrderCreateBatch(anyList(), any(Channel.class));
         appender.start();
         consumerLogger.addAppender(appender);
         try {
@@ -115,8 +152,10 @@ class BatchOrderAndTimeoutTest {
             // 4. 与 userId=8000 相同用户、不同 orderId 的重复下单（应触发 uk_user_voucher 并补偿 Redis +1）
             sendCreate(8800000103L, 8000L);
 
-            waitQueueDrained(20);
-            sleep(600);
+            Assertions.assertTrue(completed.await(20, TimeUnit.SECONDS),
+                    "未观察到四条测试消息的真实消费者调用完成，不能判定批路径");
+            Assertions.assertEquals(List.of(8800000101L, 8800000101L, 8800000102L, 8800000103L),
+                    completedIds.stream().sorted().toList(), "完成的消息必须对应本次四条输入");
 
             Integer orderCount = jdbc.queryForObject(
                     "SELECT COUNT(*) FROM tb_voucher_order WHERE voucher_id=?", Integer.class, VOUCHER);
@@ -124,12 +163,11 @@ class BatchOrderAndTimeoutTest {
             Assertions.assertEquals(STOCK - 2, dbStock(), "DB 总库存应精确扣减 2");
             Assertions.assertEquals(String.valueOf(STOCK - 2), redis.opsForValue().get("seckill:stock:" + VOUCHER),
                     "重复用户下单应补偿 1 张 Redis 库存，重投消息不得误补偿");
-            long singleFallbackLogs = appender.list.stream()
-                    .map(ILoggingEvent::getFormattedMessage)
-                    .filter(msg -> msg != null && msg.contains("批量落库回退至逐单处理"))
-                    .count();
-            Assertions.assertEquals(0L, singleFallbackLogs,
-                    "首选桶为空且其余桶有库存时应走批量换桶提交，不得回退至逐单处理");
+            Assertions.assertTrue(fallbackLogs.isEmpty(),
+                    "首选桶为空且其余桶有库存时不得回退至逐单处理");
+            // This async test covers completion and absence of single fallback.
+            // The deterministic multi-order batch assertion lives in
+            // OrderCreateConsumerFallbackBatchTest; broker grouping may vary.
         } finally {
             consumerLogger.detachAppender(appender);
             appender.stop();
