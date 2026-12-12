@@ -9,7 +9,7 @@ db-audit / redis-audit / metrics-audit services without introducing a new framew
 Subcommands:
   prepare      Package a fresh, non-reusable isolated EE317 directory (compose.json,
                aligned schema.sql, mq_audit.py, pinned client & null_server, bundled
-               openloop_capacity_gate.py, manifest.json, COMMANDS.txt).
+               openloop_capacity_gate.py, openloop_qpc.py, manifest.json, COMMANDS.txt).
   run-calib    Run isolated null-server calibration + calib-gate bound to manifest.json.
   run-step     Run one normal-tier step end-to-end on the prepared isolated stack:
                preflight environment.json + before-* + before-gate -> loadgen with shared
@@ -35,8 +35,12 @@ import shutil
 import subprocess
 import sys
 import time
+
+from bisect import bisect_left
 from pathlib import Path
 from typing import Any, Callable
+
+import openloop_qpc as qpc
 
 PINNED_BUSINESS_SHA = "a3f5c490ca07b08a5ff4578ffa4336f32a8bcbbf"
 PINNED_JAR_SHA256 = "347c2082a35796c3d3ad7fecc10eea768c523b31fccd0b3052d37edf185d0fb9"
@@ -619,6 +623,8 @@ def prepare_run_dir(
     shutil.copy2(client_src, run_dir / "openloop_client.js")
     shutil.copy2(null_src, run_dir / "openloop_null_server.js")
     shutil.copy2(gate_src, run_dir / "openloop_capacity_gate.py")
+    shutil.copy2(bench_dir / "openloop_qpc.py", run_dir / "openloop_qpc.py")
+    qpc_sha = sha256_file(run_dir / "openloop_qpc.py")
 
     client_sha = sha256_file(run_dir / "openloop_client.js")
     null_sha = sha256_file(run_dir / "openloop_null_server.js")
@@ -675,6 +681,7 @@ def prepare_run_dir(
                 "client_sha256": client_sha,
                 "null_server_sha256": null_sha,
                 "gate_sha256": gate_sha,
+                "qpc_sha256": qpc_sha,
             },
             sort_keys=True,
         ).encode("utf-8")
@@ -692,6 +699,7 @@ def prepare_run_dir(
         "client_sha256": client_sha,
         "null_server_sha256": null_sha,
         "gate_sha256": gate_sha,
+        "qpc_sha256": qpc_sha,
         "target_host": PINNED_TARGET_HOST,
         "target_port": PINNED_TARGET_PORT,
         "null_host": PINNED_NULL_HOST,
@@ -1317,7 +1325,16 @@ def run_before_gate(step_dir: Path, manifest_path: Path) -> dict[str, Any]:
     }
 
 
-def run_calib_gate(calib_dir: Path, manifest_path: Path) -> dict[str, Any]:
+def _read_fleet(directory, files, mode, manifest):
+    try:
+        if (directory / "qpc.json").is_file():
+            return qpc.replay(directory, mode, manifest["config_fingerprint"])
+        return merge_raw_client_reports([json.loads(p.read_text(encoding="utf-8")) for p in files], mode)
+    except (ValueError, KeyError, TypeError, OSError, IndexError, OverflowError) as exc:
+        return {"missing_fields": [f"invalid raw fleet: {exc}"]}
+
+
+def run_calib_gate(calib_dir: Path, manifest_path: Path, *, write=True) -> dict[str, Any]:
     """Evaluate raw null_server calibration client_p*.json files bound to manifest.json."""
     if not manifest_path.is_file():
         return {
@@ -1333,8 +1350,7 @@ def run_calib_gate(calib_dir: Path, manifest_path: Path) -> dict[str, Any]:
             "reasons": ["no client_p*.json files in calibration directory"],
         }
 
-    reports = [json.loads(p.read_text(encoding="utf-8")) for p in client_files]
-    merged = merge_raw_client_reports(reports, expected_mode="null-calib")
+    merged = _read_fleet(calib_dir, client_files, "null-calib", manifest)
     if merged["missing_fields"]:
         return {
             "verdict": "INCONCLUSIVE_MISSING_EVIDENCE",
@@ -1388,11 +1404,18 @@ def run_calib_gate(calib_dir: Path, manifest_path: Path) -> dict[str, Any]:
         "lane_utilization": round(lane_util, 4),
         "client_cpu_pct_max": merged["client_cpu_pct_max"],
         "client_event_loop_p99_ms_max": merged["client_event_loop_p99_ms_max"],
-        "clock_basis": "shared_loadgen_hrtime",
+        "clock_basis": merged.get("clock_basis", "shared_loadgen_hrtime"),
         "clock_drift_ms_max_abs": merged["clock_drift_ms_max_abs"],
         "procs": merged["procs"],
         "reasons": reasons,
     }
+    if merged.get("clock_basis") == qpc.BASIS:
+        out.update(guest_clock_eligible=False, guest_clock_deviation_ms=merged["guest_clock_deviation_ms"],
+                   qpc_trace_sha256=sha256_file(calib_dir / "qpc.json"), lanes=128,
+                   controller_cpu_pct=merged["controller_cpu_pct"],
+                   delay_basis="scheduled_slot_to_host_write_receipt_upper_bound")
+    if not write:
+        return out
     (calib_dir / "calib_verdict.json").write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
     if verdict == "PASS":
         calib_ok = {
@@ -1403,6 +1426,15 @@ def run_calib_gate(calib_dir: Path, manifest_path: Path) -> dict[str, Any]:
         }
         (calib_dir / "calib.ok").write_text(json.dumps(calib_ok, indent=2) + "\n", encoding="utf-8")
     return out
+
+
+def _matching_qpc_calibration(calib, path, manifest):
+    if calib.get("clock_basis") != qpc.BASIS or calib.get("verdict") != "PASS":
+        return False
+    replayed = run_calib_gate(path.parent, manifest, write=False)
+    return replayed.get("verdict") == "PASS" and all(
+        calib.get(k) == v for k, v in replayed.items() if k != "project"
+    )
 
 
 def _attribute_bottleneck_clue(telemetry: dict[str, Any], verdict: str) -> str:
@@ -1440,18 +1472,39 @@ def _check_timeline(timing: dict, client: dict, samples: list, drains: list, per
     start = client["window_start_epoch_ms"]
     end_us = (client["window_end_epoch_ms"] - start) * 1000
     anchor = timing.get("anchor")
-    if (not isinstance(anchor, dict) or not _is_pos_int(anchor.get("host_wall_ms"))
-            or type(anchor.get("host_us")) is not int or anchor["host_us"] != anchor.get("t_us")
-            or anchor["host_us"] > 0 or timing.get("inject_sec") != end_us / 1e6):
-        return "invalid clock anchor or duration"
-    host_zero = anchor["host_wall_ms"] - anchor["host_us"] / 1000
-    previous_us = previous_host = anchor["host_us"]
+    host_clock = client.get("clock_basis") == qpc.BASIS
+    if host_clock:
+        if timing.get("clock_basis") != qpc.BASIS or not isinstance(anchor, dict):
+            return "missing host QPC timing"
+        if anchor.get("t_us") != -250000 or anchor.get("wall_ms") != start - 250:
+            return "QPC anchor mismatch"
+        previous_us = previous_host = anchor["t_us"]
+        host_zero = start
+    else:
+        if (not isinstance(anchor, dict) or not _is_pos_int(anchor.get("host_wall_ms"))
+                or type(anchor.get("host_us")) is not int or anchor["host_us"] != anchor.get("t_us")
+                or anchor["host_us"] > 0):
+            return "invalid clock anchor"
+        host_zero = anchor["host_wall_ms"] - anchor["host_us"] / 1000
+        previous_us = previous_host = anchor["host_us"]
+    if timing.get("inject_sec") != end_us / 1e6:
+        return "invalid duration"
     wall_drift = host_drift = 0
 
     def check_stamp(s):
         nonlocal previous_us, previous_host, wall_drift, host_drift
         if not isinstance(s, dict) or s.get("origin_ns") != client["window_start_mono_ns"]:
             return False
+        if host_clock:
+            if any(type(s.get(k)) is not int for k in ("qpc_ns", "t_us", "wall_ms")):
+                return False
+            us = (s["qpc_ns"] - int(s["origin_ns"])) // 1000
+            delta = s["wall_ms"] - start - us / 1000
+            if us != s["t_us"] or us < previous_us or max(abs(delta), abs(delta - host_drift)) >= 50:
+                return False
+            previous_us = previous_host = us
+            host_drift = delta
+            return True
         if any(type(s.get(k)) is not int for k in ("host_us", "t_us", "wall_ms", "host_wall_ms", "rtt_us")):
             return False
         us, host = s["t_us"], s["host_us"]
@@ -1491,11 +1544,12 @@ def _check_timeline(timing: dict, client: dict, samples: list, drains: list, per
                     return f"{phase}[{i}] inconsistent {service} read latency"
                 for edge, offset in (("start", begin), ("end", finish)):
                     wall = row.get(prefix + edge + "_epoch_ms")
-                    if not _is_pos_int(wall) or abs(wall - host_zero - offset / 1000) > MAX_CLOCK_DRIFT_MS:
+                    if (not _is_pos_int(wall) or abs(wall - host_zero - offset / 1000) > MAX_CLOCK_DRIFT_MS
+                            or host_clock and abs(wall - host_zero - offset / 1000) >= 50):
                         return f"{phase}[{i}] invalid {service} wall/monotonic pair"
                 stamp = row.get(service + "_stamp")
                 if (begin < max(0, previous_host) or not check_stamp(stamp)
-                        or finish > previous_host - stamp["rtt_us"] + 1):
+                        or finish > previous_host - (0 if host_clock else stamp["rtt_us"]) + 1):
                     return f"{phase}[{i}] invalid {service} read order or clock stamp"
             if (row.get("ts_epoch_ms") != row["db_read_end_epoch_ms"]
                     or row.get("t_sec") != row["db_stamp"]["t_us"] / 1e6):
@@ -1518,7 +1572,8 @@ def _settled(row: dict, target: int) -> bool:
     return row["db_orders"] >= target and row["mq_ready"] == row["mq_unacked"] == row["mq_messages"] == 0
 
 
-def _parse_inject_samples(samples: list[dict], inject_sec: float, fleet_window_series: list[dict]) -> tuple[dict, list[str]]:
+def _parse_inject_samples(samples: list[dict], inject_sec: float, fleet_window_series: list[dict],
+                          accepted_ns: list[int] | None = None) -> tuple[dict, list[str]]:
     """Use the parent stamp after each read as a conservative upper bound."""
     end_us = round(inject_sec * 1e6)
     mq_samples = [s for s in samples if 0 <= s["mq_stamp"]["t_us"] < end_us]
@@ -1541,7 +1596,11 @@ def _parse_inject_samples(samples: list[dict], inject_sec: float, fleet_window_s
     # Align fleet client accepted_cum with DB persisted count on the same real time window
     amp_xs: list[float] = []
     amp_vals: list[float] = []
-    for t_s, db_cnt in zip(xs, db_orders):
+    for t_s, db_cnt, sample in zip(xs, db_orders, samples):
+        if accepted_ns is not None:
+            amp_xs.append(t_s)
+            amp_vals.append(bisect_left(accepted_ns, sample["db_stamp"]["t_us"] * 1000) - db_cnt)
+            continue
         best = min(fleet_window_series, key=lambda r: abs(float(r["t_sec"]) - t_s))
         if abs(float(best["t_sec"]) - t_s) <= 1.0:
             amp_xs.append(t_s)
@@ -1674,8 +1733,13 @@ def verify_step_from_raw(step_dir: Path, manifest_path: Path, calib_verdict_path
         return out
 
     # Parse raw client reports (enforces shared monotonic window across workers)
-    reports = [json.loads(p.read_text(encoding="utf-8")) for p in client_files]
-    client = merge_raw_client_reports(reports, expected_mode="seckill")
+    client = _read_fleet(step_dir, client_files, "seckill", manifest)
+    if not client["missing_fields"] and calib is not None:
+        host_clock = client.get("clock_basis") == qpc.BASIS
+        if host_clock != (calib.get("clock_basis") == qpc.BASIS):
+            missing_reasons.append("calibration/step clock basis mismatch")
+        elif host_clock and not _matching_qpc_calibration(calib, calib_verdict_path, manifest_path):
+            missing_reasons.append("fresh matching raw QPC calibration required")
     if client["missing_fields"]:
         missing_reasons.append(f"missing/invalid client fields: {client['missing_fields']}")
 
@@ -1735,7 +1799,7 @@ def verify_step_from_raw(step_dir: Path, manifest_path: Path, calib_verdict_path
             missing_reasons.append(f"invalid raw timeline: {exc}")
     if not missing_reasons:
         telemetry, sample_missing = _parse_inject_samples(
-            samples, client["inject_window_sec"], client["fleet_window_series"]
+            samples, client["inject_window_sec"], client["fleet_window_series"], client.get("accepted_ns")
         )
         missing_reasons.extend(sample_missing)
         if not sample_missing and int(timing["orders_at_inject_end"]) != telemetry["orders_at_inject_end"]:
@@ -2002,7 +2066,7 @@ def verify_step_from_raw(step_dir: Path, manifest_path: Path, calib_verdict_path
             "window_end_epoch_ms": client["window_end_epoch_ms"],
             "inject_window_sec": inject_sec,
             "elapsed_with_tail_sec": client["elapsed_with_tail_sec"],
-            "clock_basis": "loadgen_parent_hrtime_post_read_confirmation",
+            "clock_basis": client.get("clock_basis", "loadgen_parent_hrtime_post_read_confirmation"),
             "worker_start_skew_ms": client["worker_start_skew_ms"],
             "clock_drift_ms_max_abs": client["clock_drift_ms_max_abs"],
             "sample_count": telemetry["sample_count"],
@@ -2087,6 +2151,14 @@ def verify_step_from_raw(step_dir: Path, manifest_path: Path, calib_verdict_path
             "all_six_queues_settled": after_mq["settled"],
         },
     }
+    if client.get("clock_basis") == qpc.BASIS:
+        out["clock_basis"] = qpc.BASIS
+        out["calibration_ref"]["qpc_trace_sha256"] = calib["qpc_trace_sha256"]
+        out["window"].update(guest_clock_eligible=False, guest_clock_deviation_ms=client["guest_clock_deviation_ms"])
+        out["rates"]["written_semantics"] = "host_received_socket_finish_before_qpc_stop_lower_bound"
+        out["rates"]["accepted_semantics"] = "host_received_success_with_id_before_qpc_stop_lower_bound"
+        out["latency_ms"]["timing_basis"] = "host_receipt_upper_bounds_including_pipe"
+        out["should_stop_ladder"] = True
     (step_dir / "step_verdict.json").write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
     return out
 
@@ -2189,8 +2261,11 @@ def run_calib_local(
     procs: int = 4,
     lanes: int = 128,
     cmd_runner: Callable[[list[str], Path], subprocess.CompletedProcess[str]] | None = None,
+    windows_qpc: bool = False,
 ) -> dict[str, Any]:
     """Run isolated null-server calibration and calib-gate bound to manifest.json."""
+    if windows_qpc:
+        qpc.require_config("null-calib", rate, duration_sec, procs, lanes)
     runner = cmd_runner or _default_cmd_runner
     manifest_path = run_dir / "manifest.json"
     if not manifest_path.is_file():
@@ -2206,25 +2281,17 @@ def run_calib_local(
 
     _run_checked(dc + ["--profile", "calib", "up", "-d", "null-server"], run_dir, runner)
     try:
-        _run_checked(
-            dc
-            + [
-                "--profile",
-                "calib",
-                "run",
-                "--rm",
-                "--no-deps",
-                "calib-loadgen",
-                "--mode=null-calib",
-                f"--rate={rate}",
-                f"--duration-sec={duration_sec}",
-                f"--procs={procs}",
-                f"--lanes={lanes}",
-                f"--out-dir={container_out}",
-            ],
-            run_dir,
-            runner,
-        )
+        command = dc + ["--profile", "calib", "run", "--rm", "--no-deps"]
+        if windows_qpc:
+            command += ["-T", "-i"]
+        command += ["calib-loadgen", "--mode=null-calib", f"--rate={rate}", f"--duration-sec={duration_sec}",
+                    f"--procs={procs}", f"--lanes={lanes}", f"--out-dir={container_out}"]
+        if windows_qpc:
+            session = qpc.Session(command, run_dir, calib_dir, "null-calib", manifest["config_fingerprint"])
+            session.join()
+            session.save()
+        else:
+            _run_checked(command, run_dir, runner)
     finally:
         runner(dc + ["--profile", "calib", "stop", "null-server"], run_dir)
 
@@ -2246,6 +2313,7 @@ def run_step_local(
     clock: Callable[[], float] | None = None,
     sleeper: Callable[[float], None] | None = None,
     mono_clock: Callable[[], float] | None = None,
+    windows_qpc: bool = False,
 ) -> dict[str, Any]:
     """Execute one normal-tier open-loop step with real-time shared window sampling and fail-closed gates."""
     runner = cmd_runner or _default_cmd_runner
@@ -2262,6 +2330,12 @@ def run_step_local(
 
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     calib = json.loads(calib_verdict_path.read_text(encoding="utf-8"))
+    if windows_qpc:
+        qpc.require_config("seckill", rate, duration_sec, procs, lanes)
+        if not _matching_qpc_calibration(calib, calib_verdict_path, manifest_path):
+            raise RuntimeError("cannot start step without matching raw QPC calibration")
+    elif calib.get("clock_basis") == qpc.BASIS:
+        raise RuntimeError("cannot use QPC calibration for a guest-clock step")
     if calib.get("verdict") != "PASS":
         raise RuntimeError(f"cannot start step: calibration verdict is {calib.get('verdict')!r}")
     if calib.get("config_fingerprint") != manifest["config_fingerprint"]:
@@ -2331,7 +2405,7 @@ def run_step_local(
     db_stream_proc = _open_stream(db_stream_cmd)
     mq_stream_proc = _open_stream(mq_stream_cmd)
 
-    load_proc = None
+    load_proc = session = None
     mono_start_s = 0.0
 
     def _exchange(proc, command):
@@ -2344,6 +2418,8 @@ def run_step_local(
 
     def _stamp(command="stamp"):
         nonlocal mono_start_s
+        if session is not None:
+            return session.stamp()
         sent = mono_fn()
         reply = _exchange(load_proc, command)
         received = mono_fn()
@@ -2366,7 +2442,7 @@ def run_step_local(
             row[prefix + "end_us"] = round((mono_fn() - mono_start_s) * 1e6)
             row[prefix + "end_epoch_ms"] = round(now_fn() * 1000)
             row[prefix + "latency_ms"] = (row[prefix + "end_us"] - row[prefix + "start_us"]) / 1000
-            if load_proc is not None:
+            if load_proc is not None or session is not None:
                 row[name + "_stamp"] = _stamp()
             if name == "db":
                 row["db_orders"] = int(line)
@@ -2375,7 +2451,7 @@ def run_step_local(
                 if mq["missing_queues"]:
                     raise RuntimeError("incomplete six-queue sample")
                 row.update(mq_ready=mq["ready_sum"], mq_unacked=mq["unacked_sum"], mq_messages=mq["messages_sum"])
-        if load_proc is not None:
+        if load_proc is not None or session is not None:
             row.update(ts_epoch_ms=row["db_read_end_epoch_ms"], t_sec=row["db_stamp"]["t_us"] / 1e6)
         return row
 
@@ -2401,17 +2477,21 @@ def run_step_local(
             f"--duration-sec={duration_sec}",
             f"--procs={procs}",
             f"--lanes={lanes}",
-            "--clock-stream", f"--lead-ms={start_lead_ms}",
             f"--out-dir={step_container_out}",
             "--manifest=/work/manifest.json",
             f"--before-ok={step_container_out}/before.ok",
             f"--calib-verdict={calib_container_path}",
         ]
-        load_proc = _open_stream(loadgen_cmd)
-        if load_proc.stdout.readline().strip() != "ready":
-            raise RuntimeError("loadgen clock stream unavailable")
-        anchor = _stamp("start")
-        window_start_epoch_ms = anchor["wall_ms"] + start_lead_ms
+        if windows_qpc:
+            session = qpc.Session(loadgen_cmd, run_dir, step_dir, "seckill", manifest["config_fingerprint"])
+            mono_start_s = session.origin / 1e9
+            anchor = session.anchor
+        else:
+            load_proc = _open_stream(loadgen_cmd + ["--clock-stream", f"--lead-ms={start_lead_ms}"])
+            if load_proc.stdout.readline().strip() != "ready":
+                raise RuntimeError("loadgen clock stream unavailable")
+            anchor = _stamp("start")
+        window_start_epoch_ms = anchor["wall_ms"] + (250 if windows_qpc else start_lead_ms)
         window_end_epoch_ms = window_start_epoch_ms + duration_sec * 1000
         end_us = duration_sec * 1_000_000
 
@@ -2442,12 +2522,15 @@ def run_step_local(
 
         # Only a fresh DB + six-queue observation after all responses and
         # window close can establish settlement. Never reuse an injection row.
-        if _exchange(load_proc, "join") != "done":
-            raise RuntimeError("loadgen did not confirm worker completion")
-        joined = _stamp()
-        if joined["t_us"] < end_us:
-            sleep_fn((end_us - joined["t_us"]) / 1e6 + 0.001)
+        if windows_qpc:
+            joined = session.join()
+        else:
+            if _exchange(load_proc, "join") != "done":
+                raise RuntimeError("loadgen did not confirm worker completion")
             joined = _stamp()
+            if joined["t_us"] < end_us:
+                sleep_fn((end_us - joined["t_us"]) / 1e6 + 0.001)
+                joined = _stamp()
         client_reports = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(step_dir.glob("client_p*.json"))]
         if len(client_reports) != procs:
             raise RuntimeError("incomplete worker reports")
@@ -2471,11 +2554,16 @@ def run_step_local(
         after_redis_txt = _run_checked(dc + ["--profile", "audit", "run", "--rm", "--no-deps", "redis-audit"], run_dir, runner)
         after_mq_txt = _run_checked(dc + ["--profile", "audit", "run", "--rm", "--no-deps", "mq-audit"], run_dir, runner)
         verified = _stamp()
-        load_proc.stdin.close()
-        if load_proc.wait(timeout=10) != 0:
-            raise RuntimeError("loadgen clock stream failed")
-        load_proc = None
+        if windows_qpc:
+            session.save()
+        else:
+            load_proc.stdin.close()
+            if load_proc.wait(timeout=10) != 0:
+                raise RuntimeError("loadgen clock stream failed")
+            load_proc = None
     finally:
+        if session is not None and session.proc.poll() is None:
+            session.cancel()
         _close_stream(load_proc)
         _close_stream(db_stream_proc)
         _close_stream(mq_stream_proc)
@@ -2488,6 +2576,7 @@ def run_step_local(
     (step_dir / "after-mq.json").write_text(after_mq_txt, encoding="utf-8")
 
     timing_obj = {
+        "clock_basis": qpc.BASIS if windows_qpc else "shared_loadgen_hrtime",
         "window_start_epoch_ms": window_start_epoch_ms,
         "window_end_epoch_ms": window_end_epoch_ms,
         "inject_sec": round((window_end_epoch_ms - window_start_epoch_ms) / 1000.0, 3),
@@ -2509,6 +2598,8 @@ def run_step_local(
 
 def summarize_ladder(step_results: list[dict[str, Any]], manifest: dict[str, Any] | None = None) -> dict[str, Any]:
     """Summarize ladder results honestly without conflating post-drain avg with sustained capacity."""
+    if any(r.get("clock_basis") == qpc.BASIS for r in step_results):
+        raise ValueError("QPC controls are standalone and cannot establish a guest-clock ladder tier")
     safe_steps = [r for r in step_results if r.get("verdict") == "SAFE"]
     valid_steps = [
         r for r in step_results if r.get("verdict") in ("SAFE", "VALID_ABOVE_CANDIDATE_SLA", "SATURATED")
@@ -2583,6 +2674,8 @@ def main(argv: list[str]) -> int:
     p_prep.add_argument("--loadgen-image", default="node:20-alpine")
 
     p_rc = sub.add_parser("run-calib", help="Run isolated null-server calibration + calib-gate locally")
+    p_rc.add_argument("--windows-qpc", action="store_true",
+                      help="Standalone Windows control, requires --rate 2000, 15 seconds, 4 x 128")
     p_rc.add_argument("--run-dir", default=".")
     p_rc.add_argument("--calib-dir", required=True)
     p_rc.add_argument("--rate", type=int, default=12000)
@@ -2591,6 +2684,8 @@ def main(argv: list[str]) -> int:
     p_rc.add_argument("--lanes", type=int, default=128)
 
     p_rs = sub.add_parser("run-step", help="Run one normal-tier step end-to-end on the prepared isolated stack")
+    p_rs.add_argument("--windows-qpc", action="store_true",
+                      help="Standalone Windows control, requires matching raw QPC calibration, 2k for 30s, 4 x 128")
     p_rs.add_argument("--run-dir", default=".")
     p_rs.add_argument("--step-dir", required=True)
     p_rs.add_argument("--rate", type=int, required=True)
@@ -2659,6 +2754,7 @@ def main(argv: list[str]) -> int:
             duration_sec=args.duration_sec,
             procs=args.procs,
             lanes=args.lanes,
+            windows_qpc=args.windows_qpc,
         )
         print(json.dumps(res, indent=2))
         return 0 if res["verdict"] == "PASS" else 1
@@ -2671,6 +2767,7 @@ def main(argv: list[str]) -> int:
             duration_sec=args.duration_sec,
             procs=args.procs,
             lanes=args.lanes,
+            windows_qpc=args.windows_qpc,
             calib_verdict_path=Path(args.calib).resolve(),
             max_drain_wait_sec=args.max_drain_wait_sec,
             start_lead_ms=args.start_lead_ms,

@@ -342,6 +342,8 @@ async function runLoad(opts) {
     );
   }
 
+  if (opts.qpc) return qpcWorker(opts, userBase, agent, oneRequest);
+
   // Map epoch once, before waiting. A wall step must never move an armed deadline.
   const anchorNs = process.hrtime.bigint();
   const anchorMs = Date.now();
@@ -645,6 +647,88 @@ function argVal(argv, name, dflt) {
   return hit ? hit.slice(prefix.length) : dflt;
 }
 
+// QPC control: each host token authorizes one attempt per worker. No
+// guest timers, retry queue or guessed conversion to Windows time.
+async function qpcWorker(opts, userBase, agent, oneRequest) {
+  const { procId, mode, host, port, lanes, durationSec, idsOut, uncertainOut, failedOut } = opts;
+  const confirmed = [], uncertain = [], failed = [], pairs = [];
+  const monitor = monitorEventLoopDelay({ resolution: 1 });
+  monitor.enable();
+  let next = 0, active = 0, peak = 0, start, cpu;
+  const count = 500 * durationSec;
+  await new Promise((resolve, reject) => {
+    process.on('message', seq => {
+      if (seq === 'stop') {
+        if (next !== count) return reject(Error('incomplete QPC schedule'));
+        if (!active) resolve();
+        else process.once('qpcDrained', resolve);
+        return;
+      }
+      if (seq !== next++ || seq >= count) return reject(Error('bad QPC sequence'));
+      const now = process.hrtime.bigint();
+      if (!seq) { start = now; cpu = process.cpuUsage(); }
+      if (seq % 500 === 0) pairs.push([seq / 500, Number(now - start) / 1e6, Date.now()]);
+      if (active >= lanes) {
+        process.send([seq, 'drop', null]);
+        return;
+      }
+      const uid = userBase + seq;
+      peak = Math.max(peak, ++active);
+      oneRequest(uid, now, 'POST', `/api/voucher/1/seckill?userId=${uid}`,
+        () => process.send([seq, 'w', uid])).then(r => {
+        process.send([seq, r.cat, r.orderId ? [r.statusCode, r.orderId] : null]);
+        if (r.cat === 'success' && r.orderId) confirmed.push(r.orderId + '\t' + uid);
+        else if (r.cat === 'success_no_id' || r.cat.startsWith('http_') ||
+                 (r.cat.startsWith('err_') && r.wrote)) uncertain.push(uid + '\t' + r.cat);
+        else failed.push(uid + '\t' + r.cat);
+        if (--active === 0) process.emit('qpcDrained');
+      }, reject);
+    });
+    process.send('ready');
+  });
+  const used = process.cpuUsage(cpu);
+  const elapsed = Number(process.hrtime.bigint() - start) / 1e9;
+  monitor.disable();
+  agent.destroy();
+  for (const [file, lines] of [[idsOut, confirmed], [uncertainOut, uncertain], [failedOut, failed]]) {
+    fs.writeFileSync(file, lines.join('\n') + (lines.length ? '\n' : ''));
+  }
+  return {
+    schema_version: 'windows-qpc-v1', proc_id: procId, mode, lanes,
+    target_host: host, target_port: port, guest_pairs: pairs,
+    accepted_total: confirmed.length, max_in_flight: peak,
+    client_cpu_pct: (used.user + used.system) / 1e4 / Math.min(elapsed, durationSec),
+    client_event_loop_p99_ms: monitor.percentile(99) / 1e6,
+  };
+}
+
+async function qpcFleet(argv) {
+  const children = [];
+  const ready = new Set();
+  const exited = [];
+  for (let p = 0; p < 4; p++) {
+    const child = spawn(process.execPath, [__filename, ...argv, '--qpc-child'], {
+      stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+      env: { ...process.env, LOAD_PROC_ID: String(p) },
+    });
+    children.push(child);
+    child.on('message', m => {
+      if (m === 'ready') {
+        ready.add(p);
+        if (ready.size === 4) console.log('ready');
+      } else console.log(JSON.stringify([p, ...m]));
+    });
+    exited.push(new Promise((resolve, reject) => {
+      child.on('error', reject);
+      child.on('exit', code => code === 0 ? resolve() : reject(Error('QPC worker failed')));
+    }));
+  }
+  const input = require('readline').createInterface({ input: process.stdin });
+  input.on('line', line => children.forEach(child => child.send(Number(line))));
+  input.on('close', () => children.forEach(child => child.send('stop')));
+  await Promise.all(exited);
+}
+
 async function runFleetCli(argv) {
   const mode = argVal(argv, '--mode', 'seckill');
   const host = process.env.TARGET_HOST || argVal(argv, '--host', '');
@@ -667,6 +751,13 @@ async function runFleetCli(argv) {
 
   validateTarget(mode, host, port);
 
+  const qpc = argv.includes('--windows-qpc');
+  const qpcChild = argv.includes('--qpc-child');
+  if (qpc && (rate !== 2000 || procs !== 4 || lanes !== 128 || !outDir || isChildWorker ||
+      durationSec !== (mode === 'null-calib' ? 15 : 30) || (qpcChild && !process.send))) {
+    throw Error('QPC control requires 2k, 4x128, 15s calibration or 30s step');
+  }
+
   // Fail-closed prerequisite gate for live seckill runs
   if (mode === 'seckill' && !isChildWorker) {
     verifySeckillPrerequisites({
@@ -675,12 +766,14 @@ async function runFleetCli(argv) {
       calibVerdictPath,
       rate,
     });
+    const calibration = JSON.parse(fs.readFileSync(calibVerdictPath, 'utf8'));
+    if (qpc !== (calibration.clock_basis === 'windows-qpc-v1')) throw Error('clock basis mismatch');
   }
-
+  if (qpc && !qpcChild) return qpcFleet(argv);
   let commonStartEpochMs = startEpochArg ? parseInt(startEpochArg, 10) : null;
 
   let commonStartNs = argVal(argv, '--start-mono-ns', '');
-  if (procs > 1) {
+  if (!qpc && procs > 1) {
     if (!outDir) {
       throw new Error('--out-dir is required when --procs > 1');
     }
@@ -740,6 +833,7 @@ async function runFleetCli(argv) {
   }
 
   const report = await runLoad({
+    qpc,
     mode,
     host,
     port,
@@ -759,6 +853,7 @@ async function runFleetCli(argv) {
   } else {
     process.stdout.write(text);
   }
+  if (qpcChild) process.disconnect();
 }
 
 // The controller requests a stamp *after* each read. Even a delayed reply can

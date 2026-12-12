@@ -292,6 +292,40 @@ async function testMonotonicWindowAndClockDriftTelemetry() {
   }
 }
 
+async function testQpcSocketReceipts() {
+  // Single loopback request on the in-process fixture. No Compose target.
+  const srv = createNullServer();
+  await new Promise(resolve => srv.listen(0, '127.0.0.1', resolve));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qpc-test-'));
+  const events = [];
+  const send = process.send;
+  const listeners = process.listeners('message');
+  try {
+    process.send = msg => {
+      if (msg === 'ready') {
+        process.emit('message', 0);
+        process.emit('message', 'stop');
+      } else events.push(msg);
+    };
+    const report = await client.runLoad({
+      qpc: true, mode: 'null-calib', host: '127.0.0.1', port: srv.address().port,
+      lanes: 1, durationSec: 0.002, rate: 500, skipWarmup: true,
+      idsOut: path.join(dir, 'ids'), uncertainOut: path.join(dir, 'unknown'), failedOut: path.join(dir, 'fail'),
+    });
+    assert.deepStrictEqual(events, [[0, 'w', 50000000], [0, 'success', [200, '1']]]);
+    assert.strictEqual(report.accepted_total, 1);
+    assert.strictEqual(fs.readFileSync(path.join(dir, 'ids'), 'utf8'), '1\t50000000\n');
+  } finally {
+    for (const handler of process.listeners('message')) {
+      if (!listeners.includes(handler)) process.off('message', handler);
+    }
+    if (send) process.send = send;
+    else delete process.send;
+    srv.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 async function testWallStepsWithScriptedRequest() {
   const { EventEmitter } = require('events');
   const saved = [Date.now, process.hrtime.bigint, http.request];
@@ -355,6 +389,7 @@ function testClockStreamAndWindowEdges() {
 }
 
 (async () => {
+  await testQpcSocketReceipts();
   await testWallStepsWithScriptedRequest();
   testClockStreamAndWindowEdges();
   await testTargetGuard();
@@ -363,7 +398,7 @@ function testClockStreamAndWindowEdges() {
   await testInProcessNullServerSmoke();
   await testUncertainAndFailedRecording();
   await testMonotonicWindowAndClockDriftTelemetry();
-  console.log('test_openloop_client.js: ALL 8 TESTS PASSED');
+  console.log('test_openloop_client.js: ALL 9 TESTS PASSED');
 })().catch((err) => {
   console.error(err);
   process.exit(1);
