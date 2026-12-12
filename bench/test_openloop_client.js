@@ -168,6 +168,10 @@ async function testInProcessNullServerSmoke() {
     assert.strictEqual(rep.uncertain_count, 0);
     assert.strictEqual(rep.failed_count, 0);
     assert.ok(Array.isArray(rep.window_series) && rep.window_series.length >= 1);
+  for (const row of rep.window_series) {
+    assert.strictEqual(typeof row.mono_t_sec, 'number', 'every window_series row must include mono_t_sec');
+    assert.ok(Number.isFinite(row.mono_t_sec) && row.mono_t_sec >= 0, 'mono_t_sec must be finite non-negative');
+  }
     assert.ok(typeof rep.client_cpu_pct === 'number' && Number.isFinite(rep.client_cpu_pct));
     assert.ok(typeof rep.client_event_loop_p99_ms === 'number' && Number.isFinite(rep.client_event_loop_p99_ms));
     assert.ok(rep.max_in_flight >= 1 && rep.max_in_flight <= 16);

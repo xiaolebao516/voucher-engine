@@ -548,6 +548,7 @@ async function runLoad(opts) {
   ) {
     windowSeries.push({
       t_sec: +durationSec.toFixed(3),
+      mono_t_sec: +(Math.min(Number(finishNs - t0Ns) / 1e9, durationSec)).toFixed(3),
       ts_epoch_ms: Math.min(actualFinishEpochMs, windowEndEpochMs),
       written_cum: writtenInWindow,
       accepted_cum: acceptedInWindow,
