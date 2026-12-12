@@ -159,3 +159,7 @@ Only `test_fault2_binding` was rerun against `f9e30eba3da3b3474472fc544fe5ed1568
 - **Handoff — GPT static review**: verify only `d9a8179..a6ff5c6` (`compose.fault2.template.yml`, `test_fault2_binding.py`, `FAULT2_REBIND_CHECKLIST.md`) and `P0_REUSABLE_CONFIG.md` alignment; confirm zero changes to `p0-fault2-binding.patch`, `init.fault2.sql`, business `a3f5c490`, permissions, or ports.
 - **Handoff — Grok S6c-only parity rerun (after GPT PASS & after S4a–S6b finish cleanly)**: do not interrupt running S4a–S6b and keep their independent results/evidence intact; rerun `test_fault2_binding.py` on `a6ff5c6`; update `compose.yml` `redis` service only, re-pin new `compose.yml` SHA-256 & recreated `ve-p0vfault2-redis` 64-hex ID, verify actual `CONFIG GET appendonly=yes` / `maxmemory=268435456` / `maxmemory-policy=noeviction` + read-only preflight, then rerun `s6c-redis-outage` only.
 - No EE317 operation, no dispatch, no merge; business `a3f5c490`, permissions, ports, old scenes, and Fin untouched.
+
+## Fault2 S4a — PASS
+
+`2026-12-12T07:24:16Z`–`2026-12-12T07:31:11Z`, exit 0. Before app start: ready 200, messages 200, unacked 0, consumers 0, publish 200. After: deliver 200, ack 200, redeliver 0, orders 100, db stock 900, redis stock 900, intra-batch dup log 50, compensation log 50, DLQ 0. S4b continued. S6c stays for the later parity run. Same entry: [`P0_REUSABLE_CONFIG.md`](https://github.com/xiaolebao516/voucher-engine/blob/report/p0-s2re-result-feed/P0_REUSABLE_CONFIG.md).
