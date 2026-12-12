@@ -31,6 +31,89 @@ async function testTargetGuard() {
   assert.ok(res.stderr.includes('refusing unapproved target'));
 }
 
+function testPrerequisiteGateEnforcement() {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openloop-prereq-'));
+  try {
+    const manifestPath = path.join(tmpDir, 'manifest.json');
+    const beforeOkPath = path.join(tmpDir, 'before.ok');
+    const calibPath = path.join(tmpDir, 'calib_verdict.json');
+
+    fs.writeFileSync(
+      manifestPath,
+      JSON.stringify({ project: 've-cap-openloop-demo01', config_fingerprint: 'fp123' }),
+      'utf8'
+    );
+    fs.writeFileSync(
+      beforeOkPath,
+      JSON.stringify({ verdict: 'PASS', project: 've-cap-openloop-demo01', config_fingerprint: 'fp123' }),
+      'utf8'
+    );
+    fs.writeFileSync(
+      calibPath,
+      JSON.stringify({ verdict: 'PASS', config_fingerprint: 'fp123', target_qps: 4000 }),
+      'utf8'
+    );
+
+    const ok = client.verifySeckillPrerequisites({
+      manifestPath,
+      beforeOkPath,
+      calibVerdictPath: calibPath,
+      rate: 2000,
+    });
+    assert.strictEqual(ok.project, 've-cap-openloop-demo01');
+
+    // Rate above calibration must fail
+    assert.throws(
+      () =>
+        client.verifySeckillPrerequisites({
+          manifestPath,
+          beforeOkPath,
+          calibVerdictPath: calibPath,
+          rate: 5000,
+        }),
+      /target_qps=4000 < requested rate=5000/
+    );
+
+    // Mismatched config_fingerprint must fail
+    fs.writeFileSync(
+      calibPath,
+      JSON.stringify({ verdict: 'PASS', config_fingerprint: 'wrong-fp', target_qps: 4000 }),
+      'utf8'
+    );
+    assert.throws(
+      () =>
+        client.verifySeckillPrerequisites({
+          manifestPath,
+          beforeOkPath,
+          calibVerdictPath: calibPath,
+          rate: 2000,
+        }),
+      /config_fingerprint/
+    );
+
+    // CLI mode=seckill without before.ok/calib_verdict must fail closed even for pinned target
+    const res = spawnSync(
+      process.execPath,
+      [
+        path.join(__dirname, 'openloop_client.js'),
+        '--mode=seckill',
+        '--host=cap-openloop-app',
+        '--port=8081',
+        '--rate=2000',
+        '--duration-sec=1',
+        `--manifest=${manifestPath}`,
+        `--before-ok=${path.join(tmpDir, 'missing-before.ok')}`,
+        `--calib-verdict=${calibPath}`,
+      ],
+      { encoding: 'utf8' }
+    );
+    assert.strictEqual(res.status, 2, 'seckill CLI must fail closed without before.ok');
+    assert.ok(res.stderr.includes('missing required before.ok'));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
 function testClassificationAndSplit() {
   assert.deepStrictEqual(client.splitRate(2000, 4), [500, 500, 500, 500]);
   assert.deepStrictEqual(client.splitRate(150, 8), [19, 19, 19, 19, 19, 19, 18, 18]);
@@ -57,24 +140,34 @@ async function testInProcessNullServerSmoke() {
   const failedOut = path.join(tmpDir, 'failed_p0.txt');
 
   try {
+    const startEpochMs = Date.now() + 150;
     const rep = await client.runLoad({
       mode: 'null-calib',
       host: '127.0.0.1',
       port,
       lanes: 16,
-      durationSec: 0.4,
+      durationSec: 1.0,
       rate: 100,
       procId: 0,
+      startEpochMs,
       idsOut,
       uncertainOut,
       failedOut,
     });
-    assert.strictEqual(rep.planned_slots, 40);
-    assert.ok(rep.written_total > 0 && rep.written_total <= 40);
+    assert.strictEqual(rep.schema_version, 'openloop-client-v2');
+    assert.strictEqual(rep.window_start_epoch_ms, startEpochMs);
+    assert.strictEqual(rep.window_end_epoch_ms, startEpochMs + 1000);
+    assert.ok(rep.actual_start_epoch_ms >= startEpochMs - 5);
+    assert.ok(rep.actual_finish_epoch_ms >= rep.actual_start_epoch_ms);
+    assert.strictEqual(rep.planned_slots, 100);
+    assert.ok(rep.written_total > 0 && rep.written_total <= 100);
+    assert.ok(rep.written_in_window > 0 && rep.written_in_window <= rep.written_total);
+    assert.ok(rep.accepted_in_window > 0 && rep.accepted_in_window <= rep.accepted_total);
     assert.strictEqual(rep.written_total, rep.completed_total);
     assert.strictEqual(rep.accepted_total, rep.confirmed_ids_count);
     assert.strictEqual(rep.uncertain_count, 0);
     assert.strictEqual(rep.failed_count, 0);
+    assert.ok(Array.isArray(rep.window_series) && rep.window_series.length >= 1);
     assert.ok(typeof rep.client_cpu_pct === 'number' && Number.isFinite(rep.client_cpu_pct));
     assert.ok(typeof rep.client_event_loop_p99_ms === 'number' && Number.isFinite(rep.client_event_loop_p99_ms));
     assert.ok(rep.max_in_flight >= 1 && rep.max_in_flight <= 16);
@@ -104,6 +197,7 @@ async function testUncertainAndFailedRecording() {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end('{"message":"抢券成功 订单号：1001"}');
       } else if (n === 2) {
+        // Missing order ID -> must be classified as uncertain, NOT confirmed
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end('{"message":"抢券成功"}');
       } else if (n === 3) {
@@ -146,10 +240,11 @@ async function testUncertainAndFailedRecording() {
 
 (async () => {
   await testTargetGuard();
+  testPrerequisiteGateEnforcement();
   testClassificationAndSplit();
   await testInProcessNullServerSmoke();
   await testUncertainAndFailedRecording();
-  console.log('test_openloop_client.js: ALL 4 TESTS PASSED');
+  console.log('test_openloop_client.js: ALL 5 TESTS PASSED');
 })().catch((err) => {
   console.error(err);
   process.exit(1);

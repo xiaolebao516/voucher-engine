@@ -10,18 +10,22 @@
  *   - Fail-closed target guard:
  *       mode=seckill    -> ONLY cap-openloop-app:8081
  *       mode=null-calib -> ONLY cap-openloop-null:8099
+ *   - Fail-closed prerequisite gate (mode=seckill CLI):
+ *       Requires manifest.json, matching before.ok (project + config_fingerprint),
+ *       and matching PASS calib_verdict.json (config_fingerprint + target_qps >= rate).
+ *   - Shared wall-clock injection window across all workers (--start-epoch-ms):
+ *       Records window_start_epoch_ms, window_end_epoch_ms, actual_start_epoch_ms,
+ *       actual_finish_epoch_ms, in-window written/accepted counts, and 1s aligned
+ *       cumulative window_series so DB/MQ samples share the exact same window.
  *   - Separates:
- *       1) planned_slots   (monotonic arrival slots in [t0, deadline))
- *       2) written_total   (client-side socket write completion via req 'finish',
- *                           explicitly NOT claiming server receipt)
- *       3) accepted_total  (HTTP 200 + '抢券成功' + valid numeric order ID)
+ *       1) planned_slots   (monotonic arrival slots in [window_start, window_end))
+ *       2) written_total / written_in_window (client-side req 'finish', NOT server receipt)
+ *       3) accepted_total / accepted_in_window (HTTP 200 + '抢券成功' + valid numeric order ID)
  *       4) completed_total (all finished responses + transport errors)
  *   - Never auto-retries any request after dispatch.
  *   - Exports confirmed order IDs, uncertain records, and failed records.
  *   - Samples client CPU % (process.cpuUsage) and event-loop delay P99
  *     (perf_hooks.monitorEventLoopDelay) directly in-process.
- *   - Supports --procs=N to fan out N worker processes inside the isolated
- *     loadgen container using exact integer rate splitting (divmod).
  */
 
 const fs = require('fs');
@@ -50,6 +54,61 @@ function validateTarget(mode, host, port) {
       `only ${expected.host}:${expected.port} is allowed`
     );
   }
+}
+
+function verifySeckillPrerequisites({ manifestPath, beforeOkPath, calibVerdictPath, rate }) {
+  if (!manifestPath || !fs.existsSync(manifestPath)) {
+    throw new Error(`missing required manifest.json at ${manifestPath || '<unset>'}`);
+  }
+  if (!beforeOkPath || !fs.existsSync(beforeOkPath)) {
+    throw new Error(`missing required before.ok gate at ${beforeOkPath || '<unset>'}`);
+  }
+  if (!calibVerdictPath || !fs.existsSync(calibVerdictPath)) {
+    throw new Error(`missing required calib_verdict.json at ${calibVerdictPath || '<unset>'}`);
+  }
+
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  const project = manifest.project;
+  const fingerprint = manifest.config_fingerprint;
+  if (!project || !fingerprint) {
+    throw new Error('manifest.json missing project or config_fingerprint');
+  }
+
+  let beforeGate;
+  try {
+    beforeGate = JSON.parse(fs.readFileSync(beforeOkPath, 'utf8'));
+  } catch (err) {
+    throw new Error(`before.ok is not valid JSON gate record: ${err.message}`);
+  }
+  if (
+    beforeGate.verdict !== 'PASS' ||
+    beforeGate.project !== project ||
+    beforeGate.config_fingerprint !== fingerprint
+  ) {
+    throw new Error(
+      `before.ok gate mismatch: verdict=${beforeGate.verdict}, project=${beforeGate.project}, ` +
+      `expected project=${project} and matching config_fingerprint`
+    );
+  }
+
+  let calib;
+  try {
+    calib = JSON.parse(fs.readFileSync(calibVerdictPath, 'utf8'));
+  } catch (err) {
+    throw new Error(`calib_verdict.json is not valid JSON: ${err.message}`);
+  }
+  if (calib.verdict !== 'PASS') {
+    throw new Error(`calibration verdict is ${calib.verdict}, expected PASS`);
+  }
+  if (calib.config_fingerprint !== fingerprint) {
+    throw new Error(
+      `calibration config_fingerprint=${calib.config_fingerprint} does not match manifest=${fingerprint}`
+    );
+  }
+  if (!Number.isFinite(Number(calib.target_qps)) || Number(calib.target_qps) < rate) {
+    throw new Error(`calibration target_qps=${calib.target_qps} < requested rate=${rate}`);
+  }
+  return { project, config_fingerprint: fingerprint, calib_target_qps: Number(calib.target_qps) };
 }
 
 function splitRate(totalRate, procs) {
@@ -138,6 +197,11 @@ function histPct(h, p) {
   return +(pairs[pairs.length - 1][0] / 1000).toFixed(2);
 }
 
+function sleepMs(ms) {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 async function runLoad(opts) {
   const {
     mode,
@@ -148,6 +212,7 @@ async function runLoad(opts) {
     rate,
     procId = 0,
     userBaseOffset = 50_000_000,
+    startEpochMs = null,
     idsOut = '',
     uncertainOut = '',
     failedOut = '',
@@ -272,18 +337,37 @@ async function runLoad(opts) {
     );
   }
 
+  // Align all worker processes to the same real wall-clock injection window
+  let windowStartEpochMs;
+  if (Number.isFinite(startEpochMs) && startEpochMs > 0) {
+    windowStartEpochMs = Math.round(startEpochMs);
+    const waitMs = windowStartEpochMs - Date.now();
+    if (waitMs > 0) {
+      await sleepMs(waitMs);
+    }
+  } else {
+    windowStartEpochMs = Date.now();
+  }
+  const actualStartEpochMs = Date.now();
+  const windowEndEpochMs = windowStartEpochMs + Math.round(durationSec * 1000);
+
   const elMonitor = monitorEventLoopDelay({ resolution: 1 });
   elMonitor.enable();
   const cpuStart = process.cpuUsage();
 
-  const t0Ns = process.hrtime.bigint();
+  const lateOffsetMs = Math.max(0, actualStartEpochMs - windowStartEpochMs);
+  const t0Ns = process.hrtime.bigint() - BigInt(lateOffsetMs) * 1_000_000n;
   const deadlineNs = t0Ns + BigInt(Math.round(durationSec * 1e9));
   const plannedSlots = Math.floor(rate * durationSec);
 
   let slotSeq = 0;
   let dispatched = 0;
   let writtenTotal = 0;
+  let writtenInWindow = 0;
   let completedTotal = 0;
+  let completedInWindow = 0;
+  let acceptedInWindow = 0;
+  let acceptedTotalLive = 0;
   let inFlight = 0;
   let maxInFlight = 0;
   let unissuedSlots = 0;
@@ -295,17 +379,37 @@ async function runLoad(opts) {
   const uncertainLines = [];
   const failedLines = [];
 
-  const writtenPerSec = [];
-  const completedPerSec = [];
-  let prevWritten = 0;
-  let prevCompleted = 0;
-
-  const tick = setInterval(() => {
-    writtenPerSec.push(writtenTotal - prevWritten);
-    prevWritten = writtenTotal;
-    completedPerSec.push(completedTotal - prevCompleted);
-    prevCompleted = completedTotal;
-  }, 1000);
+  // Aligned 1s cumulative snapshots over [windowStartEpochMs, windowEndEpochMs]
+  const windowSeries = [];
+  const seriesTimers = [];
+  const fullSecs = Math.max(1, Math.floor(durationSec));
+  for (let sec = 1; sec <= fullSecs; sec++) {
+    const targetMs = windowStartEpochMs + sec * 1000;
+    const delay = Math.max(0, targetMs - Date.now());
+    const tm = setTimeout(() => {
+      windowSeries.push({
+        t_sec: sec,
+        ts_epoch_ms: Date.now(),
+        written_cum: writtenTotal,
+        accepted_cum: acceptedTotalLive,
+        completed_cum: completedTotal,
+      });
+    }, delay);
+    seriesTimers.push(tm);
+  }
+  if (durationSec > fullSecs) {
+    const endDelay = Math.max(0, windowEndEpochMs - Date.now());
+    const tm = setTimeout(() => {
+      windowSeries.push({
+        t_sec: +durationSec.toFixed(3),
+        ts_epoch_ms: Date.now(),
+        written_cum: writtenTotal,
+        accepted_cum: acceptedTotalLive,
+        completed_cum: completedTotal,
+      });
+    }, endDelay);
+    seriesTimers.push(tm);
+  }
 
   let wakeQueue = [];
   let wakeTimer = null;
@@ -349,6 +453,7 @@ async function runLoad(opts) {
   }
 
   function record(uid, r) {
+    const nowMs = Date.now();
     const bucket = (acc[r.cat] = acc[r.cat] || {
       n: 0,
       e2e: {},
@@ -372,6 +477,8 @@ async function runLoad(opts) {
 
     if (r.cat === 'success' && r.orderId) {
       confirmedLines.push(`${r.orderId}\t${uid}`);
+      acceptedTotalLive++;
+      if (nowMs <= windowEndEpochMs) acceptedInWindow++;
     } else if (
       r.cat === 'success_no_id' ||
       r.cat.startsWith('http_') ||
@@ -382,6 +489,7 @@ async function runLoad(opts) {
       failedLines.push(`${uid}\t${r.cat}\t${r.errDetail || `status=${r.statusCode}`}`);
     }
     completedTotal++;
+    if (nowMs <= windowEndEpochMs) completedInWindow++;
   }
 
   async function lane() {
@@ -402,6 +510,7 @@ async function runLoad(opts) {
       const reqPath = `/api/voucher/1/seckill?userId=${uid}`;
       const r = await oneRequest(uid, targetNs, 'POST', reqPath, () => {
         writtenTotal++;
+        if (Date.now() <= windowEndEpochMs) writtenInWindow++;
       });
       inFlight--;
       record(uid, r);
@@ -409,17 +518,33 @@ async function runLoad(opts) {
   }
 
   await Promise.all(Array.from({ length: lanes }, () => lane()));
-  clearInterval(tick);
+  for (const tm of seriesTimers) clearTimeout(tm);
   if (wakeTimer) clearTimeout(wakeTimer);
 
-  const elapsedNs = process.hrtime.bigint() - t0Ns;
-  const elapsedSec = Number(elapsedNs) / 1e9;
+  const actualFinishEpochMs = Date.now();
+  const elapsedWithTailSec = Number(process.hrtime.bigint() - t0Ns) / 1e9;
+  const tailDrainSec = Math.max(0, (actualFinishEpochMs - windowEndEpochMs) / 1000);
   const cpuDelta = process.cpuUsage(cpuStart);
   const cpuUsedSec = (cpuDelta.user + cpuDelta.system) / 1e6;
-  const clientCpuPct = elapsedSec > 0 ? +((cpuUsedSec / elapsedSec) * 100).toFixed(2) : 0.0;
+  const clientCpuPct =
+    elapsedWithTailSec > 0 ? +((cpuUsedSec / elapsedWithTailSec) * 100).toFixed(2) : 0.0;
   elMonitor.disable();
   const eventLoopP99Ms = +(elMonitor.percentile(99) / 1e6).toFixed(3);
   agent.destroy();
+
+  // Ensure the final window boundary point exists in windowSeries
+  if (
+    windowSeries.length === 0 ||
+    windowSeries[windowSeries.length - 1].t_sec < +durationSec.toFixed(3) - 0.05
+  ) {
+    windowSeries.push({
+      t_sec: +durationSec.toFixed(3),
+      ts_epoch_ms: Math.min(actualFinishEpochMs, windowEndEpochMs),
+      written_cum: writtenInWindow,
+      accepted_cum: acceptedInWindow,
+      completed_cum: completedInWindow,
+    });
+  }
 
   if (slotSeq < plannedSlots) {
     unissuedSlots += plannedSlots - slotSeq;
@@ -472,7 +597,7 @@ async function runLoad(opts) {
   }
 
   return {
-    schema_version: 'openloop-client-v1',
+    schema_version: 'openloop-client-v2',
     mode,
     target_host: host,
     target_port: port,
@@ -480,14 +605,22 @@ async function runLoad(opts) {
     lanes,
     target_qps: rate,
     duration_sec: durationSec,
-    elapsed_sec: +elapsedSec.toFixed(4),
+    window_start_epoch_ms: windowStartEpochMs,
+    window_end_epoch_ms: windowEndEpochMs,
+    actual_start_epoch_ms: actualStartEpochMs,
+    actual_finish_epoch_ms: actualFinishEpochMs,
+    elapsed_sec: +elapsedWithTailSec.toFixed(4),
+    tail_drain_sec: +tailDrainSec.toFixed(4),
     planned_slots: plannedSlots,
     dispatched_total: dispatched,
     unissued_slots: unissuedSlots,
     written_total: writtenTotal,
+    written_in_window: writtenInWindow,
     written_note: 'client_side_socket_write_finish_event_not_server_receipt',
     completed_total: completedTotal,
+    completed_in_window: completedInWindow,
     accepted_total: cats.success || 0,
+    accepted_in_window: acceptedInWindow,
     confirmed_ids_count: confirmedLines.length,
     uncertain_count: uncertainLines.length,
     failed_count: failedLines.length,
@@ -504,8 +637,7 @@ async function runLoad(opts) {
       e2e: histPairs(allE2e),
       resp: histPairs(allResp),
     },
-    written_per_sec: writtenPerSec,
-    completed_per_sec: completedPerSec,
+    window_series: windowSeries,
   };
 }
 
@@ -529,14 +661,34 @@ async function runFleetCli(argv) {
   const idsOut = argVal(argv, '--ids-out', '');
   const uncertainOut = argVal(argv, '--uncertain-out', '');
   const failedOut = argVal(argv, '--failed-out', '');
+  const startEpochArg = argVal(argv, '--start-epoch-ms', '');
+  const manifestPath = argVal(argv, '--manifest', '/work/manifest.json');
+  const beforeOkPath = argVal(argv, '--before-ok', outDir ? path.join(outDir, 'before.ok') : '');
+  const calibVerdictPath = argVal(argv, '--calib-verdict', '');
+  const isChildWorker = argVal(argv, '--worker-child', '0') === '1';
 
   validateTarget(mode, host, port);
+
+  // Fail-closed prerequisite gate for live seckill runs
+  if (mode === 'seckill' && !isChildWorker) {
+    verifySeckillPrerequisites({
+      manifestPath,
+      beforeOkPath,
+      calibVerdictPath,
+      rate,
+    });
+  }
+
+  let commonStartEpochMs = startEpochArg ? parseInt(startEpochArg, 10) : null;
 
   if (procs > 1) {
     if (!outDir) {
       throw new Error('--out-dir is required when --procs > 1');
     }
     fs.mkdirSync(outDir, { recursive: true });
+    if (!Number.isFinite(commonStartEpochMs) || commonStartEpochMs <= 0) {
+      commonStartEpochMs = Date.now() + 2000;
+    }
     const perRates = splitRate(rate, procs);
     const children = perRates.map((perRate, idx) => {
       const childArgs = [
@@ -549,6 +701,8 @@ async function runFleetCli(argv) {
         `--rate=${perRate}`,
         `--procs=1`,
         `--proc-id=${idx}`,
+        `--worker-child=1`,
+        `--start-epoch-ms=${commonStartEpochMs}`,
         `--out-json=${path.join(outDir, `client_p${idx}.json`)}`,
         `--ids-out=${path.join(outDir, `confirmed_p${idx}.txt`)}`,
         `--uncertain-out=${path.join(outDir, `uncertain_p${idx}.txt`)}`,
@@ -590,6 +744,7 @@ async function runFleetCli(argv) {
     durationSec,
     rate,
     procId,
+    startEpochMs: commonStartEpochMs,
     idsOut: effectiveIdsOut,
     uncertainOut: effectiveUncertainOut,
     failedOut: effectiveFailedOut,
@@ -612,6 +767,7 @@ if (require.main === module) {
 module.exports = {
   PINNED_TARGETS,
   validateTarget,
+  verifySeckillPrerequisites,
   splitRate,
   extractOrderId,
   classifyResponse,
