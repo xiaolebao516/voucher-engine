@@ -1,36 +1,50 @@
-# P0 S4-S6 新隔离故障栈（`ve-p0v-fault2-20261212`）绑定与核对清单
+# S4–S6 新隔离合成栈 (`ve-p0v-fault2-20261212`) 绑定、初始化材料与核对清单
 
-本候选在保留首轮 S4a `INVALID` 现场（`ve-p0v-fault-20261212` / `ve-p0vfault-*`，`SCENE_HOLD` 与 200 条队列消息原样不动）的前提下，一次性补齐全新隔离合成故障栈 **`ve-p0v-fault2-20261212`（容器前缀 `ve-p0vfault2-*`）** 的全套脚本绑定、脱敏 Compose 模板、强制实模块离线校验与前置门禁清单，并与已审过的 S4a 队列计数轮询补丁（`04fa36bce334cf393dec4d3c879d533273105815`）正交组合。
+本分支基于已确认的 `04fa36bce334cf393dec4d3c879d533273105815`（S4a 队列计数等待）及 `543c9384d79deafbb01d2055a3b19c05567251e9`（三脚本绑定与 Compose/测试复核通过），**一次性补齐**脱敏固定的库初始化脚本与新 vhost 六队列正常应用声明流程，用于在不触碰、不清理保留的 S4a `INVALID` 现场（`ve-p0v-fault-20261212`）的前提下，在全新隔离栈完成 S0 与 S4a–S6c 复测。
 
-业务代码保持 `a3f5c490ca07b08a5ff4578ffa4336f32a8bcbbf`（`p0-a3f5c490.jar`）零改动；不触碰 Fin、旧 S2 现场（`ve-p0v2-*`）、诊断栈、S2 三轮 PASS 栈（`ve-p0vs2re-*`）以及首轮故障 `INVALID` 现场（`ve-p0vfault-*`）。
+## 1. 全套固定目标绑定（与旧现场、S2re、保留 S4a INVALID、Fin 彻底隔离）
 
-## 1. 全套固定目标绑定表
-
-| 绑定项 | 旧基线 (`3e63eb59` / `3fb57101`) | 已保留的首轮故障栈 (`f6ed03e`, HOLD) | 新故障专用栈（本候选） |
-| :--- | :--- | :--- | :--- |
-| `RUN_ID` / `p0v.run` / 哨兵 | `ve-p0v-20261212` | `ve-p0v-fault-20261212` | `ve-p0v-fault2-20261212` |
-| `P0_SHA` / JAR | `50c1161...` / `p0-50c1161.jar` | `a3f5c490...` / `p0-a3f5c490.jar` | `a3f5c490ca07b08a5ff4578ffa4336f32a8bcbbf` / `p0-a3f5c490.jar` |
-| 隔离网络 | `ve-p0v2-net` | `ve-p0vfault-net` | `ve-p0vfault2-net` |
-| 容器白名单 (`ALLOWED`) | `ve-p0v2-{mysql,redis,mq,probe,app}` | `ve-p0vfault-{mysql,redis,mq,probe,app}` | `ve-p0vfault2-{mysql,redis,mq,probe,app}` |
-| 专用卷白名单 (`ALLOWED_VOLUMES`) | `ve-p0v2-20261212-{mysql,redis,mq}` | `ve-p0v-fault-20261212-{mysql,redis,mq}` | `ve-p0v-fault2-20261212-{mysql,redis,mq}` |
-| MySQL 库名 (`DB`) | `voucher_p0v2` | `voucher_p0vfault` | `voucher_p0vfault2` |
+| 绑定项 | 旧基线 (`3e63eb59`) | 保留的 S4a INVALID 栈 (`fault`) | 新隔离合成栈 (`fault2`) |
+| --- | --- | --- | --- |
+| `RUN_ID` / 哨兵 / `p0v.run` 标签 | `ve-p0v-20261212` | `ve-p0v-fault-20261212` | `ve-p0v-fault2-20261212` |
+| 业务固定 SHA (`P0_SHA`) | `50c1161a1de792558b82577b7520551d72c91d63` | `a3f5c490ca07b08a5ff4578ffa4336f32a8bcbbf` | `a3f5c490ca07b08a5ff4578ffa4336f32a8bcbbf` |
+| 固定 JAR | `jars/p0-50c1161.jar` | `jars/p0-a3f5c490.jar` | `jars/p0-a3f5c490.jar` |
+| 隔离网络 (`ISOLATED_NETWORK`) | `ve-p0v2-net` | `ve-p0vfault-net` | `ve-p0vfault2-net` |
+| 容器命名 | `ve-p0v2-{mysql,redis,mq,probe,app}` | `ve-p0vfault-{mysql,redis,mq,probe,app}` | `ve-p0vfault2-{mysql,redis,mq,probe,app}` |
+| 命名卷 | `ve-p0v2-20261212-{mysql,redis,mq}` | `ve-p0v-fault-20261212-{mysql,redis,mq}` | `ve-p0v-fault2-20261212-{mysql,redis,mq}` |
+| 数据库 (`DB`) | `voucher_p0v2` | `voucher_p0vfault` | `voucher_p0vfault2` |
 | RabbitMQ vhost (`VHOST`) | `p0v2` | `p0vfault` | `p0vfault2` |
 | 本机回环端口 (`HTTP` / `MQ_API`) | `127.0.0.1:18091` / `127.0.0.1:25683` | `127.0.0.1:18121` / `127.0.0.1:25733` | `127.0.0.1:18131` / `127.0.0.1:25743` |
 
-## 2. 建栈前必须补齐和独立核验的材料（不在云端猜测）
+## 2. 建栈前初始化材料与本机只读核验（脱敏固定，不在云端猜测）
 
 1. **回环端口占用**：云端无法访问 EE317，建栈前须先只读确认 `127.0.0.1:18131`（app）与 `127.0.0.1:25743`（RabbitMQ Management API）在 EE317 上空闲；若冲突须回报改端口并重新过审，不可私改。
-2. **本地 `init.sql` 哨兵初始化脚本**：审查分支不含 EE317 本地 `init.sql`，须从既有已核验模板复制至全新 RUN 目录，且**仅**将库名改为 `voucher_p0vfault2`、将哨兵值改为 `ve-p0v-fault2-20261212`（其余表结构与初始数据零改动），并核验 `compose.yml`（由 `compose.fault2.template.yml` 复制）与 `init.sql` 只读挂载位于新 RUN 目录内。实际初始化文件必须提供脱敏差异及 SHA-256，核验 `p0v_sentinel(id=1,run_id=...)` 和预检所需表、权限后方可使用；模板注释不代表已完成。
-3. **RabbitMQ 初始化交付缺失**：模板仅创建专用 vhost，空卷不会因此具备六条业务队列。必须补交经独立确认的专用拓扑初始化材料或正常应用声明流程（对应固定业务 SHA 的 `RabbitMqConfig.java`，仅新 vhost），包括交换机、绑定、六条 durable 队列及 TTL/DLX 参数。正式 S0 前只读核实拓扑和六条队列全空；不得借用或导入旧现场消息、旧身份或旧卷。未提供该材料前不得宣称可执行。
-4. **独立实际身份**：确认新 Compose project 名、容器名、网络名、卷名及 RUN 真实路径均未占用或复用；`mysql`、`redis`、`rabbitmq` 服务别名仅解析到本栈，Fin 与所有旧栈不在网络成员内。新 RUN 位于固定干净业务 checkout 下、满足 `REPO = RUN.parents[1]`，不能以旧目录改名或复用 HOLD。实际容器、网络、卷、镜像、挂载及回环端口只在本机核实。
+2. **脱敏固定的 `init.sql`（库、哨兵、8 张表与权限）**：
+   - 直接复用本分支固定的 [`init.fault2.sql`](./init.fault2.sql) 复制为新 RUN 目录下的 `./init.sql`（只读挂载到 `/docker-entrypoint-initdb.d/01-init.sql:ro`），**零改动、零凭据**。
+   - **SHA-256（LF）**：`6e903e0dfd09de9bb9992531415ae8a3087a4691908d9825adfd555a626dcb24`；相对已审基线 `4909a4a0/init.sql`（SHA-256 `4898616d9e9bd47008319647943cf5f247da4023aa3d0d559681ef34e70f5913`）**仅 2 行差异**：第 1 行注释更新为 `ve-p0v-fault2-20261212, database voucher_p0vfault2.`，第 77 行哨兵更新为 `INSERT INTO p0v_sentinel (id, run_id) VALUES (1, 've-p0v-fault2-20261212');`。
+   - **包含全部 8 张表与种子行**：`tb_voucher`（含 `id=1` 合成假券）、`tb_voucher_stock_bucket`（`CHECK (stock >= 0)`）、`tb_voucher_order`（`uk_user_voucher`；P0 覆盖索引 `idx_status_create_time` 仍由 `p0v_harness.py` `ensure_index(True)` 管理）、`tb_mq_consume_log`（`idx_create_time`）、`tb_local_message`（`uk_biz` / `idx_status_next_retry` / `idx_status_update_time`）、`p0v_sentinel(id=1, run_id='ve-p0v-fault2-20261212')`、`p0v_http_ok`、`p0v_uncertain_user`。
+   - **MySQL 8.0 权限核验**：`compose.fault2.template.yml` 通过 `MYSQL_DATABASE=voucher_p0vfault2` + `MYSQL_USER=${P0V_MYSQL_USER}`（须为非 `root` 专用测试账号）自动授予 `ALL PRIVILEGES ON voucher_p0vfault2.*`；因 `p0v_harness.py` 需只读查询 `information_schema.INNODB_METRICS`（`lock_deadlocks`），建栈后须以本栈 `root` 仅补授最小全局只读监控权限 `GRANT PROCESS ON *.* TO '<P0V_MYSQL_USER>'@'%'; FLUSH PRIVILEGES;`（禁止授跨库写权限或 `ALL ON *.*`），并只读核验 `SHOW GRANTS`、`SELECT run_id FROM p0v_sentinel WHERE id=1`、`SELECT DATABASE()` 与 `SELECT COUNT FROM information_schema.INNODB_METRICS WHERE NAME='lock_deadlocks'` 均成功。
+3. **新 vhost (`p0vfault2`) 六条业务队列的正常应用声明与空队列验证（对应 `a3f5c490` `RabbitMqConfig.java`，与 `1c42ea4` S0 PASS 同路径）**：
+   - 不导入任何旧卷、旧消息或手工伪造定义；拉起 `ve-p0vfault2-{mysql,redis,mq,probe}` 且 MySQL/RabbitMQ 就绪后，在 `ve-p0vfault2-net` 上以固定 JAR `jars/p0-a3f5c490.jar`（SHA-256 `6b4eb9230afb5c48919dd4128377391ff4b8c540e3cb890f07f0c74289515cb8`）和固定 P0 参数启动 `ve-p0vfault2-app`（仅连本栈 `mysql:3306/voucher_p0vfault2`、`redis:6379`、`rabbitmq:5672/p0vfault2`、`--seckill.rate-limit.enabled=false`、`concurrency=4`、`batch-size=250`、`prefetch=500`、`receive-timeout-ms=10`）。
+   - Spring AMQP `RabbitAdmin` 按固定业务代码 `RabbitMqConfig.java`（`a3f5c490`）在新 vhost `p0vfault2` 自动声明：
+     - 4 个持久化直连交换机（`durable=true, auto_delete=false`）：`order.direct.exchange`、`order.delay.exchange`、`order.dlx.exchange`、`order.retry.exchange`；
+     - 6 条持久化队列（`durable=true`）及精确参数与绑定：
+       1. `order.create.queue`（绑定 `order.direct.exchange` / `order.create`；`x-dead-letter-exchange=order.dlx.exchange`, `x-dead-letter-routing-key=order.dlq`）；
+       2. `order.delay.queue`（绑定 `order.delay.exchange` / `order.delay`；`x-message-ttl=900000`, `x-dead-letter-exchange=order.dlx.exchange`, `x-dead-letter-routing-key=order.timeout`）；
+       3. `order.timeout.dlq`（绑定 `order.dlx.exchange` / `order.timeout`）；
+       4. `order.retry.5s.queue`（绑定 `order.retry.exchange` / `order.retry.5s`；`x-message-ttl=5000`, `x-dead-letter-exchange=order.direct.exchange`, `x-dead-letter-routing-key=order.create`）；
+       5. `order.retry.30s.queue`（绑定 `order.retry.exchange` / `order.retry.30s`；`x-message-ttl=30000`, `x-dead-letter-exchange=order.direct.exchange`, `x-dead-letter-routing-key=order.create`）；
+       6. `order.dlq.queue`（绑定 `order.dlx.exchange` / `order.dlq`）。
+   - 正式 S0 前只读调用本栈 Management API（`/api/vhosts`、`/api/exchanges/p0vfault2`、`/api/queues/p0vfault2`、`/api/bindings/p0vfault2`）核实：仅使用 `p0vfault2`、上述 4 交换机/6 队列/6 绑定与 TTL/DLX 参数完全匹配、全部 6 条队列 `durable=true` 且 `messages=0 / messages_ready=0 / messages_unacknowledged=0`、`order.create.queue` 为 `consumers=4` 且手动 ACK。
+4. **独立实际身份**：确认新 Compose project 名（`ve-p0v-fault2-20261212`）、容器名、网络名、卷名及 RUN 真实路径均未占用或复用；`mysql`、`redis`、`rabbitmq` 服务别名仅解析到本栈，Fin 与所有旧栈不在网络成员内。新 RUN 位于固定干净业务 checkout 下、满足 `REPO = RUN.parents[1]`，不能以旧目录改名或复用 HOLD。实际容器、网络、卷、镜像、挂载及回环端口只在本机核实。
 
 ## 3. 补丁叠加顺序与强制离线回归（零 Docker / 零凭证）
 
-在独立副本目录准备基线三文件（`p0v_harness.py` 先应用 `f3acf48d` 的 `p0v_harness_docker_desktop_bind_fix.patch`，`p0v_fault_harness.py` @ `3e63eb59`，`load_ids.py` @ `84b9e99e`），然后按顺序应用：
-1. `p0-fault2-binding.patch`（作用于全部 3 个文件）
-2. `p0-fault-s4a-seed-wait.patch`（`04fa36bc`，作用于 `p0v_fault_harness.py`）
+在 `f3acf48d` + `3e63eb59` 基准三脚本副本上，按以下顺序叠加：
+1. `git apply p0-fault2-binding.patch`（作用于 `p0v_harness.py`、`p0v_fault_harness.py`、`load_ids.py`）
+2. `git apply p0-fault-s4a-seed-wait.patch`（来自 `04fa36bce334cf393dec4d3c879d533273105815`，作用于 `p0v_fault_harness.py`）
 
-三套离线校验必须全部通过且零 skip：
+随后强制运行全部 3 套离线回归（不可跳过）：
 ```bash
 FAULT2_REVIEW_BASE_DIR=/path/to/base_with_f3acf48d \
 FAULT2_REVIEW_PATCHED_DIR=/path/to/patched_fault2_copy \
@@ -45,8 +59,8 @@ python3 /path/to/test_bind_mount_isolation.py /path/to/patched_fault2_copy/p0v_h
 
 ## 4. 审过且获单独执行授权后的现场顺序（本轮严禁操作 EE317）
 
-1. 完成第 2 节全部材料与建栈前只读核实、第 3 节 3 套强制离线回归。Windows 真实路径回归不得以跳过代替通过。
-2. 在全新独立 RUN 目录放置 `compose.yml`、`init.sql`、`jars/p0-a3f5c490.jar` 及通过离线校验的 3 份脚本，仅在单独执行授权后准备新专用栈；拓扑初始化须采用第 2 节已独立确认的材料，不接触旧现场。
-3. 独立只读 `docker inspect` 采集新栈全部 64-hex 容器/网络 ID、`protected_mysql_id`（Fin），并计算钉死全部 5 份文件 SHA-256（`p0v_harness.py`、`p0v_fault_harness.py`、`load_ids.py`、`compose.yml`、`p0-a3f5c490.jar`），JAR 必须等于 `6b4eb9230afb5c48919dd4128377391ff4b8c540e3cb890f07f0c74289515cb8`。额外记录实际 init.sql 与拓扑初始化材料哈希，不代替现有门禁。
-4. 运行正式只读 S0：`p0v_harness.py preflight`，确认 `verdict=PASS`、MySQL 双 1（1/1）及 buffer pool 268435456、哨兵 `ve-p0v-fault2-20261212`、Fin 保护与 6 队列全空。
+1. 完成第 2 节全部材料核验（含 `init.fault2.sql` SHA-256 比对、端口空闲确认）与第 3 节 3 套强制离线回归。Windows 真实路径回归不得以跳过代替通过。
+2. 在全新独立 RUN 目录放置 `compose.yml`（由 `compose.fault2.template.yml` 复制）、`init.sql`（由 `init.fault2.sql` 复制，校验 SHA-256）、`jars/p0-a3f5c490.jar` 及通过离线校验的 3 份脚本；拉起 `ve-p0vfault2-{mysql,redis,mq,probe}`，补授 `PROCESS` 只读监控权限，再正常启动 `ve-p0vfault2-app` 声明新 vhost `p0vfault2` 的 4 交换机/6 队列/6 绑定并只读核实全空。
+3. 独立只读 `docker inspect` 采集新栈全部 64-hex 容器/网络 ID、`protected_mysql_id`（Fin），并计算钉死全部 5 份文件 SHA-256（`p0v_harness.py`、`p0v_fault_harness.py`、`load_ids.py`、`compose.yml`、`p0-a3f5c490.jar`），JAR 必须等于 `6b4eb9230afb5c48919dd4128377391ff4b8c540e3cb890f07f0c74289515cb8`。额外记录实际 `init.sql` SHA-256（`6e903e0dfd09de9bb9992531415ae8a3087a4691908d9825adfd555a626dcb24`）及新 vhost 拓扑只读快照，不代替现有门禁。
+4. 运行正式只读 S0：`p0v_harness.py preflight`，确认 `verdict=PASS`、MySQL 双 1（1/1）及 buffer pool `268435456`、哨兵 `ve-p0v-fault2-20261212`、Fin 保护与 6 队列全空。
 5. S0 PASS 后按序执行并留档脱敏报告：`s4a-intrabatch` -> `s4b-crossbatch` -> `s5-restart` -> `s6a-timeout-batch` -> `s6b-refund-replay` -> `s6c-redis-outage`；任一步非 PASS 或触发 `SCENE_HOLD` 立即停手并保留现场。
