@@ -1,0 +1,21 @@
+{
+  "batch_id": "20261212T061930Z-preflight-172244",
+  "verdict": "PASS",
+  "exit_code": 0,
+  "p0_sha": "a3f5c490ca07b08a5ff4578ffa4336f32a8bcbbf",
+  "fixed_tree": "f6ed03e0116ea4ce0baf5d4c2e671ab1158a0606",
+  "jar_sha256": "6b4eb9230afb5c48919dd4128377391ff4b8c540e3cb890f07f0c74289515cb8",
+  "harness_sha256": "b73841664de27a6fed23eb57180e02a4d87db8b0f50b83d8d1d7e4fec63cba02",
+  "fault_harness_sha256": "a596164ee1223e44a0392d03fd9ac3ed312b6c6cddff2b2c8306e0c5864ed16f",
+  "load_ids_sha256": "a615f5b2060ec2d91407dbefa3462722b47d01e2866042bf3eb5671acb2fef16",
+  "compose_sha256": "9127d81d60f0904e86e6ed7897302f634499d91967f8c71a757ad484422d83aa",
+  "sentinel": "ve-p0v-fault-20261212",
+  "database": "voucher_p0vfault",
+  "rabbitmq_version": "3.13.7",
+  "orders": 0,
+  "create_queue_consumers": 4,
+  "create_queue_messages": 0,
+  "channel_confirm": true,
+  "consumer_ack_required": true,
+  "scene_hold": false
+}
