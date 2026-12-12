@@ -112,3 +112,7 @@ S4b 于 `2026-12-12T07:31:11Z` 开始，`2026-12-12T07:38:47Z` 结束，退出�
 - 保留当前 `fault2` 已在跑/已完成的 S4a–S6b 独立结果、不中断在跑场景；待原 GPT 静态复核通过且 S4a–S6b 完成后，仅更新 `compose.yml` 中 `redis` 配置、重跑 `test_fault2_binding.py`、重新采集并钉死新 `compose.yml` SHA-256 与重建后的 `ve-p0vfault2-redis` 容器 ID，并在通过 Redis 生效值门禁与正式只读预检后只补跑同口径 S6c。
 
 全文仍保持**草案**（不标已验证），待 S6c 补跑及复位/重建步骤补齐后再更新。
+
+## fault2 Redis 生效后的正式 S0 — PASS
+
+批次 `20261212T082013Z-preflight-165148`，退出码 0，`verdict=PASS`。哨兵 `ve-p0v-fault2-20261212`，库 `voucher_p0vfault2`。双 1，缓冲池 `268435456`。六条队列消息为 0。订单、发件箱、消费日志为 0。Redis 实际值是 `appendonly yes`、`maxmemory 268435456`、`maxmemory-policy noeviction`。Redis 容器 `33b7f6590f88d88c69c7449baf630b3732c91c9f0ac7740661da8e12f52db725`，没有宿主机端口，卷仍是 `ve-p0v-fault2-20261212-redis`。compose `c80ca2d0e2c0bcd7988ac47891feed9f5a4c34a2063b935fe69f9763ff1ae29e`。故障脚本 `a4306e367589068f9147698d659a26595e0f0bb507322144ca334b3e94c57d8c`。原先那次 S5 仍是 `INVALID`，不改判。`s5b-restart-backlog` 于 `2026-12-12T08:21:03Z` 开始。全文仍不标已验证。
