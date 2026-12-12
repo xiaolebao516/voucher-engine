@@ -488,3 +488,4 @@ Formal preflight `20261212T082013Z-preflight-165148`, exit 0, `verdict=PASS`, `r
 - **异步未知**：六队列为空不等于 publisher confirm/后台写入已结束。`RabbitConfirmConfig` 只记录 confirm 失败并回滚 Redis，没有暴露未完成 confirm 计数；需只读证明 app/publisher 无未完成回调与后台写入，或请 Neon 给最小安全补法。该未知未解决前不复位。
 - **下一步**：机器空闲/独占确认后，启动修正版新工程，缓存预热，跑 `2k/15s` 空校准，PASS 后只跑一次 `2k/5s` 暖机；保留全部原始目录，独立核对 10,000 单，只读取证 publisher/后台，再回写实际结果与本机原因线索；不跑 30 秒、不复位。
 - **证据哈希（本地；未上传原始日志/订单 ID/凭据）**：`offline_assessment.md` `067b4a5b…`；`warmup_runbook.md` `82f0d678…`；`reset_scope_draft.sql` `d2549c97…`；`reset_scope_draft.md` `58b69361…`；`machine_idle_blocker.md` `b940864c…`；新 `manifest.json` `fdee731b…`；新 `schema.sql` `bebff8d5…`；新 `compose.json` `551516c2…`。
+- **01:50 补充只读采样**：`ve-cap-openloop-qpc2k-20261213-01-rabbitmq-1` 仍为 `450.75%`；主机 CPU `1.18%/2.92%`，空闲内存 `5,728 MB`。争用持续，未启动新栈。
