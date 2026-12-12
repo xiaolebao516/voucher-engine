@@ -37,6 +37,7 @@ services:
       p0v.run: "ve-p0v-fault2-20261212"
     environment:
       TZ: Asia/Shanghai
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy noeviction
     volumes:
       - ve-p0v-fault2-20261212-redis:/data
     networks:

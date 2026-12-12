@@ -82,7 +82,7 @@ BANNED_OLD_TOKENS = (
     "voucher_p0vs2re",
     "ve-p0vfault-",
     "ve-p0v-fault-20261212",
-    "voucher_p0vfault\"",
+    'voucher_p0vfault"',
     "voucher_p0vfault'",
     "voucher_p0vfault?",
     'VHOST = "p0vfault"',
@@ -280,6 +280,7 @@ class Fault2BindingPatchTest(unittest.TestCase):
             "25723",
             "25733",
             ":3306",
+            ":6379",
         ):
             self.assertNotIn(banned, yml)
 
@@ -311,6 +312,14 @@ class Fault2BindingPatchTest(unittest.TestCase):
             "MYSQL_ROOT_PASSWORD": "${P0V_MYSQL_PASSWORD:?set P0V_MYSQL_PASSWORD}",
         })
         self.assertNotRegex(mysql, r"""(?m)^    (?:ports|'ports'|"ports")[ \t]*:""")
+        redis, redis_env = service_environment("redis")
+        self.assertEqual(redis_env, {"TZ": "Asia/Shanghai"})
+        redis_cmds = re.findall(r"""(?m)^    (?:command|'command'|"command")[ \t]*:.*$""", redis)
+        self.assertEqual(
+            redis_cmds,
+            ["    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy noeviction"],
+        )
+        self.assertNotRegex(redis, r"""(?m)^    (?:ports|'ports'|"ports")[ \t]*:""")
         _, mq_env = service_environment("rabbitmq")
         self.assertEqual(mq_env, {
             "TZ": "Asia/Shanghai",

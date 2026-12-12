@@ -1,6 +1,6 @@
 # S4–S6 新隔离合成栈 (`ve-p0v-fault2-20261212`) 绑定、初始化材料与核对清单
 
-本分支基于已确认的 `04fa36bce334cf393dec4d3c879d533273105815`（S4a 队列计数等待）及 `543c9384d79deafbb01d2055a3b19c05567251e9`（三脚本绑定与 Compose/测试复核通过），并按乐宝 15:05 方案 A 明确裁决将新隔离合成 MySQL 对齐旧已验配置（仅容器内 `root`、不映射宿主机端口、零新增 `GRANT`），用于在不触碰、不清理保留的 S4a `INVALID` 现场（`ve-p0v-fault-20261212`）的前提下，在全新隔离栈完成 S0 与 S4a–S6c 复测。
+本分支基于已确认的 `04fa36bce334cf393dec4d3c879d533273105815`（S4a 队列计数等待）及 `543c9384d79deafbb01d2055a3b19c05567251e9`（三脚本绑定与 Compose/测试复核通过），并按乐宝 15:05 方案 A 明确裁决将新隔离合成 MySQL 对齐旧已验配置（仅容器内 `root`、不映射宿主机端口、零新增 `GRANT`），以及按乐宝 Redis 差异裁决固定 `ve-p0vfault2-redis` 启动参数（`appendonly yes`、`maxmemory 256mb`、`maxmemory-policy noeviction`）与 S6c 生效值前置门禁，用于在不触碰、不清理保留的 S4a `INVALID` 现场（`ve-p0v-fault-20261212`）的前提下，在全新隔离栈完成 S0 与 S4a–S6c 复测（若 S4a–S6b 已独立完成则保留其结果，仅补跑同口径 S6c）。
 
 ## 1. 全套固定目标绑定（与旧现场、S2re、保留 S4a INVALID、Fin 彻底隔离）
 
@@ -37,6 +37,10 @@
        6. `order.dlq.queue`（绑定 `order.dlx.exchange` / `order.dlq`）。
    - 正式 S0 前只读调用本栈 Management API（`/api/vhosts`、`/api/exchanges/p0vfault2`、`/api/queues/p0vfault2`、`/api/bindings/p0vfault2`）核实：仅使用 `p0vfault2`、上述 4 个业务交换机/6 队列/6 个业务显式绑定与 TTL/DLX 参数完全匹配（RabbitMQ 内建交换机及默认绑定不计入业务数量）、全部 6 条队列 `durable=true` 且 `messages=0 / messages_ready=0 / messages_unacknowledged=0`、`order.create.queue` 为 `consumers=4` 且手动 ACK。
 4. **独立实际身份**：确认新 Compose project 名（`ve-p0v-fault2-20261212`）、容器名、网络名、卷名及 RUN 真实路径均未占用或复用；`mysql`、`redis`、`rabbitmq` 服务别名仅解析到本栈，Fin 与所有旧栈不在网络成员内。新 RUN 位于固定干净业务 checkout 下、满足 `REPO = RUN.parents[1]`，不能以旧目录改名或复用 HOLD。实际容器、网络、卷、镜像、挂载及回环端口只在本机核实。
+5. **Redis 启动参数固定与 S6c 生效值前置门禁（按乐宝裁决，仅补跑 S6c、保留 S4a–S6b 独立结果）**：
+   - `compose.fault2.template.yml` 对齐旧已验配置 `4909a4a0/compose.example.yml`，为 `ve-p0vfault2-redis` 固定 `command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy noeviction`（不映射宿主机 `6379` 端口，不改业务、权限、端口或其他环境）。
+   - **S6c 强制前置门禁**：执行 `s6c-redis-outage` 前必须只读核实 `ve-p0vfault2-redis` 实际生效运行时值，确认 `redis-cli CONFIG GET appendonly` 为 `yes`、`CONFIG GET maxmemory` 为 `268435456`（256 MiB）、`CONFIG GET maxmemory-policy` 为 `noeviction`；任一项不符立即拒跑，不得以默认 `appendonly=no` / `maxmemory=0` 替代。
+   - **补跑边界**：不中断正在运行的 S4a–S6b 场景，保留其独立结果与既有证据；仅在应用上述 Redis 配置修正、更新 `compose.yml` 哈希及新 Redis 容器身份钉死、且通过上述生效值门禁后，补跑同口径 `s6c-redis-outage`。
 
 ## 3. 补丁叠加顺序与强制离线回归（零 Docker / 零凭证）
 
@@ -62,5 +66,5 @@ python3 /path/to/test_bind_mount_isolation.py /path/to/patched_fault2_copy/p0v_h
 1. 完成第 2 节全部材料核验（含 `init.fault2.sql` SHA-256 比对、端口空闲确认）与第 3 节 3 套强制离线回归。Windows 真实路径回归不得以跳过代替通过。
 2. 在全新独立 RUN 目录放置 `compose.yml`（由 `compose.fault2.template.yml` 复制）、`init.sql`（由 `init.fault2.sql` 复制，校验 SHA-256）、`jars/p0-a3f5c490.jar` 及通过离线校验的 3 份脚本；拉起 `ve-p0vfault2-{mysql,redis,mq,probe}`，按第 2 节只读核实容器内 `root` 权限与无宿主机 MySQL 端口映射、独立固定新栈身份及文件哈希后，再按已审正常启动路径启动 `ve-p0vfault2-app` 声明新 vhost `p0vfault2` 的 4 交换机/6 队列/6 绑定并只读核实全空（空队列核查不替代正式 S0）。
 3. 独立只读 `docker inspect` 采集新栈全部 64-hex 容器/网络 ID、`protected_mysql_id`（Fin），并计算钉死全部 5 份文件 SHA-256（`p0v_harness.py`、`p0v_fault_harness.py`、`load_ids.py`、`compose.yml`、`p0-a3f5c490.jar`），JAR 必须等于 `6b4eb9230afb5c48919dd4128377391ff4b8c540e3cb890f07f0c74289515cb8`。额外记录实际 `init.sql` SHA-256（`6e903e0dfd09de9bb9992531415ae8a3087a4691908d9825adfd555a626dcb24`）及新 vhost 拓扑只读快照，不代替现有门禁。
-4. 运行正式只读 S0：`p0v_harness.py preflight`，确认 `verdict=PASS`、MySQL 双 1（1/1）及 buffer pool `268435456`、哨兵 `ve-p0v-fault2-20261212`、Fin 保护与 6 队列全空。
-5. S0 PASS 后按序执行并留档脱敏报告：`s4a-intrabatch` -> `s4b-crossbatch` -> `s5-restart` -> `s6a-timeout-batch` -> `s6b-refund-replay` -> `s6c-redis-outage`；任一步非 PASS 或触发 `SCENE_HOLD` 立即停手并保留现场。
+4. 运行正式只读 S0：`p0v_harness.py preflight`，确认 `verdict=PASS`、MySQL 双 1（1/1）及 buffer pool `268435456`、哨兵 `ve-p0v-fault2-20261212`、Fin 保护、6 队列全空，以及 Redis 实际生效值 `appendonly=yes`、`maxmemory=268435456`、`maxmemory-policy=noeviction`（S6c 强制前置门禁）。
+5. S0 PASS 后按序执行并留档脱敏报告：`s4a-intrabatch` -> `s4b-crossbatch` -> `s5-restart` -> `s6a-timeout-batch` -> `s6b-refund-replay` -> `s6c-redis-outage`；任一步非 PASS 或触发 `SCENE_HOLD` 立即停手并保留现场。若 S4a–S6b 已在 `fault2` 独立完成，保留其结果且不中断在跑场景，待 S4a–S6b 结束后仅更新 `compose.yml` 中 `redis` 服务、重新采集并钉死新 `compose.yml` SHA-256 与新 `ve-p0vfault2-redis` 容器 ID、复核 Redis 生效值门禁（`appendonly=yes`、`maxmemory=268435456`、`maxmemory-policy=noeviction`）与正式只读预检后，只补跑 `s6c-redis-outage`。
