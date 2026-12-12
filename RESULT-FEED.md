@@ -116,3 +116,7 @@ Fixed tree `f1bf8997f7418f17bd27278b2645b7d4dbd3966a`. Offline: `test_fault2_bin
 ## Reusable config draft — not verified, run still waiting
 
 Single entry, taken from formal S0 `20261212T061930Z-preflight-172244` (`verdict=PASS`). No credentials, connection strings, host ports, or container ids. New isolated test database keeps that database configuration. Rebuild/reset steps and the verified label wait for a real preflight on the new environment. The 14 passing offline checks were not rerun, and no stack was started. Draft: [`P0_REUSABLE_CONFIG.md`](https://github.com/xiaolebao516/voucher-engine/blob/report/p0-s2re-result-feed/P0_REUSABLE_CONFIG.md).
+
+## Fault2 f9e30eb offline diff check — failed, stack not created
+
+Only `test_fault2_binding` was rerun against `f9e30eba3da3b3474472fc544fe5ed1568498314`. Six tests passed. `test_compose_template_matches_fault2_and_has_no_secrets` failed because the approved template's `MYSQL_ROOT_PASSWORD:` contains the banned substring `MYSQL_PASSWORD:`. No template or test edit, no GRANT, no stack, no S0. The other two already-passing suites were not rerun. Same entry: [`P0_REUSABLE_CONFIG.md`](https://github.com/xiaolebao516/voucher-engine/blob/report/p0-s2re-result-feed/P0_REUSABLE_CONFIG.md).

@@ -82,3 +82,9 @@ JAR 自带的本机地址和示例口令不是这次通过的配置。实际进�
 4. 再跑正式只读预检。预检本身不启容器、不清理队列。
 
 这一节只说明那次通过是怎么来的。新环境的重建步骤和复位步骤等真实预检通过后再补，补完才把本文改成已验证。
+
+## fault2 复测停在离线差异检查
+
+固定树 `f9e30eba3da3b3474472fc544fe5ed1568498314`。相对上一棵树只改了清单、compose 模板和 `test_fault2_binding.py`。因此只重跑了这一套：7 项里 6 项通过，`test_compose_template_matches_fault2_and_has_no_secrets` 失败。
+
+失败原因是模板里的 `MYSQL_ROOT_PASSWORD:` 含有被禁止的子串 `MYSQL_PASSWORD:`。测试没有改，模板没有改，栈没有创建，没有执行 `GRANT`。种子等待和路径隔离两套这次没有重跑。正式 S0 和 S4a–S6c 没有开始。
