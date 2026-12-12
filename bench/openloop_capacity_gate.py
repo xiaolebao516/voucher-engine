@@ -13,7 +13,7 @@ Subcommands:
   run-calib    Run isolated null-server calibration + calib-gate bound to manifest.json.
   run-step     Run one normal-tier step end-to-end on the prepared isolated stack:
                preflight environment.json + before-* + before-gate -> loadgen with shared
-               wall-clock window + 1s db-count/mq-audit inject_samples.jsonl -> drain
+               monotonic window + 1s db-count/mq-audit inject_samples.jsonl -> drain
                polling + timing.json -> after-* -> verify-step.
   before-gate  Verify environment.json + raw before-{db,redis,mq,metrics} -> before.ok.
   calib-gate   Verify raw null_server calibration outputs against manifest -> calib_verdict.json + calib.ok.
@@ -898,6 +898,47 @@ def _linear_slope(xs: list[float], ys: list[float]) -> float:
     return sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / denom
 
 
+def _worker_clock_error(r: dict, origin: str, start: int, end: int, drifts: list[int]) -> str | None:
+    first, last = r.get("actual_start_offset_us"), r.get("actual_finish_offset_us")
+    duration = (end - start) / 1000
+    if (r.get("schema_version") != "openloop-client-v3"
+            or r.get("window_start_mono_ns") != origin or r["window_start_epoch_ms"] != start
+            or r["window_end_epoch_ms"] != end or r["duration_sec"] != duration
+            or type(first) is not int or abs(first) > MAX_WORKER_START_SKEW_MS * 1000
+            or not _is_nonneg_int(last) or last < first or abs(last - r["elapsed_sec"] * 1e6) > 100):
+        return "invalid monotonic origin, duration or worker offsets"
+    series = r["window_series"]
+    if len(series) != math.ceil(duration):
+        return "incomplete worker clock series"
+    counts = ("written", "accepted", "completed")
+    for i, row in enumerate(series, 1):
+        if not isinstance(row, dict):
+            return "invalid worker clock row"
+        mono = row.get("mono_t_sec")
+        expected = min(i, duration)
+        if (row.get("t_sec") != expected or not _is_finite_nonneg(mono)
+                or abs(mono - expected) * 1000 > MAX_WINDOW_BOUNDARY_SKEW_MS
+                or not _is_pos_int(row.get("ts_epoch_ms"))):
+            return "missing or misaligned worker clock pair"
+        for key in counts:
+            n = row.get(key + "_cum")
+            limit = r.get(key + "_in_window")
+            if (not _is_nonneg_int(n) or not _is_nonneg_int(limit) or not n <= limit <= r[key + "_total"]
+                    or (i == len(series) and n != limit) or (i > 1 and n < series[i - 2][key + "_cum"])):
+                return "invalid in-window cumulative counts"
+    pairs = [(r["actual_start_epoch_ms"], first / 1000)]
+    pairs.extend((row["ts_epoch_ms"], row["mono_t_sec"] * 1000) for row in series)
+    pairs.append((r["actual_finish_epoch_ms"], last / 1000))
+    previous = 0
+    for wall, mono_ms in pairs:
+        drift = wall - start - round(mono_ms)
+        drifts.extend((drift, drift - previous))
+        if max(abs(drift), abs(drift - previous)) > MAX_CLOCK_DRIFT_MS:
+            return f"worker clock_drift_ms={drift}ms or interval jump exceeds {MAX_CLOCK_DRIFT_MS}ms"
+        previous = drift
+    return None
+
+
 def merge_raw_client_reports(reports: list[dict[str, Any]], expected_mode: str) -> dict[str, Any]:
     """Merge multi-worker raw client_p*.json files with strict shared-window alignment."""
     if not reports:
@@ -1048,7 +1089,7 @@ def merge_raw_client_reports(reports: list[dict[str, Any]], expected_mode: str) 
     if missing_fields:
         return {"missing_fields": missing_fields}
 
-    # Verify shared wall-clock window alignment across all workers
+    # Epoch labels must also agree. The exact origin is checked below.
     if max(win_starts) - min(win_starts) > MAX_WINDOW_BOUNDARY_SKEW_MS:
         return {"missing_fields": [f"worker window_start_epoch_ms skew > {MAX_WINDOW_BOUNDARY_SKEW_MS}ms"]}
     if max(win_ends) - min(win_ends) > MAX_WINDOW_BOUNDARY_SKEW_MS:
@@ -1064,6 +1105,17 @@ def merge_raw_client_reports(reports: list[dict[str, Any]], expected_mode: str) 
                 f"(wall-clock step or monotonic clock skew)"
             ]
         }
+
+    # Check every pair against the parent's original anchor, including steps
+    # that reverse before finish. Never trust just the reported endpoint drift.
+    origin = reports[0].get("window_start_mono_ns")
+    if not isinstance(origin, str) or not re.fullmatch(r"[1-9][0-9]*", origin):
+        return {"missing_fields": ["missing shared monotonic origin"]}
+    for idx, r in enumerate(reports):
+        problem = _worker_clock_error(r, origin, win_starts[0], win_ends[0], clock_drifts_ms)
+        if problem:
+            return {"missing_fields": [f"client_p{idx}: {problem}"]}
+    worst_drift_ms = max(clock_drifts_ms, key=abs)
 
     window_start_epoch_ms = min(win_starts)
     window_end_epoch_ms = max(win_ends)
@@ -1130,6 +1182,8 @@ def merge_raw_client_reports(reports: list[dict[str, Any]], expected_mode: str) 
         "worker_start_skew_ms": start_skew_ms,
         "clock_drift_ms_max_abs": abs(worst_drift_ms),
         "actual_finish_epoch_ms": max(actual_finishes),
+        "window_start_mono_ns": origin,
+        "actual_finish_offset_us": max(r["actual_finish_offset_us"] for r in reports),
         "planned_slots": planned_slots,
         "dispatched_total": dispatched_total,
         "unissued_slots": unissued_slots,
@@ -1334,6 +1388,7 @@ def run_calib_gate(calib_dir: Path, manifest_path: Path) -> dict[str, Any]:
         "lane_utilization": round(lane_util, 4),
         "client_cpu_pct_max": merged["client_cpu_pct_max"],
         "client_event_loop_p99_ms_max": merged["client_event_loop_p99_ms_max"],
+        "clock_basis": "shared_loadgen_hrtime",
         "clock_drift_ms_max_abs": merged["clock_drift_ms_max_abs"],
         "procs": merged["procs"],
         "reasons": reasons,
@@ -1380,152 +1435,108 @@ def _attribute_bottleneck_clue(telemetry: dict[str, Any], verdict: str) -> str:
     return "UNATTRIBUTED_INSUFFICIENT_TELEMETRY"
 
 
-def _parse_inject_samples(
-    path: Path,
-    window_start_epoch_ms: int,
-    window_end_epoch_ms: int,
-    fleet_window_series: list[dict[str, Any]],
-    persisted_orders: int,
-) -> tuple[dict[str, Any], list[str]]:
-    """Parse and validate 1s DB/MQ injection trajectory over the full shared injection window."""
-    missing: list[str] = []
-    samples: list[dict[str, Any]] = []
-    for ln in path.read_text(encoding="utf-8").splitlines():
-        s = ln.strip()
-        if s:
-            samples.append(json.loads(s))
+def _check_timeline(timing: dict, client: dict, samples: list, drains: list, persisted: int) -> str | None:
+    """Replay causal read bounds and the first complete post-tail confirmation."""
+    start = client["window_start_epoch_ms"]
+    end_us = (client["window_end_epoch_ms"] - start) * 1000
+    anchor = timing.get("anchor")
+    if (not isinstance(anchor, dict) or not _is_pos_int(anchor.get("host_wall_ms"))
+            or type(anchor.get("host_us")) is not int or anchor["host_us"] != anchor.get("t_us")
+            or anchor["host_us"] > 0 or timing.get("inject_sec") != end_us / 1e6):
+        return "invalid clock anchor or duration"
+    host_zero = anchor["host_wall_ms"] - anchor["host_us"] / 1000
+    previous_us = previous_host = anchor["host_us"]
+    wall_drift = host_drift = 0
 
-    inject_sec = (window_end_epoch_ms - window_start_epoch_ms) / 1000.0
-    min_samples = max(2, int(inject_sec * 0.6))
-    if len(samples) < min_samples:
-        return {}, [
-            f"inject_samples.jsonl has {len(samples)} samples; requires >= {min_samples} "
-            f"to cover {inject_sec:.1f}s injection window"
-        ]
+    def check_stamp(s):
+        nonlocal previous_us, previous_host, wall_drift, host_drift
+        if not isinstance(s, dict) or s.get("origin_ns") != client["window_start_mono_ns"]:
+            return False
+        if any(type(s.get(k)) is not int for k in ("host_us", "t_us", "wall_ms", "host_wall_ms", "rtt_us")):
+            return False
+        us, host = s["t_us"], s["host_us"]
+        dw = s["wall_ms"] - start - us / 1000
+        dh = s["host_wall_ms"] - host_zero - host / 1000
+        if (us < previous_us or host < previous_host
+                or not 0 <= s["rtt_us"] <= MAX_WINDOW_BOUNDARY_SKEW_MS * 1000
+                or abs(us - host) > MAX_WINDOW_BOUNDARY_SKEW_MS * 1000
+                or max(abs(dw), abs(dh), abs(dw - wall_drift), abs(dh - host_drift)) > MAX_CLOCK_DRIFT_MS):
+            return False
+        previous_us, previous_host, wall_drift, host_drift = us, host, dw, dh
+        return True
 
-    xs: list[float] = []
-    ts_list: list[int] = []
-    db_end_list: list[int] = []
-    db_latencies: list[int] = []
-    mq_latencies: list[int] = []
-    backlogs: list[float] = []
-    db_orders: list[int] = []
-    mq_readies: list[int] = []
-    mq_unackeds: list[int] = []
+    if not check_stamp(anchor) or anchor["wall_ms"] - anchor["t_us"] / 1000 != start:
+        return "invalid controller/worker clock alignment"
+    last_orders = 0
+    if not drains:
+        return "missing post-tail drain samples"
+    for phase, rows in (("inject", samples), ("drain", drains)):
+        if phase == "drain":
+            if not check_stamp(timing.get("joined")) or previous_us < max(end_us, client["actual_finish_offset_us"]):
+                return "missing window close or worker tail confirmation"
+        for i, row in enumerate(rows):
+            if (not all(_is_nonneg_int(row.get(k)) for k in ("db_orders", "mq_ready", "mq_unacked", "mq_messages"))
+                    or not last_orders <= row["db_orders"] <= persisted):
+                return f"{phase}[{i}] invalid DB/MQ counts"
+            last_orders = row["db_orders"]
+            for service in ("db", "mq"):
+                prefix = service + "_read_"
+                begin, finish = row.get(prefix + "start_us"), row.get(prefix + "end_us")
+                if type(begin) is not int or type(finish) is not int or finish < begin:
+                    return f"{phase}[{i}] missing or invalid {service} monotonic read"
+                latency = (finish - begin) / 1000
+                if latency > MAX_SAMPLE_READ_LATENCY_MS:
+                    return f"{phase}[{i}] {service}_read_latency_ms={latency:g}ms exceeds {MAX_SAMPLE_READ_LATENCY_MS}ms"
+                if row.get(prefix + "latency_ms", latency) != latency:
+                    return f"{phase}[{i}] inconsistent {service} read latency"
+                for edge, offset in (("start", begin), ("end", finish)):
+                    wall = row.get(prefix + edge + "_epoch_ms")
+                    if not _is_pos_int(wall) or abs(wall - host_zero - offset / 1000) > MAX_CLOCK_DRIFT_MS:
+                        return f"{phase}[{i}] invalid {service} wall/monotonic pair"
+                stamp = row.get(service + "_stamp")
+                if (begin < max(0, previous_host) or not check_stamp(stamp)
+                        or finish > previous_host - stamp["rtt_us"] + 1):
+                    return f"{phase}[{i}] invalid {service} read order or clock stamp"
+            if (row.get("ts_epoch_ms") != row["db_read_end_epoch_ms"]
+                    or row.get("t_sec") != row["db_stamp"]["t_us"] / 1e6):
+                return f"{phase}[{i}] inconsistent DB clock labels"
+            if phase == "drain":
+                settled = _settled(row, client["accepted_total"])
+                if settled != (i == len(rows) - 1):
+                    return "missing or inconsistent first drain confirmation"
+    if (timing.get("settled") is not True or last_orders != persisted
+            or timing.get("persisted_at_drain_end") != last_orders
+            or timing.get("drain_end_epoch_ms") != drains[-1]["mq_stamp"]["wall_ms"]
+            or timing["drain_sec"] != (previous_us - end_us) / 1e6):
+        return "drain timing does not match first complete DB/MQ confirmation"
+    if not check_stamp(timing.get("verified")) or timing["verify_wait_sec"] != (previous_us - end_us) / 1e6:
+        return "invalid after-snapshot verification timing"
+    return None
 
-    for i, row in enumerate(samples):
-        if not (
-            _is_pos_int(row.get("ts_epoch_ms"))
-            and _is_finite_nonneg(row.get("t_sec"))
-            and _is_nonneg_int(row.get("db_orders"))
-            and _is_nonneg_int(row.get("mq_ready"))
-            and _is_nonneg_int(row.get("mq_unacked"))
-        ):
-            missing.append(f"inject_samples[{i}] missing ts_epoch_ms/t_sec/db_orders/mq_ready/mq_unacked")
-            continue
-        ts_ms = int(row["ts_epoch_ms"])
-        t_sec = float(row["t_sec"])
-        expected_t = (ts_ms - window_start_epoch_ms) / 1000.0
-        if abs(t_sec - expected_t) > 1.0:
-            missing.append(
-                f"inject_samples[{i}] t_sec={t_sec:.2f} misaligned with ts_epoch_ms offset={expected_t:.2f}"
-            )
-            continue
-        if ts_list and ts_ms <= ts_list[-1]:
-            missing.append(f"inject_samples[{i}] ts_epoch_ms not strictly monotonic")
-            continue
-        if db_orders and int(row["db_orders"]) < db_orders[-1]:
-            missing.append(f"inject_samples[{i}] db_orders decreased ({row['db_orders']} < {db_orders[-1]})")
-            continue
-        if int(row["db_orders"]) > persisted_orders:
-            missing.append(f"inject_samples[{i}] db_orders={row['db_orders']} > final persisted_orders={persisted_orders}")
-            continue
 
-        # Validate explicit DB/MQ read completion timestamps & latencies when present
-        eff_db_end_ms = ts_ms
-        db_lat_recorded = False
-        if "db_read_end_epoch_ms" in row:
-            if not _is_pos_int(row["db_read_end_epoch_ms"]):
-                missing.append(f"inject_samples[{i}] invalid db_read_end_epoch_ms")
-                continue
-            eff_db_end_ms = int(row["db_read_end_epoch_ms"])
-            if "db_read_start_epoch_ms" in row:
-                if not _is_pos_int(row["db_read_start_epoch_ms"]) or eff_db_end_ms < int(row["db_read_start_epoch_ms"]):
-                    missing.append(f"inject_samples[{i}] invalid db_read_start_epoch_ms/db_read_end_epoch_ms")
-                    continue
-                db_lat = eff_db_end_ms - int(row["db_read_start_epoch_ms"])
-                if db_lat > MAX_SAMPLE_READ_LATENCY_MS:
-                    missing.append(
-                        f"inject_samples[{i}] db_read_latency_ms={db_lat}ms exceeds {MAX_SAMPLE_READ_LATENCY_MS}ms"
-                    )
-                    continue
-                db_latencies.append(db_lat)
-                db_lat_recorded = True
-        if "db_read_latency_ms" in row:
-            if not _is_nonneg_int(row["db_read_latency_ms"]):
-                missing.append(f"inject_samples[{i}] invalid db_read_latency_ms")
-                continue
-            if int(row["db_read_latency_ms"]) > MAX_SAMPLE_READ_LATENCY_MS:
-                missing.append(
-                    f"inject_samples[{i}] db_read_latency_ms={row['db_read_latency_ms']}ms exceeds {MAX_SAMPLE_READ_LATENCY_MS}ms"
-                )
-                continue
-            if not db_lat_recorded:
-                db_latencies.append(int(row["db_read_latency_ms"]))
-        if "mq_read_start_epoch_ms" in row and "mq_read_end_epoch_ms" in row:
-            if not (_is_pos_int(row["mq_read_start_epoch_ms"]) and _is_pos_int(row["mq_read_end_epoch_ms"])) or int(
-                row["mq_read_end_epoch_ms"]
-            ) < int(row["mq_read_start_epoch_ms"]):
-                missing.append(f"inject_samples[{i}] invalid mq_read_start_epoch_ms/mq_read_end_epoch_ms")
-                continue
-            mq_lat = int(row["mq_read_end_epoch_ms"]) - int(row["mq_read_start_epoch_ms"])
-            if mq_lat > MAX_SAMPLE_READ_LATENCY_MS:
-                missing.append(
-                    f"inject_samples[{i}] mq_read_latency_ms={mq_lat}ms exceeds {MAX_SAMPLE_READ_LATENCY_MS}ms"
-                )
-                continue
-            mq_latencies.append(mq_lat)
-        elif "mq_read_latency_ms" in row:
-            if not _is_nonneg_int(row["mq_read_latency_ms"]):
-                missing.append(f"inject_samples[{i}] invalid mq_read_latency_ms")
-                continue
-            if int(row["mq_read_latency_ms"]) > MAX_SAMPLE_READ_LATENCY_MS:
-                missing.append(
-                    f"inject_samples[{i}] mq_read_latency_ms={row['mq_read_latency_ms']}ms exceeds {MAX_SAMPLE_READ_LATENCY_MS}ms"
-                )
-                continue
-            mq_latencies.append(int(row["mq_read_latency_ms"]))
+def _settled(row: dict, target: int) -> bool:
+    return row["db_orders"] >= target and row["mq_ready"] == row["mq_unacked"] == row["mq_messages"] == 0
 
-        ts_list.append(ts_ms)
-        db_end_list.append(eff_db_end_ms)
-        xs.append(t_sec)
-        db_orders.append(int(row["db_orders"]))
-        mq_readies.append(int(row["mq_ready"]))
-        mq_unackeds.append(int(row["mq_unacked"]))
-        backlogs.append(float(int(row["mq_ready"]) + int(row["mq_unacked"])))
 
-    if missing:
-        return {}, missing
-
-    # Enforce full injection window coverage (start, end, and no blind gaps)
-    start_tol = min(2.0, max(1.0, inject_sec * 0.25))
-    end_tol = min(2.0, max(1.0, inject_sec * 0.25))
-    max_gap = max(3.5, inject_sec * 0.35) if inject_sec < 10.0 else 3.5
-
-    if xs[0] > start_tol or ts_list[0] < window_start_epoch_ms - 1000:
-        missing.append(
-            f"inject_samples does not cover window start (first t_sec={xs[0]:.2f}, allowed <= {start_tol:.2f})"
-        )
-    if xs[-1] < inject_sec - end_tol or ts_list[-1] > window_end_epoch_ms + 2500:
-        missing.append(
-            f"inject_samples does not cover window end (last t_sec={xs[-1]:.2f}, inject_sec={inject_sec:.2f})"
-        )
-    for i in range(1, len(xs)):
-        if xs[i] - xs[i - 1] > max_gap:
-            missing.append(f"inject_samples gap {xs[i] - xs[i - 1]:.2f}s > {max_gap:.2f}s at index {i}")
-            break
-    if missing:
-        return {}, missing
+def _parse_inject_samples(samples: list[dict], inject_sec: float, fleet_window_series: list[dict]) -> tuple[dict, list[str]]:
+    """Use the parent stamp after each read as a conservative upper bound."""
+    end_us = round(inject_sec * 1e6)
+    mq_samples = [s for s in samples if 0 <= s["mq_stamp"]["t_us"] < end_us]
+    samples = [s for s in samples if 0 <= s["db_stamp"]["t_us"] < end_us]
+    minimum = max(2, int(inject_sec * 0.6))
+    xs = [s["db_stamp"]["t_us"] / 1e6 for s in samples]
+    mq_xs = [s["mq_stamp"]["t_us"] / 1e6 for s in mq_samples]
+    tolerance = min(2.0, max(1.0, inject_sec * 0.25))
+    for label, times in (("DB", xs), ("MQ", mq_xs)):
+        if (len(times) < minimum or times[0] > tolerance or times[-1] < inject_sec - tolerance
+                or any(not 0 < b - a <= 3.5 for a, b in zip(times, times[1:]))):
+            return {}, [f"insufficient in-window {label} coverage or non-monotonic stamps"]
+    db_orders = [s["db_orders"] for s in samples]
+    mq_readies = [s["mq_ready"] for s in mq_samples]
+    mq_unackeds = [s["mq_unacked"] for s in mq_samples]
+    backlogs = [a + b for a, b in zip(mq_readies, mq_unackeds)]
+    db_latencies = [(s["db_read_end_us"] - s["db_read_start_us"]) / 1000 for s in samples]
+    mq_latencies = [(s["mq_read_end_us"] - s["mq_read_start_us"]) / 1000 for s in mq_samples]
 
     # Align fleet client accepted_cum with DB persisted count on the same real time window
     amp_xs: list[float] = []
@@ -1552,20 +1563,10 @@ def _parse_inject_samples(
         if dt > 0:
             persisted_per_sec.append(round((db_orders[i] - db_orders[i - 1]) / dt, 2))
 
-    # Strictly in-window boundary persisted count: NEVER count a DB read that completed after window_end_epoch_ms
-    in_window_indices = [idx for idx, end_ms in enumerate(db_end_list) if end_ms <= window_end_epoch_ms]
-    if not in_window_indices:
-        return {}, [
-            "no inject_samples row completed DB read within injection window (db_read_end_epoch_ms <= window_end_epoch_ms)"
-        ]
-    end_idx = max(in_window_indices, key=lambda idx: db_end_list[idx])
-    boundary_db_read_offset_ms = db_end_list[end_idx] - window_end_epoch_ms  # always <= 0
-    if window_end_epoch_ms - db_end_list[end_idx] > MAX_BOUNDARY_UNDER_WINDOW_MS:
-        return {}, [
-            f"last in-window DB read ended {window_end_epoch_ms - db_end_list[end_idx]}ms before window_end "
-            f"(exceeds {MAX_BOUNDARY_UNDER_WINDOW_MS}ms); post-window DB reads cannot be counted into orders_at_inject_end"
-        ]
-    orders_at_inject_end = db_orders[end_idx]
+    boundary_db_read_offset_ms = (samples[-1]["db_stamp"]["t_us"] - end_us) / 1000
+    if -boundary_db_read_offset_ms > MAX_BOUNDARY_UNDER_WINDOW_MS:
+        return {}, [f"last in-window DB confirmation too early: {boundary_db_read_offset_ms}ms"]
+    orders_at_inject_end = db_orders[-1]
 
     return {
         "sample_count": len(samples),
@@ -1578,7 +1579,7 @@ def _parse_inject_samples(
         "mq_ready_max": max(mq_readies),
         "mq_unacked_max": max(mq_unackeds),
         "mq_backlog_max": int(max(backlogs)),
-        "mq_backlog_slope_per_sec": round(_linear_slope(xs, backlogs), 2),
+        "mq_backlog_slope_per_sec": round(_linear_slope(mq_xs, backlogs), 2),
         "accept_minus_persist_max": int(max(amp_vals)),
         "accept_minus_persist_slope_per_sec": round(_linear_slope(amp_xs, amp_vals), 2),
         "inject_persisted_slope_tps": round(_linear_slope(xs, [float(v) for v in db_orders]), 2),
@@ -1640,6 +1641,7 @@ def verify_step_from_raw(step_dir: Path, manifest_path: Path, calib_verdict_path
         "before-metrics.tsv",
         "after-metrics.tsv",
         "inject_samples.jsonl",
+        "drain_samples.jsonl",
         "timing.json",
     ]
     for name in required_files:
@@ -1671,7 +1673,7 @@ def verify_step_from_raw(step_dir: Path, manifest_path: Path, calib_verdict_path
         (step_dir / "step_verdict.json").write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
         return out
 
-    # Parse raw client reports (enforces shared wall-clock window across workers)
+    # Parse raw client reports (enforces shared monotonic window across workers)
     reports = [json.loads(p.read_text(encoding="utf-8")) for p in client_files]
     client = merge_raw_client_reports(reports, expected_mode="seckill")
     if client["missing_fields"]:
@@ -1714,20 +1716,26 @@ def verify_step_from_raw(step_dir: Path, manifest_path: Path, calib_verdict_path
         ):
             missing_reasons.append("timing.json contains invalid numeric fields")
         elif (
-            abs(int(timing["window_start_epoch_ms"]) - client["window_start_epoch_ms"]) > MAX_WINDOW_BOUNDARY_SKEW_MS
-            or abs(int(timing["window_end_epoch_ms"]) - client["window_end_epoch_ms"]) > MAX_WINDOW_BOUNDARY_SKEW_MS
+            timing["window_start_epoch_ms"] != client["window_start_epoch_ms"]
+            or timing["window_end_epoch_ms"] != client["window_end_epoch_ms"]
         ):
-            missing_reasons.append("timing.json window_start/end_epoch_ms does not match client common window")
+            missing_reasons.append("timing.json window does not match client common window")
 
-    # Parse & validate 1s injection trajectory over the exact same common window
     telemetry: dict[str, Any] = {}
     if not missing_reasons:
+        try:
+            samples, drains = [
+                [json.loads(s) for s in (step_dir / name).read_text(encoding="utf-8").splitlines() if s.strip()]
+                for name in ("inject_samples.jsonl", "drain_samples.jsonl")
+            ]
+            issue = _check_timeline(timing, client, samples, drains, persisted_orders)
+            if issue:
+                missing_reasons.append(issue)
+        except (ValueError, TypeError, AttributeError, KeyError) as exc:
+            missing_reasons.append(f"invalid raw timeline: {exc}")
+    if not missing_reasons:
         telemetry, sample_missing = _parse_inject_samples(
-            step_dir / "inject_samples.jsonl",
-            window_start_epoch_ms=client["window_start_epoch_ms"],
-            window_end_epoch_ms=client["window_end_epoch_ms"],
-            fleet_window_series=client["fleet_window_series"],
-            persisted_orders=persisted_orders,
+            samples, client["inject_window_sec"], client["fleet_window_series"]
         )
         missing_reasons.extend(sample_missing)
         if not sample_missing and int(timing["orders_at_inject_end"]) != telemetry["orders_at_inject_end"]:
@@ -1994,6 +2002,7 @@ def verify_step_from_raw(step_dir: Path, manifest_path: Path, calib_verdict_path
             "window_end_epoch_ms": client["window_end_epoch_ms"],
             "inject_window_sec": inject_sec,
             "elapsed_with_tail_sec": client["elapsed_with_tail_sec"],
+            "clock_basis": "loadgen_parent_hrtime_post_read_confirmation",
             "worker_start_skew_ms": client["worker_start_skew_ms"],
             "clock_drift_ms_max_abs": client["clock_drift_ms_max_abs"],
             "sample_count": telemetry["sample_count"],
@@ -2041,6 +2050,7 @@ def verify_step_from_raw(step_dir: Path, manifest_path: Path, calib_verdict_path
             "cats": client["cats"],
         },
         "backlog": {
+            "drain_basis": "first_confirmed_db_and_six_queues_after_window_and_worker_tail_upper_bound",
             "drain_sec": drain_sec,
             "verify_wait_sec": verify_wait_sec,
             "mq_ready_max": telemetry["mq_ready_max"],
@@ -2239,7 +2249,6 @@ def run_step_local(
 ) -> dict[str, Any]:
     """Execute one normal-tier open-loop step with real-time shared window sampling and fail-closed gates."""
     runner = cmd_runner or _default_cmd_runner
-    popen_fn = popen_factory or subprocess.Popen
     now_fn = clock or time.time
     sleep_fn = sleeper or time.sleep
 
@@ -2283,7 +2292,9 @@ def run_step_local(
     if bg["verdict"] != "PASS":
         return bg
 
-    mono_fn = mono_clock or (clock if clock is not None else time.monotonic)
+    # Python 3.11 on Windows can expose 15.625ms ticks via monotonic().
+    # perf_counter uses the monotonic high-resolution performance counter.
+    mono_fn = mono_clock or time.perf_counter
 
     # 3. Start persistent db-stream & mq-stream containers ONCE before window_start (zero per-tick container spawn)
     db_stream_cmd = dc + ["--profile", "audit", "run", "--rm", "-T", "--no-deps", "-i", "db-stream"]
@@ -2320,48 +2331,56 @@ def run_step_local(
     db_stream_proc = _open_stream(db_stream_cmd)
     mq_stream_proc = _open_stream(mq_stream_cmd)
 
-    def _sample_db_and_mq(mono_start_s: float | None = None) -> dict[str, Any]:
-        db_start_ms = int(round(now_fn() * 1000))
-        db_stream_proc.stdin.write("SELECT COUNT(*) FROM tb_voucher_order;\n")
-        db_stream_proc.stdin.flush()
-        cnt_line = db_stream_proc.stdout.readline()
-        if not cnt_line:
-            raise RuntimeError("db-stream closed unexpectedly while sampling")
-        db_end_ms = int(round(now_fn() * 1000))
-        db_cnt = int(cnt_line.strip())
+    load_proc = None
+    mono_start_s = 0.0
 
-        mq_start_ms = int(round(now_fn() * 1000))
-        mq_stream_proc.stdin.write("ping\n")
-        mq_stream_proc.stdin.flush()
-        mq_line = mq_stream_proc.stdout.readline()
-        if not mq_line:
-            raise RuntimeError("mq-stream closed unexpectedly while sampling")
-        mq_end_ms = int(round(now_fn() * 1000))
-        mq_parsed = parse_mq_json(json.loads(mq_line))
+    def _exchange(proc, command):
+        proc.stdin.write(command + "\n")
+        proc.stdin.flush()
+        line = proc.stdout.readline()
+        if not line:
+            raise RuntimeError("unexpected EOF from persistent sampler or clock stream")
+        return line.strip()
 
-        mono_t = round(max(0.0, mono_fn() - mono_start_s), 3) if mono_start_s is not None else 0.0
-        return {
-            "ts_epoch_ms": db_end_ms,
-            "db_read_start_epoch_ms": db_start_ms,
-            "db_read_end_epoch_ms": db_end_ms,
-            "db_read_latency_ms": max(0, db_end_ms - db_start_ms),
-            "mq_read_start_epoch_ms": mq_start_ms,
-            "mq_read_end_epoch_ms": mq_end_ms,
-            "mq_read_latency_ms": max(0, mq_end_ms - mq_start_ms),
-            "mono_t_sec": mono_t,
-            "db_orders": db_cnt,
-            "mq_ready": mq_parsed["ready_sum"],
-            "mq_unacked": mq_parsed["unacked_sum"],
-        }
+    def _stamp(command="stamp"):
+        nonlocal mono_start_s
+        sent = mono_fn()
+        reply = _exchange(load_proc, command)
+        received = mono_fn()
+        wall = round(now_fn() * 1000)
+        stamp = json.loads(reply)
+        if command == "start":
+            mono_start_s = received + start_lead_ms / 1000
+        stamp.update(host_us=round((received - mono_start_s) * 1e6),
+                     host_wall_ms=wall, rtt_us=round((received - sent) * 1e6))
+        return stamp
+
+    def _sample_db_and_mq():
+        row = {}
+        for name, proc, command in (("db", db_stream_proc, "SELECT COUNT(*) FROM tb_voucher_order;"),
+                                    ("mq", mq_stream_proc, "ping")):
+            prefix = name + "_read_"
+            row[prefix + "start_epoch_ms"] = round(now_fn() * 1000)
+            row[prefix + "start_us"] = round((mono_fn() - mono_start_s) * 1e6)
+            line = _exchange(proc, command)
+            row[prefix + "end_us"] = round((mono_fn() - mono_start_s) * 1e6)
+            row[prefix + "end_epoch_ms"] = round(now_fn() * 1000)
+            row[prefix + "latency_ms"] = (row[prefix + "end_us"] - row[prefix + "start_us"]) / 1000
+            if load_proc is not None:
+                row[name + "_stamp"] = _stamp()
+            if name == "db":
+                row["db_orders"] = int(line)
+            else:
+                mq = parse_mq_json(json.loads(line))
+                if mq["missing_queues"]:
+                    raise RuntimeError("incomplete six-queue sample")
+                row.update(mq_ready=mq["ready_sum"], mq_unacked=mq["unacked_sum"], mq_messages=mq["messages_sum"])
+        if load_proc is not None:
+            row.update(ts_epoch_ms=row["db_read_end_epoch_ms"], t_sec=row["db_stamp"]["t_us"] / 1e6)
+        return row
 
     try:
-        # Warm both persistent streams before computing window_start_epoch_ms so startup latency never enters window
-        _sample_db_and_mq(None)
-
-        window_start_epoch_ms = int(round(now_fn() * 1000)) + int(start_lead_ms)
-        window_end_epoch_ms = window_start_epoch_ms + int(round(duration_sec * 1000))
-        mono_start_s = mono_fn() + max(0.0, (window_start_epoch_ms / 1000.0) - now_fn())
-
+        _sample_db_and_mq()  # warm up before arming the shared window
         step_container_out = _to_container_out_path(run_dir, step_dir)
         try:
             calib_container_path = _to_container_out_path(run_dir, calib_verdict_path)
@@ -2376,19 +2395,25 @@ def run_step_local(
             "run",
             "--rm",
             "--no-deps",
-            "loadgen",
+            "-T", "-i", "loadgen",
             "--mode=seckill",
             f"--rate={rate}",
             f"--duration-sec={duration_sec}",
             f"--procs={procs}",
             f"--lanes={lanes}",
-            f"--start-epoch-ms={window_start_epoch_ms}",
+            "--clock-stream", f"--lead-ms={start_lead_ms}",
             f"--out-dir={step_container_out}",
             "--manifest=/work/manifest.json",
             f"--before-ok={step_container_out}/before.ok",
             f"--calib-verdict={calib_container_path}",
         ]
-        load_proc = popen_fn(loadgen_cmd, cwd=str(run_dir))
+        load_proc = _open_stream(loadgen_cmd)
+        if load_proc.stdout.readline().strip() != "ready":
+            raise RuntimeError("loadgen clock stream unavailable")
+        anchor = _stamp("start")
+        window_start_epoch_ms = anchor["wall_ms"] + start_lead_ms
+        window_end_epoch_ms = window_start_epoch_ms + duration_sec * 1000
+        end_us = duration_sec * 1_000_000
 
         # 4. Drive 1s ticks + final strictly in-window boundary read (duration_sec - 0.15s) using monotonic clock
         tick_offsets: list[float] = []
@@ -2406,69 +2431,57 @@ def run_step_local(
             sleep_delta = target_mono - mono_fn()
             if sleep_delta > 0:
                 sleep_fn(sleep_delta)
-            # Never initiate an inject sample if we have already crossed window_end_epoch_ms
-            if int(round(now_fn() * 1000)) > window_end_epoch_ms - 30 and inject_samples:
+            if mono_fn() >= mono_start_s + duration_sec - 0.03:
                 break
-            sample = _sample_db_and_mq(mono_start_s)
-            sample["t_sec"] = round((sample["ts_epoch_ms"] - window_start_epoch_ms) / 1000.0, 3)
-            inject_samples.append(sample)
+            inject_samples.append(_sample_db_and_mq())
 
         (step_dir / "inject_samples.jsonl").write_text(
             "\n".join(json.dumps(s) for s in inject_samples) + "\n",
             encoding="utf-8",
         )
 
-        rc = load_proc.wait()
-        if rc != 0:
-            raise RuntimeError(f"loadgen exited with non-zero code {rc}")
-
-        # Read accepted_total from raw client_p*.json to determine drain target
+        # Only a fresh DB + six-queue observation after all responses and
+        # window close can establish settlement. Never reuse an injection row.
+        if _exchange(load_proc, "join") != "done":
+            raise RuntimeError("loadgen did not confirm worker completion")
+        joined = _stamp()
+        if joined["t_us"] < end_us:
+            sleep_fn((end_us - joined["t_us"]) / 1e6 + 0.001)
+            joined = _stamp()
         client_reports = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(step_dir.glob("client_p*.json"))]
-        accepted_target = sum(int(r.get("accepted_total", 0)) for r in client_reports)
+        if len(client_reports) != procs:
+            raise RuntimeError("incomplete worker reports")
+        accepted_target = sum(r["accepted_total"] for r in client_reports)
+        drain_samples = []
+        deadline = mono_start_s + duration_sec + max_drain_wait_sec
+        while True:
+            row = _sample_db_and_mq()
+            drain_samples.append(row)
+            settled = _settled(row, accepted_target)
+            if settled or mono_fn() + 0.25 > deadline:
+                break
+            sleep_fn(0.25)
+        (step_dir / "drain_samples.jsonl").write_text(
+            "\n".join(json.dumps(s) for s in drain_samples) + "\n", encoding="utf-8"
+        )
 
-        # 5. Poll persistent db-stream + mq-stream at 0.25s until settled (bounded, zero per-tick container spawn)
-        drain_samples: list[dict[str, Any]] = []
-        drain_deadline_mono = mono_start_s + float(duration_sec) + float(max_drain_wait_sec)
-        settled = False
-        drain_end_epoch_ms = inject_samples[-1]["db_read_end_epoch_ms"]
-        persisted_at_drain_end = inject_samples[-1]["db_orders"]
-
-        if persisted_at_drain_end >= accepted_target and (inject_samples[-1]["mq_ready"] + inject_samples[-1]["mq_unacked"]) == 0:
-            settled = True
-        else:
-            while mono_fn() <= drain_deadline_mono:
-                sleep_fn(0.25)
-                s = _sample_db_and_mq(mono_start_s)
-                s["t_after_inject_sec"] = round(max(0.0, (s["ts_epoch_ms"] - window_end_epoch_ms) / 1000.0), 3)
-                drain_samples.append(s)
-                drain_end_epoch_ms = s["db_read_end_epoch_ms"]
-                persisted_at_drain_end = s["db_orders"]
-                if s["db_orders"] >= accepted_target and s["mq_ready"] == 0 and s["mq_unacked"] == 0:
-                    settled = True
-                    break
-
-        if drain_samples:
-            (step_dir / "drain_samples.jsonl").write_text(
-                "\n".join(json.dumps(s) for s in drain_samples) + "\n",
-                encoding="utf-8",
-            )
+        # Verification wait is cumulative from stop, separate from settlement.
+        after_met_txt = _run_checked(dc + ["--profile", "audit", "run", "--rm", "--no-deps", "metrics-audit"], run_dir, runner)
+        after_db_txt = _run_checked(dc + ["--profile", "audit", "run", "--rm", "--no-deps", "db-audit"], run_dir, runner)
+        after_redis_txt = _run_checked(dc + ["--profile", "audit", "run", "--rm", "--no-deps", "redis-audit"], run_dir, runner)
+        after_mq_txt = _run_checked(dc + ["--profile", "audit", "run", "--rm", "--no-deps", "mq-audit"], run_dir, runner)
+        verified = _stamp()
+        load_proc.stdin.close()
+        if load_proc.wait(timeout=10) != 0:
+            raise RuntimeError("loadgen clock stream failed")
+        load_proc = None
     finally:
+        _close_stream(load_proc)
         _close_stream(db_stream_proc)
         _close_stream(mq_stream_proc)
 
-    in_win_samples = [s for s in inject_samples if s["db_read_end_epoch_ms"] <= window_end_epoch_ms]
-    end_sample = max(in_win_samples, key=lambda s: s["db_read_end_epoch_ms"]) if in_win_samples else inject_samples[-1]
-    orders_at_inject_end = end_sample["db_orders"]
-    drain_sec = round(max(0.0, (drain_end_epoch_ms - window_end_epoch_ms) / 1000.0), 3)
-
-    # 6. Capture after snapshots (separate from drain_sec so verify_wait_sec reflects full post-inject verification wait)
-    after_met_txt = _run_checked(dc + ["--profile", "audit", "run", "--rm", "--no-deps", "metrics-audit"], run_dir, runner)
-    after_db_txt = _run_checked(dc + ["--profile", "audit", "run", "--rm", "--no-deps", "db-audit"], run_dir, runner)
-    after_redis_txt = _run_checked(dc + ["--profile", "audit", "run", "--rm", "--no-deps", "redis-audit"], run_dir, runner)
-    after_mq_txt = _run_checked(dc + ["--profile", "audit", "run", "--rm", "--no-deps", "mq-audit"], run_dir, runner)
-    verify_done_epoch_ms = int(round(now_fn() * 1000))
-    verify_wait_sec = round(max(drain_sec, (verify_done_epoch_ms - window_end_epoch_ms) / 1000.0), 3)
-
+    in_window = [s for s in inject_samples if 0 <= s["db_stamp"]["t_us"] < end_us]
+    confirmation = drain_samples[-1]["mq_stamp"]
     (step_dir / "after-metrics.tsv").write_text(after_met_txt, encoding="utf-8")
     (step_dir / "after-db.tsv").write_text(after_db_txt, encoding="utf-8")
     (step_dir / "after-redis.tsv").write_text(after_redis_txt, encoding="utf-8")
@@ -2478,11 +2491,14 @@ def run_step_local(
         "window_start_epoch_ms": window_start_epoch_ms,
         "window_end_epoch_ms": window_end_epoch_ms,
         "inject_sec": round((window_end_epoch_ms - window_start_epoch_ms) / 1000.0, 3),
-        "drain_end_epoch_ms": drain_end_epoch_ms,
-        "drain_sec": drain_sec,
-        "verify_wait_sec": verify_wait_sec,
-        "orders_at_inject_end": orders_at_inject_end,
-        "persisted_at_drain_end": persisted_at_drain_end,
+        "anchor": anchor,
+        "joined": joined,
+        "verified": verified,
+        "drain_end_epoch_ms": confirmation["wall_ms"] if settled else None,
+        "drain_sec": (confirmation["t_us"] - end_us) / 1e6 if settled else None,
+        "verify_wait_sec": (verified["t_us"] - end_us) / 1e6,
+        "orders_at_inject_end": in_window[-1]["db_orders"] if in_window else None,
+        "persisted_at_drain_end": drain_samples[-1]["db_orders"],
         "settled": settled,
     }
     (step_dir / "timing.json").write_text(json.dumps(timing_obj, indent=2) + "\n", encoding="utf-8")

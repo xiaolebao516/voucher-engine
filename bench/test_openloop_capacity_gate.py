@@ -93,13 +93,17 @@ def _make_client_report(
         cum = int(round(n_orders * frac))
         window_series.append({
             "t_sec": float(sec),
+            "mono_t_sec": float(sec),
             "ts_epoch_ms": window_start_ms + sec * 1000,
             "written_cum": cum,
             "accepted_cum": cum,
             "completed_cum": cum,
         })
     rep = {
-        "schema_version": "openloop-client-v2",
+        "schema_version": "openloop-client-v3",
+        "window_start_mono_ns": "10000000000",
+        "actual_start_offset_us": start_skew_ms * 1000,
+        "actual_finish_offset_us": int(duration_sec * 1e6) + 25000,
         "mode": mode,
         "target_host": host,
         "target_port": port,
@@ -153,6 +157,27 @@ def _make_client_report(
     return rep
 
 
+def _stamp(ms, window=BASE_WINDOW_MS):
+    return {"origin_ns": "10000000000", "wall_ms": ms, "host_wall_ms": ms, "rtt_us": 0,
+            "host_us": (ms - window) * 1000, "t_us": (ms - window) * 1000}
+
+
+def _timed_row(row):
+    db = row["ts_epoch_ms"]
+    row.setdefault("t_sec", (db - BASE_WINDOW_MS) / 1000)
+    row.setdefault("db_read_start_epoch_ms", db - 5)
+    row.setdefault("db_read_end_epoch_ms", db)
+    row.setdefault("mq_read_start_epoch_ms", db)
+    row.setdefault("mq_read_end_epoch_ms", db + 5)
+    row["mq_messages"] = row["mq_ready"] + row["mq_unacked"]
+    for service in ("db", "mq"):
+        for suffix in ("start", "end"):
+            key = service + "_read_" + suffix
+            row[key + "_us"] = (row[key + "_epoch_ms"] - BASE_WINDOW_MS) * 1000
+        row[service + "_stamp"] = _stamp(row[service + "_read_end_epoch_ms"])
+    return row
+
+
 def _make_full_window_samples(
     duration_sec: float,
     total_orders: int,
@@ -166,7 +191,7 @@ def _make_full_window_samples(
     n_ticks = max(2, int(round(duration_sec)))
     out = []
     for i in range(n_ticks + 1):
-        t_sec = round(duration_sec * (i / n_ticks), 3)
+        t_sec = min(duration_sec - 0.1, max(0.01, round(duration_sec * (i / n_ticks), 3)))
         ts_ms = window_start_ms + int(round(t_sec * 1000))
         frac = i / n_ticks
         db_cnt = int(round(total_orders * persist_ratio_end * frac))
@@ -185,6 +210,101 @@ def _make_full_window_samples(
 
 
 class OpenLoopCapacityGateTests(unittest.TestCase):
+    def test_transient_wall_steps_and_mismatched_worker_origins_rejected(self):
+        for mode in ("null-calib", "seckill"):
+            for jump in (1909, -1980):
+                with self.subTest(mode=mode, jump=jump):
+                    r = _make_client_report(mode, 0, 10, 10, 100, 5000)
+                    r["window_series"][3]["ts_epoch_ms"] += jump
+                    r["clock_drift_ms"] = 0  # endpoints agree after the opposite step
+                    result = gate.merge_raw_client_reports([r], mode)
+                    self.assertTrue(result["missing_fields"])
+        workers = [_make_client_report("null-calib", i, 10, 10, 100, 5000 + i*100) for i in range(2)]
+        workers[1]["window_start_mono_ns"] = "19999999999"
+        self.assertTrue(gate.merge_raw_client_reports(workers, "null-calib")["missing_fields"])
+
+    def test_clock_steps_in_host_parent_and_drain_are_inconclusive(self):
+        with tempfile.TemporaryDirectory() as td:
+            run, manifest = self._setup_prepared_run(Path(td))
+            step, calib = self._populate_clean_step(run, manifest)
+            for name in ("inject_samples.jsonl", "drain_samples.jsonl"):
+                path = step / name
+                raw = path.read_text()
+                for jump in (1909, -1980):
+                    for key in ("wall_ms", "host_wall_ms"):
+                        with self.subTest(file=name, jump=jump, key=key):
+                            rows = [json.loads(s) for s in raw.splitlines()]
+                            rows[-1]["mq_stamp"][key] += jump
+                            path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+                            result = gate.verify_step_from_raw(step, run / "manifest.json", calib)
+                            self.assertEqual(result["verdict"], "INCONCLUSIVE_MISSING_EVIDENCE")
+                            self.assertNotIn("rates", result)
+                path.write_text(raw)
+
+    def test_late_mq_and_db_are_excluded_independently_from_trajectories(self):
+        end = BASE_WINDOW_MS + 10000
+        samples = [_timed_row(s) for s in _make_full_window_samples(10, 300)]
+        # DB confirmed at -100ms, MQ confirmed at +1ms.
+        samples[-1].update(mq_ready=9999, mq_messages=9999, mq_stamp=_stamp(end + 1))
+        late = _timed_row(dict(ts_epoch_ms=end + 10, db_orders=320, mq_ready=777, mq_unacked=0))
+        series = _make_client_report("seckill", 0, 32, 10, 320, 1)["window_series"]
+        clean, errors = gate._parse_inject_samples(samples, 10, series)
+        self.assertFalse(errors)
+        mixed, errors = gate._parse_inject_samples(samples + [late], 10, series)
+        self.assertFalse(errors)
+        self.assertEqual(mixed, clean)
+        self.assertEqual(mixed["mq_ready_max"], 0)
+        self.assertEqual(mixed["orders_at_inject_end"], 300)
+        self.assertEqual(mixed["boundary_db_read_offset_ms"], -100)
+        # A DB read confirmed exactly at the deadline is already outside.
+        samples[-1]["db_stamp"] = _stamp(end)
+        earlier, errors = gate._parse_inject_samples(samples, 10, series)
+        self.assertFalse(errors)
+        self.assertEqual(earlier["orders_at_inject_end"], 270)
+
+    def test_clock_alignment_limits_and_missing_raw_evidence(self):
+        with tempfile.TemporaryDirectory() as td:
+            run, manifest = self._setup_prepared_run(Path(td))
+            step, calib = self._populate_clean_step(run, manifest)
+            path = step / "inject_samples.jsonl"
+            raw = path.read_text()
+            for key in ("db_read_end_epoch_ms", "mq_read_start_us", "db_stamp", "mq_stamp"):
+                rows = [json.loads(s) for s in raw.splitlines()]
+                del rows[2][key]
+                path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+                result = gate.verify_step_from_raw(step, run / "manifest.json", calib)
+                self.assertEqual(result["verdict"], "INCONCLUSIVE_MISSING_EVIDENCE")
+            path.write_text(raw)
+            path = step / "timing.json"
+            raw = path.read_text()
+            for field, delta, expected in (("t_us", 50001, False), ("rtt_us", 50001, False),
+                                            ("wall_ms", 500, True), ("wall_ms", 501, False)):
+                timing = json.loads(raw)
+                timing["anchor" if field == "rtt_us" else "joined"][field] += delta
+                path.write_text(json.dumps(timing))
+                result = gate.verify_step_from_raw(step, run / "manifest.json", calib)
+                self.assertEqual(result["verdict"], "SAFE" if expected else "INCONCLUSIVE_MISSING_EVIDENCE")
+
+    def test_raw_drain_requires_fresh_post_tail_db_and_mq(self):
+        with tempfile.TemporaryDirectory() as td:
+            run, manifest = self._setup_prepared_run(Path(td))
+            step, calib = self._populate_clean_step(run, manifest, drain_sec=0.5)
+            timing = step / "timing.json"
+            data = json.loads(timing.read_text())
+            result = gate.verify_step_from_raw(step, run / "manifest.json", calib)
+            self.assertEqual(result["backlog"]["drain_sec"], 0.5)
+            self.assertEqual(result["backlog"]["verify_wait_sec"], 1.5)
+            for key, value in (("joined", _stamp(BASE_WINDOW_MS + 10020)), ("settled", False),
+                               ("drain_sec", 0.495), ("verify_wait_sec", 0.5)):
+                timing.write_text(json.dumps({**data, key: value}))
+                result = gate.verify_step_from_raw(step, run / "manifest.json", calib)
+                self.assertEqual(result["verdict"], "INCONCLUSIVE_MISSING_EVIDENCE")
+            data["drain_sec"] = 0.0
+            timing.write_text(json.dumps(data))
+            result = gate.verify_step_from_raw(step, run / "manifest.json", calib)
+            self.assertEqual(result["verdict"], "INCONCLUSIVE_MISSING_EVIDENCE")
+
+
     def _setup_prepared_run(
         self, tmp: Path, batch_size: int = 250, arm: str = "p0_b250", run_name: str = "run"
     ) -> tuple[Path, dict]:
@@ -220,7 +340,7 @@ class OpenLoopCapacityGateTests(unittest.TestCase):
         client_overrides: dict | None = None,
         proc1_overrides: dict | None = None,
         samples_override: list[dict] | None = None,
-        drain_sec: float = 0.0,
+        drain_sec: float = 0.1,
         orders_at_inject_end_override: int | None = None,
     ) -> tuple[Path, Path]:
         calib_dir = run_dir / "out" / "calib"
@@ -294,18 +414,28 @@ class OpenLoopCapacityGateTests(unittest.TestCase):
         (step_dir / "after-metrics.tsv").write_text(_make_metrics_tsv(100 + total_orders * 2, 20 + 40), encoding="utf-8")
 
         samples = samples_override if samples_override is not None else _make_full_window_samples(duration_sec, total_orders)
+        samples = [_timed_row(s) for s in samples]
         (step_dir / "inject_samples.jsonl").write_text(
             "\n".join(json.dumps(s) for s in samples) + "\n", encoding="utf-8"
         )
         end_orders = orders_at_inject_end_override if orders_at_inject_end_override is not None else samples[-1]["db_orders"]
         win_end_ms = BASE_WINDOW_MS + int(round(duration_sec * 1000))
+        drain_ms = win_end_ms + round(drain_sec * 1000)
+        drain = _timed_row(dict(ts_epoch_ms=drain_ms - 5, db_orders=total_orders, mq_ready=0, mq_unacked=0))
+        (step_dir / "drain_samples.jsonl").write_text(json.dumps(drain) + "\n")
         (step_dir / "timing.json").write_text(
             json.dumps({
                 "window_start_epoch_ms": BASE_WINDOW_MS,
                 "window_end_epoch_ms": win_end_ms,
                 "inject_sec": duration_sec,
                 "drain_sec": drain_sec,
-                "verify_wait_sec": drain_sec,
+                "anchor": _stamp(BASE_WINDOW_MS - 2000),
+                "joined": _stamp(win_end_ms + 30),
+                "verified": _stamp(drain_ms + 1000),
+                "drain_end_epoch_ms": drain_ms,
+                "settled": True,
+                "persisted_at_drain_end": total_orders,
+                "verify_wait_sec": drain_sec + 1,
                 "orders_at_inject_end": end_orders,
             }),
             encoding="utf-8",
@@ -519,7 +649,26 @@ class OpenLoopCapacityGateTests(unittest.TestCase):
                 raise AssertionError(f"unexpected command: {cmd}")
 
             class FakeProc:
-                def wait(self) -> int:
+                def __init__(self):
+                    self.stdin = FakeStreamStdin(self.command)
+                    self.stdout = FakeStreamStdout(lambda: self.reply)
+                    self.reply = "ready"
+
+                def command(self, line):
+                    if line.strip() == "join":
+                        self.finish_workers()
+                        now[0] = (win_start_ms_holder[0] + 2025) / 1000
+                        self.reply = "done"
+                    else:
+                        ms = round(now[0] * 1000)
+                        if line.strip() == "start":
+                            win_start_ms_holder[0] = ms + 1000
+                        self.reply = json.dumps(_stamp(ms, win_start_ms_holder[0]))
+
+                def wait(self, timeout=None):
+                    return 0
+
+                def finish_workers(self):
                     for p in range(2):
                         ubase = 50_000_000 + p * 1_000_000_000
                         rep = _make_client_report(
@@ -577,9 +726,7 @@ class OpenLoopCapacityGateTests(unittest.TestCase):
                     return FakeStreamProc(cmd[-1])
                 seen_loadgen_cmds.append(cmd)
                 load_started[0] = True
-                for arg in cmd:
-                    if arg.startswith("--start-epoch-ms="):
-                        win_start_ms_holder[0] = int(arg.split("=", 1)[1])
+                self.assertIn("--clock-stream", cmd)
                 return FakeProc()
 
             res = gate.run_step_local(
@@ -594,9 +741,13 @@ class OpenLoopCapacityGateTests(unittest.TestCase):
                 cmd_runner=fake_runner,
                 popen_factory=fake_popen,
                 clock=fake_clock,
+                mono_clock=fake_clock,
                 sleeper=fake_sleep,
             )
             self.assertEqual(res["verdict"], "SAFE", res)
+            self.assertEqual(res["rates"]["orders_at_inject_end"], 63)
+            self.assertEqual(res["rates"]["persisted_orders"], 64)
+            self.assertEqual(res["backlog"]["drain_sec"], 0.035)
             self.assertEqual(len(seen_loadgen_cmds), 1)
             self.assertIn("--manifest=/work/manifest.json", seen_loadgen_cmds[0])
             self.assertIn("--before-ok=/out/step_32/before.ok", seen_loadgen_cmds[0])
@@ -719,12 +870,14 @@ class OpenLoopCapacityGateTests(unittest.TestCase):
                 "mq_unacked": 0,
             })
             step_b, calib_b = self._populate_clean_step(
-                run_dir, manifest, step_name="s_strict_in_win", samples_override=mixed_samples
+                run_dir, manifest, step_name="s_strict_in_win", samples_override=mixed_samples, drain_sec=0.8
             )
+            # The late injection read precedes the post-worker confirmation.
             # Align timing.json orders_at_inject_end to 300 (strictly in-window)
             timing_p = step_b / "timing.json"
             t_obj = json.loads(timing_p.read_text(encoding="utf-8"))
             t_obj["orders_at_inject_end"] = 300
+            t_obj["joined"] = _stamp(win_end + 510)
             timing_p.write_text(json.dumps(t_obj, indent=2) + "\n", encoding="utf-8")
             res_b = gate.verify_step_from_raw(step_b, run_dir / "manifest.json", calib_b)
             self.assertEqual(res_b["verdict"], "VALID_ABOVE_CANDIDATE_SLA", res_b)

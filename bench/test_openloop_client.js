@@ -154,7 +154,7 @@ async function testInProcessNullServerSmoke() {
       uncertainOut,
       failedOut,
     });
-    assert.strictEqual(rep.schema_version, 'openloop-client-v2');
+    assert.strictEqual(rep.schema_version, 'openloop-client-v3');
     assert.strictEqual(rep.window_start_epoch_ms, startEpochMs);
     assert.strictEqual(rep.window_end_epoch_ms, startEpochMs + 1000);
     assert.ok(rep.actual_start_epoch_ms >= startEpochMs - 5);
@@ -282,20 +282,88 @@ async function testMonotonicWindowAndClockDriftTelemetry() {
     assert.ok(rep.accepted_in_window <= rep.accepted_total);
     assert.ok(rep.accepted_in_window < rep.accepted_total, 'tail responses after deadlineNs must stay outside accepted_in_window');
     assert.ok(rep.written_in_window <= rep.written_total);
+    assert.strictEqual(rep.window_series.at(-1).accepted_cum, rep.accepted_in_window);
+    assert.strictEqual(rep.window_series.at(-1).written_cum, rep.written_in_window);
+    assert.ok(rep.window_series.at(-1).mono_t_sec >= 0.2);
+    assert.ok(rep.actual_finish_offset_us > 200000);
     assert.ok(Array.isArray(rep.window_series) && rep.window_series.length >= 1);
   } finally {
     srv.close();
   }
 }
 
+async function testWallStepsWithScriptedRequest() {
+  const { EventEmitter } = require('events');
+  const saved = [Date.now, process.hrtime.bigint, http.request];
+  try {
+    for (const jump of [1909, -1980]) {
+      for (const sent of [999, 1000, 1001]) {
+        let ms = 0;
+        Date.now = () => 1700000000000 + ms + (ms ? jump : 0);
+        process.hrtime.bigint = () => BigInt(10000 + ms) * 1000000n;
+        http.request = (_, respond) => {
+          const req = new EventEmitter();
+          req.end = () => {
+            ms = sent;
+            req.emit('finish');
+            ms = 1010;
+            const res = new EventEmitter();
+            res.statusCode = 200;
+            respond(res);
+            res.emit('data', Buffer.from('{"message":"抢券成功 订单号：12345"}'));
+            res.emit('end');
+          };
+          return req;
+        };
+        const r = await client.runLoad({
+          mode: 'null-calib', lanes: 1, rate: 1, durationSec: 1, skipWarmup: true,
+        });
+        assert.strictEqual(r.clock_drift_ms, jump);
+        assert.strictEqual(r.written_total, 1);
+        assert.strictEqual(r.written_in_window, Number(sent < 1000));
+        assert.strictEqual(r.accepted_total, 1);
+        assert.strictEqual(r.accepted_in_window, 0);
+        assert.strictEqual(r.window_series.at(-1).accepted_cum, 0);
+        assert.strictEqual(r.window_series.at(-1).written_cum, Number(sent < 1000));
+        assert.strictEqual(r.window_series.at(-1).ts_epoch_ms, 1700000001010 + jump);
+      }
+    }
+  } finally {
+    [Date.now, process.hrtime.bigint, http.request] = saved;
+  }
+}
+
+function testClockStreamAndWindowEdges() {
+  // No target or sockets. Exercise the same stdin protocol with a stub fleet.
+  const child = spawnSync(process.execPath, ['-e', `
+    const { clockStream } = require('./openloop_client.js');
+    clockStream(100, async (epoch, origin) => {
+      if (typeof origin !== 'bigint' || !Number.isInteger(epoch)) throw Error('bad clock origin');
+    });
+  `], { cwd: __dirname, input: 'start\nstamp\njoin\nstamp\n', encoding: 'utf8', timeout: 5000 });
+  assert.strictEqual(child.status, 0, child.stderr);
+  const lines = child.stdout.trim().split(/\r?\n/);
+  assert.strictEqual(lines[0], 'ready');
+  assert.strictEqual(lines[3], 'done');
+  const [anchor, first, last] = [1, 2, 4].map(i => JSON.parse(lines[i]));
+  assert.strictEqual(anchor.t_us, -100000);
+  assert.strictEqual(anchor.origin_ns, first.origin_ns);
+  assert.strictEqual(anchor.origin_ns, last.origin_ns);
+  assert.ok(first.t_us >= anchor.t_us && last.t_us >= first.t_us);
+  assert.deepStrictEqual([9n, 10n, 19n, 20n].map(t => client.inWindow(t, 10n, 20n)),
+    [false, true, true, false]);
+}
+
 (async () => {
+  await testWallStepsWithScriptedRequest();
+  testClockStreamAndWindowEdges();
   await testTargetGuard();
   testPrerequisiteGateEnforcement();
   testClassificationAndSplit();
   await testInProcessNullServerSmoke();
   await testUncertainAndFailedRecording();
   await testMonotonicWindowAndClockDriftTelemetry();
-  console.log('test_openloop_client.js: ALL 6 TESTS PASSED');
+  console.log('test_openloop_client.js: ALL 8 TESTS PASSED');
 })().catch((err) => {
   console.error(err);
   process.exit(1);

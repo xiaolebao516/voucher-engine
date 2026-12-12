@@ -13,7 +13,7 @@
  *   - Fail-closed prerequisite gate (mode=seckill CLI):
  *       Requires manifest.json, matching before.ok (project + config_fingerprint),
  *       and matching PASS calib_verdict.json (config_fingerprint + target_qps >= rate).
- *   - Shared wall-clock injection window across all workers (--start-epoch-ms):
+ *   - Shared process.hrtime window in the loadgen container (epoch is diagnostic):
  *       Records window_start_epoch_ms, window_end_epoch_ms, actual_start_epoch_ms,
  *       actual_finish_epoch_ms, in-window written/accepted counts, and 1s aligned
  *       cumulative window_series so DB/MQ samples share the exact same window.
@@ -202,6 +202,10 @@ function sleepMs(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function inWindow(ns, start, end) {
+  return ns >= start && ns < end;
+}
+
 async function runLoad(opts) {
   const {
     mode,
@@ -213,6 +217,7 @@ async function runLoad(opts) {
     procId = 0,
     userBaseOffset = 50_000_000,
     startEpochMs = null,
+    startMonoNs = null,
     idsOut = '',
     uncertainOut = '',
     failedOut = '',
@@ -337,27 +342,21 @@ async function runLoad(opts) {
     );
   }
 
-  // Align all worker processes to the same real wall-clock injection window
-  let windowStartEpochMs;
-  if (Number.isFinite(startEpochMs) && startEpochMs > 0) {
-    windowStartEpochMs = Math.round(startEpochMs);
-    const waitMs = windowStartEpochMs - Date.now();
-    if (waitMs > 0) {
-      await sleepMs(waitMs);
-    }
-  } else {
-    windowStartEpochMs = Date.now();
-  }
-  const actualStartEpochMs = Date.now();
+  // Map epoch once, before waiting. A wall step must never move an armed deadline.
+  const anchorNs = process.hrtime.bigint();
+  const anchorMs = Date.now();
+  const windowStartEpochMs = startEpochMs || anchorMs;
+  const t0Ns = startMonoNs ?? (anchorNs + BigInt(windowStartEpochMs - anchorMs) * 1_000_000n);
+  const waitMs = Number(t0Ns - anchorNs) / 1e6;
+  if (waitMs > 0) await sleepMs(waitMs);
   const monoRunStartNs = process.hrtime.bigint();
+  const actualStartEpochMs = Date.now();
   const windowEndEpochMs = windowStartEpochMs + Math.round(durationSec * 1000);
 
   const elMonitor = monitorEventLoopDelay({ resolution: 1 });
   elMonitor.enable();
   const cpuStart = process.cpuUsage();
 
-  const lateOffsetMs = Math.max(0, actualStartEpochMs - windowStartEpochMs);
-  const t0Ns = monoRunStartNs - BigInt(lateOffsetMs) * 1_000_000n;
   const deadlineNs = t0Ns + BigInt(Math.round(durationSec * 1e9));
   const plannedSlots = Math.floor(rate * durationSec);
 
@@ -369,7 +368,6 @@ async function runLoad(opts) {
   let completedTotal = 0;
   let completedInWindow = 0;
   let acceptedInWindow = 0;
-  let acceptedTotalLive = 0;
   let inFlight = 0;
   let maxInFlight = 0;
   let unissuedSlots = 0;
@@ -381,40 +379,31 @@ async function runLoad(opts) {
   const uncertainLines = [];
   const failedLines = [];
 
-  // Aligned 1s cumulative snapshots over [windowStartEpochMs, windowEndEpochMs]
+  // The timer can fire in the response tail. Only count events in [t0, deadline).
   const windowSeries = [];
   const seriesTimers = [];
-  const fullSecs = Math.max(1, Math.floor(durationSec));
-  for (let sec = 1; sec <= fullSecs; sec++) {
-    const targetMs = windowStartEpochMs + sec * 1000;
-    const delay = Math.max(0, targetMs - Date.now());
-    const tm = setTimeout(() => {
-      windowSeries.push({
-        t_sec: sec,
-        mono_t_sec: +(Number(process.hrtime.bigint() - t0Ns) / 1e9).toFixed(3),
-        ts_epoch_ms: Date.now(),
-        written_cum: writtenTotal,
-        accepted_cum: acceptedTotalLive,
-        completed_cum: completedTotal,
-      });
-    }, delay);
-    seriesTimers.push(tm);
+  function snapshot(sec) {
+    windowSeries.push({
+      t_sec: sec,
+      mono_t_sec: Number(process.hrtime.bigint() - t0Ns) / 1e9,
+      ts_epoch_ms: Date.now(),
+      written_cum: writtenInWindow,
+      accepted_cum: acceptedInWindow,
+      completed_cum: completedInWindow,
+    });
   }
-  if (durationSec > fullSecs) {
-    const endDelay = Math.max(0, windowEndEpochMs - Date.now());
-    const tm = setTimeout(() => {
-      windowSeries.push({
-        t_sec: +durationSec.toFixed(3),
-        mono_t_sec: +(Number(process.hrtime.bigint() - t0Ns) / 1e9).toFixed(3),
-        ts_epoch_ms: Date.now(),
-        written_cum: writtenTotal,
-        accepted_cum: acceptedTotalLive,
-        completed_cum: completedTotal,
-      });
-    }, endDelay);
-    seriesTimers.push(tm);
+  for (let i = 1; i <= Math.ceil(durationSec); i++) {
+    const sec = Math.min(i, durationSec);
+    const due = t0Ns + BigInt(Math.round(sec * 1e9));
+    function captureWhenDue() {
+      const left = due - process.hrtime.bigint();
+      if (left <= 0n) snapshot(sec);
+      else seriesTimers.push(setTimeout(captureWhenDue, Math.ceil(Number(left) / 1e6)));
+    }
+    captureWhenDue();
   }
 
+  // Shared wake queue for monotonic slots.
   let wakeQueue = [];
   let wakeTimer = null;
 
@@ -480,8 +469,7 @@ async function runLoad(opts) {
 
     if (r.cat === 'success' && r.orderId) {
       confirmedLines.push(`${r.orderId}\t${uid}`);
-      acceptedTotalLive++;
-      if (r.endNs <= deadlineNs) acceptedInWindow++;
+      if (inWindow(r.endNs, t0Ns, deadlineNs)) acceptedInWindow++;
     } else if (
       r.cat === 'success_no_id' ||
       r.cat.startsWith('http_') ||
@@ -492,7 +480,7 @@ async function runLoad(opts) {
       failedLines.push(`${uid}\t${r.cat}\t${r.errDetail || `status=${r.statusCode}`}`);
     }
     completedTotal++;
-    if (r.endNs <= deadlineNs) completedInWindow++;
+    if (inWindow(r.endNs, t0Ns, deadlineNs)) completedInWindow++;
   }
 
   async function lane() {
@@ -513,7 +501,7 @@ async function runLoad(opts) {
       const reqPath = `/api/voucher/1/seckill?userId=${uid}`;
       const r = await oneRequest(uid, targetNs, 'POST', reqPath, (sentNs) => {
         writtenTotal++;
-        if (sentNs <= deadlineNs) writtenInWindow++;
+        if (inWindow(sentNs, t0Ns, deadlineNs)) writtenInWindow++;
         if (Date.now() <= windowEndEpochMs) writtenInWallWindow++;
       });
       inFlight--;
@@ -541,20 +529,11 @@ async function runLoad(opts) {
   const eventLoopP99Ms = +(elMonitor.percentile(99) / 1e6).toFixed(3);
   agent.destroy();
 
-  // Ensure the final window boundary point exists in windowSeries
-  if (
-    windowSeries.length === 0 ||
-    windowSeries[windowSeries.length - 1].t_sec < +durationSec.toFixed(3) - 0.05
-  ) {
-    windowSeries.push({
-      t_sec: +durationSec.toFixed(3),
-      mono_t_sec: +(Math.min(Number(finishNs - t0Ns) / 1e9, durationSec)).toFixed(3),
-      ts_epoch_ms: Math.min(actualFinishEpochMs, windowEndEpochMs),
-      written_cum: writtenInWindow,
-      accepted_cum: acceptedInWindow,
-      completed_cum: completedInWindow,
-    });
-  }
+  // Retain the actual clock pair even when the last response preceded the timer.
+  if (windowSeries.at(-1)?.t_sec !== durationSec) snapshot(durationSec);
+  Object.assign(windowSeries.at(-1), {
+    written_cum: writtenInWindow, accepted_cum: acceptedInWindow, completed_cum: completedInWindow,
+  });
 
   if (slotSeq < plannedSlots) {
     unissuedSlots += plannedSlots - slotSeq;
@@ -607,7 +586,10 @@ async function runLoad(opts) {
   }
 
   return {
-    schema_version: 'openloop-client-v2',
+    schema_version: 'openloop-client-v3',
+    window_start_mono_ns: String(t0Ns),
+    actual_start_offset_us: Number((monoRunStartNs - t0Ns) / 1000n),
+    actual_finish_offset_us: Number((finishNs - t0Ns) / 1000n),
     mode,
     target_host: host,
     target_port: port,
@@ -697,6 +679,7 @@ async function runFleetCli(argv) {
 
   let commonStartEpochMs = startEpochArg ? parseInt(startEpochArg, 10) : null;
 
+  let commonStartNs = argVal(argv, '--start-mono-ns', '');
   if (procs > 1) {
     if (!outDir) {
       throw new Error('--out-dir is required when --procs > 1');
@@ -704,6 +687,9 @@ async function runFleetCli(argv) {
     fs.mkdirSync(outDir, { recursive: true });
     if (!Number.isFinite(commonStartEpochMs) || commonStartEpochMs <= 0) {
       commonStartEpochMs = Date.now() + 2000;
+    }
+    if (!commonStartNs) {
+      commonStartNs = String(process.hrtime.bigint() + BigInt(commonStartEpochMs - Date.now()) * 1_000_000n);
     }
     const perRates = splitRate(rate, procs);
     const children = perRates.map((perRate, idx) => {
@@ -719,6 +705,7 @@ async function runFleetCli(argv) {
         `--proc-id=${idx}`,
         `--worker-child=1`,
         `--start-epoch-ms=${commonStartEpochMs}`,
+        `--start-mono-ns=${commonStartNs}`,
         `--out-json=${path.join(outDir, `client_p${idx}.json`)}`,
         `--ids-out=${path.join(outDir, `confirmed_p${idx}.txt`)}`,
         `--uncertain-out=${path.join(outDir, `uncertain_p${idx}.txt`)}`,
@@ -761,6 +748,7 @@ async function runFleetCli(argv) {
     rate,
     procId,
     startEpochMs: commonStartEpochMs,
+    startMonoNs: commonStartNs ? BigInt(commonStartNs) : null,
     idsOut: effectiveIdsOut,
     uncertainOut: effectiveUncertainOut,
     failedOut: effectiveFailedOut,
@@ -773,8 +761,39 @@ async function runFleetCli(argv) {
   }
 }
 
+// The controller requests a stamp *after* each read. Even a delayed reply can
+// only move the observation later. Keep this parent alive through verification.
+async function clockStream(leadMs, launch, input = process.stdin, output = process.stdout) {
+  const lines = require('readline').createInterface({ input });
+  output.write('ready\n');
+  let origin, fleet;
+  for await (const cmd of lines) {
+    if (cmd === 'start' && !fleet) {
+      origin = process.hrtime.bigint() + BigInt(leadMs) * 1_000_000n;
+      const epoch = Date.now() + leadMs;
+      output.write(JSON.stringify({ origin_ns: String(origin), t_us: -leadMs * 1000, wall_ms: epoch - leadMs }) + '\n');
+      fleet = launch(epoch, origin);
+      fleet.catch((err) => { console.error(err); process.exit(2); });
+    } else if (cmd === 'stamp' && fleet) {
+      const us = Number((process.hrtime.bigint() - origin) / 1000n);
+      output.write(JSON.stringify({ origin_ns: String(origin), t_us: us, wall_ms: Date.now() }) + '\n');
+    } else if (cmd === 'join' && fleet) {
+      await fleet;
+      output.write('done\n');
+    } else {
+      throw new Error('invalid clock stream command');
+    }
+  }
+  await fleet;
+}
+
 if (require.main === module) {
-  runFleetCli(process.argv.slice(2)).catch((err) => {
+  const args = process.argv.slice(2);
+  const task = args.includes('--clock-stream')
+    ? clockStream(Number(argVal(args, '--lead-ms', '2500')), (epoch, ns) =>
+        runFleetCli([...args, `--start-epoch-ms=${epoch}`, `--start-mono-ns=${ns}`]))
+    : runFleetCli(args);
+  task.catch((err) => {
     console.error(err && err.stack ? err.stack : String(err));
     process.exit(2);
   });
@@ -791,5 +810,7 @@ module.exports = {
   histAdd,
   histPairs,
   histPct,
+  inWindow,
+  clockStream,
   runLoad,
 };
