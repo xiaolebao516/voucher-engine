@@ -101,7 +101,7 @@ JAR 自带的本机地址和示例口令不是这次通过的配置。实际进�
 
 S4a 于 `2026-12-12T07:24:16Z` 开始，`2026-12-12T07:31:11Z` 结束，退出码 0，`verdict=PASS`。启动前创建队列 ready 200、messages 200、unacked 0、consumers 0、publish 200。结束后 ready 0、deliver 200、ack 200、redeliver 0、consumers 4。订单 100，库库存 900，Redis 库存 900，批内重复日志 50，补偿日志 50，死信 0。
 
-S4b 于 `2026-12-12T07:31:11Z` 开始，`2026-12-12T07:38:47Z` 结束，退出码 0，`verdict=PASS`。创建队列 publish、deliver、ack 都是 300，redeliver 0，ready 0，consumers 4。跨批重复日志 50，补偿日志 50，补偿核对通过，16 个桶库存不变，订单仍是 100，库库存 900，Redis 库存 900，死信 0。S5 于 `2026-12-12T07:38:47Z` 开始。S6c 留到 Redis 生效值对齐后再补。全文仍不标已验证。
+S4b 于 `2026-12-12T07:31:11Z` 开始，`2026-12-12T07:38:47Z` 结束，退出码 0，`verdict=PASS`。创建队列 publish、deliver、ack 都是 300，redeliver 0，ready 0，consumers 4。跨批重复日志 50，补偿日志 50，补偿核对通过，16 个桶库存不变，订单仍是 100，库库存 900，Redis 库存 900，死信 0。S5 于 `2026-12-12T07:38:47Z` 开始，`2026-12-12T07:41:27Z` 结束，退出码 4，`verdict=INVALID`。压测窗口打中了在途消息：`2026-12-12T07:40:26Z` 订单 50948，创建队列 ready 0、unacked 967、messages 967、consumers 4、redeliver 0。随后对同一应用容器做了正常 `docker stop` / `docker start`，`same_app_restarted=true`。停止后的快照 pending 0、consumers 仍是 4、redeliver 仍是 0；重启后订单数没有增加，停前和结束后都是 87129。`redeliver_delta=0`，恢复证据不成立。订单完整性成立：确认缺失 0、多余订单 0、重复 0、负库存桶 0、死信 0，库库存和 Redis 库存都是 912871。现场保留 `SCENE_HOLD`，没有重跑，S6a、S6b、S6c 没有开始。全文仍不标已验证。
 
 ## fault2 Redis 最小修正与 S6c 生效值前置门禁（待复核与 S6c 补跑）
 

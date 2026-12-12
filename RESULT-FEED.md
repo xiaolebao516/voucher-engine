@@ -168,6 +168,10 @@ Only `test_fault2_binding` was rerun against `f9e30eba3da3b3474472fc544fe5ed1568
 
 `2026-12-12T07:31:11Z`–`2026-12-12T07:38:47Z`, exit 0. Create queue publish/deliver/ack 300, redeliver 0, ready 0, consumers 4. Cross-batch dup log 50, compensation log 50, buckets unchanged, orders 100, db stock 900, redis stock 900, DLQ 0. S5 started `2026-12-12T07:38:47Z`. Same entry: [`P0_REUSABLE_CONFIG.md`](https://github.com/xiaolebao516/voucher-engine/blob/report/p0-s2re-result-feed/P0_REUSABLE_CONFIG.md).
 
+## Fault2 S5 — INVALID
+
+`2026-12-12T07:38:47Z`–`2026-12-12T07:41:27Z`, exit 4. The in-flight window was hit at `2026-12-12T07:40:26Z`: orders 50948, create queue ready 0, unacked 967, messages 967, consumers 4, redeliver 0. The same app container was stopped and started (`same_app_restarted=true`). The post-stop snapshot had pending 0 and consumers still 4, so the recovery-evidence gate failed. Orders stayed 87129, `redeliver_delta=0`. Confirmed-order integrity held: missing 0, unexplained extra 0, duplicate pairs 0, negative buckets 0, DLQ 0, db stock and redis stock both 912871. `SCENE_HOLD` remains. No retry. S6a, S6b, and S6c were not started. Same entry: [`P0_REUSABLE_CONFIG.md`](https://github.com/xiaolebao516/voucher-engine/blob/report/p0-s2re-result-feed/P0_REUSABLE_CONFIG.md).
+
 
 ## Fault2 Redis configuration alignment — independent static PASS
 
