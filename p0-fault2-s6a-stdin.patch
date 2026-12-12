@@ -1,0 +1,60 @@
+diff --git a/p0v_harness.py b/p0v_harness.py
+index 1248b59..7a7847d 100644
+--- a/p0v_harness.py
++++ b/p0v_harness.py
+@@ -180,10 +180,10 @@ def mq_auth_header() -> str:
+     return "Authorization: Basic " + base64.b64encode(raw).decode("ascii")
+ 
+ 
+-def run(cmd, cwd=None, timeout=120, check=True, env=None):
++def run(cmd, cwd=None, timeout=120, check=True, env=None, input_text=None):
+     proc = subprocess.run(
+         cmd, cwd=cwd, timeout=timeout, text=True, encoding="utf-8", errors="replace",
+-        capture_output=True, env=env,
++        capture_output=True, env=env, input=input_text,
+     )
+     if check and proc.returncode != 0:
+         raise RuntimeError(f"command failed {cmd}\n{proc.stdout}\n{proc.stderr}")
+@@ -643,11 +643,14 @@ def assert_world(require_app: bool = False) -> None:
+             refuse(f"shared container is present: {banned}")
+ 
+ 
+-def dexec(name: str, args: list[str], timeout=60, check=True):
++def dexec(name: str, args: list[str], timeout=60, check=True, input_text=None):
+     if name not in ALLOWED:
+         refuse(f"container not on allowlist: {name}")
+     assert_world(require_app=(name == "ve-p0vfault2-app"))
+-    proc = run(["docker", "exec", name, *args], timeout=timeout, check=False)
++    cmd = ["docker", "exec", name, *args]
++    if input_text is not None:
++        cmd = ["docker", "exec", "-i", name, *args]
++    proc = run(cmd, timeout=timeout, check=False, input_text=input_text)
+     if check and proc.returncode != 0:
+         raise RuntimeError(f"docker exec {name} {args} failed\n{proc.stderr}")
+     return proc
+@@ -661,15 +664,21 @@ def sql(statement: str, mutate: bool = False) -> str:
+         db = sql("SELECT DATABASE()")
+         if sentinel != RUN_ID or db != DB:
+             refuse(f"refusing SQL on sentinel={sentinel!r} db={db!r}")
++    # The statement is delivered unchanged to mysql -e. Stdin keeps it off the
++    # Windows CreateProcess command line. The trailing x protects every byte,
++    # including trailing newlines, from POSIX command-substitution stripping.
+     proc = dexec(
+         "ve-p0vfault2-mysql",
+         [
+-            "mysql",
+-            "-u" + env_required("P0V_MYSQL_USER"),
+-            "-p" + env_required("P0V_MYSQL_PASSWORD"),
+-            "-N", "-D", DB, "-e", statement,
++            "sh", "-c",
++            'sql=$(cat; printf x); sql=${sql%x}; exec mysql -u"$1" -p"$2" -N -D "$3" -e "$sql"',
++            "sh",
++            env_required("P0V_MYSQL_USER"),
++            env_required("P0V_MYSQL_PASSWORD"),
++            DB,
+         ],
+         timeout=180,
++        input_text=statement,
+     )
+     return proc.stdout.strip()
+ 
