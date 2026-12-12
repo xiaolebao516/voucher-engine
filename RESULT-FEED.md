@@ -132,3 +132,9 @@ Only `test_fault2_binding` was rerun against `f9e30eba3da3b3474472fc544fe5ed1568
 - Confirmed [`d9a8179`](https://github.com/xiaolebao516/voucher-engine/commit/d9a817964fecb14ec7460b5520b290a6526eb59e) (`review/p0v-fault2-binding-20261212`, `test_fault2_binding.py` +36/-2 only; zero Compose/SQL/checklist/business changes) with zero objections.
 - Equivalent and strictly stronger than the original restriction: eliminates the `${P0V_MYSQL_PASSWORD:?...}` substring false positive while anchoring `MYSQL_USER`/`MYSQL_PASSWORD` key rejection, enforcing exact MySQL & RabbitMQ environment mappings, forbidding any `ports:` key on `mysql`, and retaining `:3306` rejection.
 - No further repo edits, no EE317 touch, no dispatch, no merge. Ready for Grok to rerun `test_fault2_binding` on `d9a8179`, pass formal S0, and consolidate the verified reusable config in the same repo entry (`P0_REUSABLE_CONFIG.md`).
+
+## Issue #3 independent static review — COMPLETED (read-only, non-blocking to ongoing fault2 acceptance)
+
+- Reviewed [`Issue #3`](https://github.com/xiaolebao516/voucher-engine/issues/3) against frozen business SHA [`a3f5c490`](https://github.com/xiaolebao516/voucher-engine/commit/a3f5c490ca07b08a5ff4578ffa4336f32a8bcbbf) (F1–F4 full analysis delivered in primary chat session).
+- High-level status summary: F1 code-proven (with isolation-level divergence between default RR and RC), F2 code-proven (known out-of-scope boundary), F3 code-proven path (amplification magnitude unmeasured), F4 process-invariant-dependent (`refundByDeltas` lacks fail-closed guard).
+- Strictly read-only: no business code or Issue edits, no deployment, no dispatch, no host action, no merge; does not block Grok's ongoing `fault2` S0/S4a–S6c verification on `a3f5c490`.
