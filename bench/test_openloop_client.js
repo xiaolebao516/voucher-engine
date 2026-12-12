@@ -238,13 +238,60 @@ async function testUncertainAndFailedRecording() {
   }
 }
 
+async function testMonotonicWindowAndClockDriftTelemetry() {
+  // Verify written_in_window uses monotonic deadlineNs (never counts tail after deadlineNs)
+  // and emits mono_elapsed_ms / wall_elapsed_ms / clock_drift_ms / written_in_wall_window.
+  const srv = http.createServer((req, res) => {
+    req.resume();
+    req.on('end', () => {
+      if (req.method === 'GET') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end('{}');
+        return;
+      }
+      // Deliberate 80ms response delay so responses near window end finish in tail
+      setTimeout(() => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end('{"message":"抢券成功 订单号：2001"}');
+      }, 80);
+    });
+  });
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  const { port } = srv.address();
+  try {
+    const rep = await client.runLoad({
+      mode: 'null-calib',
+      host: '127.0.0.1',
+      port,
+      lanes: 16,
+      durationSec: 0.2,
+      rate: 40,
+      procId: 0,
+      skipWarmup: true,
+    });
+    assert.strictEqual(rep.written_window_clock, 'monotonic_hrtime_same_as_deadlineNs');
+    assert.ok(Number.isFinite(rep.mono_elapsed_ms) && rep.mono_elapsed_ms > 0);
+    assert.ok(Number.isFinite(rep.wall_elapsed_ms) && rep.wall_elapsed_ms > 0);
+    assert.ok(Number.isFinite(rep.clock_drift_ms) && Math.abs(rep.clock_drift_ms) < 200);
+    assert.ok(Number.isFinite(rep.written_in_wall_window));
+    // Tail responses finishing after deadlineNs must NOT be counted as accepted_in_window
+    assert.ok(rep.accepted_in_window <= rep.accepted_total);
+    assert.ok(rep.accepted_in_window < rep.accepted_total, 'tail responses after deadlineNs must stay outside accepted_in_window');
+    assert.ok(rep.written_in_window <= rep.written_total);
+    assert.ok(Array.isArray(rep.window_series) && rep.window_series.length >= 1);
+  } finally {
+    srv.close();
+  }
+}
+
 (async () => {
   await testTargetGuard();
   testPrerequisiteGateEnforcement();
   testClassificationAndSplit();
   await testInProcessNullServerSmoke();
   await testUncertainAndFailedRecording();
-  console.log('test_openloop_client.js: ALL 5 TESTS PASSED');
+  await testMonotonicWindowAndClockDriftTelemetry();
+  console.log('test_openloop_client.js: ALL 6 TESTS PASSED');
 })().catch((err) => {
   console.error(err);
   process.exit(1);

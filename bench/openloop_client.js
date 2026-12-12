@@ -302,7 +302,7 @@ async function runLoad(opts) {
       });
       req.on('finish', () => {
         sentNs = process.hrtime.bigint();
-        if (trackWriteCb) trackWriteCb();
+        if (trackWriteCb) trackWriteCb(sentNs);
       });
       req.on('timeout', () => {
         const err = new Error('read_timeout');
@@ -349,6 +349,7 @@ async function runLoad(opts) {
     windowStartEpochMs = Date.now();
   }
   const actualStartEpochMs = Date.now();
+  const monoRunStartNs = process.hrtime.bigint();
   const windowEndEpochMs = windowStartEpochMs + Math.round(durationSec * 1000);
 
   const elMonitor = monitorEventLoopDelay({ resolution: 1 });
@@ -356,7 +357,7 @@ async function runLoad(opts) {
   const cpuStart = process.cpuUsage();
 
   const lateOffsetMs = Math.max(0, actualStartEpochMs - windowStartEpochMs);
-  const t0Ns = process.hrtime.bigint() - BigInt(lateOffsetMs) * 1_000_000n;
+  const t0Ns = monoRunStartNs - BigInt(lateOffsetMs) * 1_000_000n;
   const deadlineNs = t0Ns + BigInt(Math.round(durationSec * 1e9));
   const plannedSlots = Math.floor(rate * durationSec);
 
@@ -364,6 +365,7 @@ async function runLoad(opts) {
   let dispatched = 0;
   let writtenTotal = 0;
   let writtenInWindow = 0;
+  let writtenInWallWindow = 0;
   let completedTotal = 0;
   let completedInWindow = 0;
   let acceptedInWindow = 0;
@@ -389,6 +391,7 @@ async function runLoad(opts) {
     const tm = setTimeout(() => {
       windowSeries.push({
         t_sec: sec,
+        mono_t_sec: +(Number(process.hrtime.bigint() - t0Ns) / 1e9).toFixed(3),
         ts_epoch_ms: Date.now(),
         written_cum: writtenTotal,
         accepted_cum: acceptedTotalLive,
@@ -402,6 +405,7 @@ async function runLoad(opts) {
     const tm = setTimeout(() => {
       windowSeries.push({
         t_sec: +durationSec.toFixed(3),
+        mono_t_sec: +(Number(process.hrtime.bigint() - t0Ns) / 1e9).toFixed(3),
         ts_epoch_ms: Date.now(),
         written_cum: writtenTotal,
         accepted_cum: acceptedTotalLive,
@@ -453,7 +457,6 @@ async function runLoad(opts) {
   }
 
   function record(uid, r) {
-    const nowMs = Date.now();
     const bucket = (acc[r.cat] = acc[r.cat] || {
       n: 0,
       e2e: {},
@@ -478,7 +481,7 @@ async function runLoad(opts) {
     if (r.cat === 'success' && r.orderId) {
       confirmedLines.push(`${r.orderId}\t${uid}`);
       acceptedTotalLive++;
-      if (nowMs <= windowEndEpochMs) acceptedInWindow++;
+      if (r.endNs <= deadlineNs) acceptedInWindow++;
     } else if (
       r.cat === 'success_no_id' ||
       r.cat.startsWith('http_') ||
@@ -489,7 +492,7 @@ async function runLoad(opts) {
       failedLines.push(`${uid}\t${r.cat}\t${r.errDetail || `status=${r.statusCode}`}`);
     }
     completedTotal++;
-    if (nowMs <= windowEndEpochMs) completedInWindow++;
+    if (r.endNs <= deadlineNs) completedInWindow++;
   }
 
   async function lane() {
@@ -508,9 +511,10 @@ async function runLoad(opts) {
       inFlight++;
       if (inFlight > maxInFlight) maxInFlight = inFlight;
       const reqPath = `/api/voucher/1/seckill?userId=${uid}`;
-      const r = await oneRequest(uid, targetNs, 'POST', reqPath, () => {
+      const r = await oneRequest(uid, targetNs, 'POST', reqPath, (sentNs) => {
         writtenTotal++;
-        if (Date.now() <= windowEndEpochMs) writtenInWindow++;
+        if (sentNs <= deadlineNs) writtenInWindow++;
+        if (Date.now() <= windowEndEpochMs) writtenInWallWindow++;
       });
       inFlight--;
       record(uid, r);
@@ -521,9 +525,14 @@ async function runLoad(opts) {
   for (const tm of seriesTimers) clearTimeout(tm);
   if (wakeTimer) clearTimeout(wakeTimer);
 
+  const finishNs = process.hrtime.bigint();
   const actualFinishEpochMs = Date.now();
-  const elapsedWithTailSec = Number(process.hrtime.bigint() - t0Ns) / 1e9;
-  const tailDrainSec = Math.max(0, (actualFinishEpochMs - windowEndEpochMs) / 1000);
+  const elapsedWithTailSec = Number(finishNs - t0Ns) / 1e9;
+  const monoElapsedMs = Math.round(Number(finishNs - monoRunStartNs) / 1e6);
+  const wallElapsedMs = actualFinishEpochMs - actualStartEpochMs;
+  const clockDriftMs = wallElapsedMs - monoElapsedMs;
+  const tailDrainSec = Math.max(0, Number(finishNs - deadlineNs) / 1e9);
+  const wallTailDrainSec = Math.max(0, (actualFinishEpochMs - windowEndEpochMs) / 1000);
   const cpuDelta = process.cpuUsage(cpuStart);
   const cpuUsedSec = (cpuDelta.user + cpuDelta.system) / 1e6;
   const clientCpuPct =
@@ -610,12 +619,18 @@ async function runLoad(opts) {
     actual_start_epoch_ms: actualStartEpochMs,
     actual_finish_epoch_ms: actualFinishEpochMs,
     elapsed_sec: +elapsedWithTailSec.toFixed(4),
+    mono_elapsed_ms: monoElapsedMs,
+    wall_elapsed_ms: wallElapsedMs,
+    clock_drift_ms: clockDriftMs,
     tail_drain_sec: +tailDrainSec.toFixed(4),
+    wall_tail_drain_sec: +wallTailDrainSec.toFixed(4),
     planned_slots: plannedSlots,
     dispatched_total: dispatched,
     unissued_slots: unissuedSlots,
     written_total: writtenTotal,
     written_in_window: writtenInWindow,
+    written_in_wall_window: writtenInWallWindow,
+    written_window_clock: 'monotonic_hrtime_same_as_deadlineNs',
     written_note: 'client_side_socket_write_finish_event_not_server_receipt',
     completed_total: completedTotal,
     completed_in_window: completedInWindow,
