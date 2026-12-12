@@ -2,6 +2,8 @@
 # Place in a NEW dedicated RUN directory alongside init.sql (DB=voucher_p0vfault2,
 # sentinel=ve-p0v-fault2-20261212), jars/p0-a3f5c490.jar, and the patched harness scripts.
 # All credentials MUST come from local environment variables; never commit real secrets.
+# Option A ruling (aligned with audited 4909a4a0/compose.example.yml): container-local root
+# only inside this disposable isolated synthetic MySQL container; no extra GRANT; no host port.
 
 name: ve-p0v-fault2-20261212
 services:
@@ -14,9 +16,7 @@ services:
     environment:
       TZ: Asia/Shanghai
       MYSQL_DATABASE: voucher_p0vfault2
-      MYSQL_USER: ${P0V_MYSQL_USER:?set P0V_MYSQL_USER}
-      MYSQL_PASSWORD: ${P0V_MYSQL_PASSWORD:?set P0V_MYSQL_PASSWORD}
-      MYSQL_ROOT_PASSWORD: ${P0V_MYSQL_ROOT_PASSWORD:?set P0V_MYSQL_ROOT_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${P0V_MYSQL_PASSWORD:?set P0V_MYSQL_PASSWORD}
     command:
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_unicode_ci

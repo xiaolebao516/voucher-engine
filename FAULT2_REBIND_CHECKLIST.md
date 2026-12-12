@@ -1,6 +1,6 @@
 # S4–S6 新隔离合成栈 (`ve-p0v-fault2-20261212`) 绑定、初始化材料与核对清单
 
-本分支基于已确认的 `04fa36bce334cf393dec4d3c879d533273105815`（S4a 队列计数等待）及 `543c9384d79deafbb01d2055a3b19c05567251e9`（三脚本绑定与 Compose/测试复核通过），**一次性补齐**脱敏固定的库初始化脚本与新 vhost 六队列正常应用声明流程，用于在不触碰、不清理保留的 S4a `INVALID` 现场（`ve-p0v-fault-20261212`）的前提下，在全新隔离栈完成 S0 与 S4a–S6c 复测。
+本分支基于已确认的 `04fa36bce334cf393dec4d3c879d533273105815`（S4a 队列计数等待）及 `543c9384d79deafbb01d2055a3b19c05567251e9`（三脚本绑定与 Compose/测试复核通过），并按乐宝 15:05 方案 A 明确裁决将新隔离合成 MySQL 对齐旧已验配置（仅容器内 `root`、不映射宿主机端口、零新增 `GRANT`），用于在不触碰、不清理保留的 S4a `INVALID` 现场（`ve-p0v-fault-20261212`）的前提下，在全新隔离栈完成 S0 与 S4a–S6c 复测。
 
 ## 1. 全套固定目标绑定（与旧现场、S2re、保留 S4a INVALID、Fin 彻底隔离）
 
@@ -18,12 +18,12 @@
 
 ## 2. 建栈前初始化材料与本机只读核验（脱敏固定，不在云端猜测）
 
-1. **回环端口占用**：云端无法访问 EE317，建栈前须先只读确认 `127.0.0.1:18131`（app）与 `127.0.0.1:25743`（RabbitMQ Management API）在 EE317 上空闲；若冲突须回报改端口并重新过审，不可私改。
+1. **回环端口占用与 MySQL 不对外映射**：云端无法访问 EE317，建栈前须先只读确认 `127.0.0.1:18131`（app）与 `127.0.0.1:25743`（RabbitMQ Management API）在 EE317 上空闲；若冲突须回报改端口并重新过审，不可私改。`ve-p0vfault2-mysql`（3306）与 `ve-p0vfault2-redis`（6379）**不映射任何宿主机端口**、不对外开放；原测试脚本 `p0v_harness.py` 通过 `docker exec ve-p0vfault2-mysql mysql ...` 访问，应用容器 `ve-p0vfault2-app` 通过隔离桥接网络 `ve-p0vfault2-net` 内服务别名 `mysql:3306` 访问，均不依赖宿主机 MySQL 端口。
 2. **脱敏固定的 `init.sql`（库、哨兵、8 张表与权限）**：
    - 直接复用本分支固定的 [`init.fault2.sql`](./init.fault2.sql) 复制为新 RUN 目录下的 `./init.sql`（只读挂载到 `/docker-entrypoint-initdb.d/01-init.sql:ro`），**零改动、零凭据**。
    - **SHA-256（LF）**：`6e903e0dfd09de9bb9992531415ae8a3087a4691908d9825adfd555a626dcb24`；相对已审基线 `4909a4a0/init.sql`（SHA-256 `4898616d9e9bd47008319647943cf5f247da4023aa3d0d559681ef34e70f5913`）**仅 2 行差异**：第 1 行注释更新为 `ve-p0v-fault2-20261212, database voucher_p0vfault2.`，第 77 行哨兵更新为 `INSERT INTO p0v_sentinel (id, run_id) VALUES (1, 've-p0v-fault2-20261212');`。
    - **包含全部 8 张表与种子行**：`tb_voucher`（含 `id=1` 合成假券）、`tb_voucher_stock_bucket`（`CHECK (stock >= 0)`）、`tb_voucher_order`（`uk_user_voucher`；P0 覆盖索引 `idx_status_create_time` 仍由 `p0v_harness.py` `ensure_index(True)` 管理）、`tb_mq_consume_log`（`idx_create_time`）、`tb_local_message`（`uk_biz` / `idx_status_next_retry` / `idx_status_update_time`）、`p0v_sentinel(id=1, run_id='ve-p0v-fault2-20261212')`、`p0v_http_ok`、`p0v_uncertain_user`。
-   - **MySQL 8.0 权限核验**：固定 SQL 本身不创建用户、不授权。Compose 使用 `MYSQL_DATABASE` 与专用非 root `MYSQL_USER` 完成本库初始化；实际授权须以本机已批准的同等测试账号配置和脱敏 `SHOW GRANTS` 为准。旧固定 `4909a4a0/compose.example.yml` 是脱敏替代件，`1c42ea4` 仅记录 S0 PASS，均不足以证明实际授权范围。`PROCESS` 涉及本实例全局进程可见性（不等于跨库写权限）；仅核验既有授权及 `INNODB_METRICS`、`PROCESSLIST` 观测可用性，不凭本清单新增授权。若既有权限不足或不等价，报告具体差异，按原授权边界处理，禁止改 Fin/旧栈权限或扩大授权。另只读核验 `SELECT run_id FROM p0v_sentinel WHERE id=1`、`SELECT DATABASE()` 及八表存在，账号范围仅为新专用库及原已批准监控权限。
+   - **MySQL 8.0 权限核验（按乐宝 15:05 方案 A 裁决）**：固定 SQL 本身不创建用户、不授权。`compose.fault2.template.yml` 对齐旧已验受控配置 `4909a4a0/compose.example.yml`，仅设置 `MYSQL_DATABASE=voucher_p0vfault2` 与 `MYSQL_ROOT_PASSWORD=${P0V_MYSQL_PASSWORD}`（不设 `MYSQL_USER`/`MYSQL_PASSWORD`、不映射宿主机端口），**仅限此次 EE317 新建的一次性隔离合成库 `ve-p0vfault2-mysql` 使用自身容器内 `root`**（本地 `P0V_MYSQL_USER=root`）。**严禁执行任何新增 `GRANT`、严禁放大任何既有账号权限、严禁触碰旧库/旧现场或 Fin。** 建栈后只读核验：`docker inspect` 确认 `ve-p0vfault2-mysql` 无宿主机端口映射；脱敏 `SHOW GRANTS` 与既有 5 台合成库同口径且 `INNODB_METRICS`/`PROCESSLIST` 可用；`SELECT run_id FROM p0v_sentinel WHERE id=1` 返回 `ve-p0v-fault2-20261212`、`SELECT DATABASE()` 返回 `voucher_p0vfault2` 且 8 张表完整存在。
 3. **新 vhost (`p0vfault2`) 六条业务队列的正常应用声明与空队列验证（对应 `a3f5c490` `RabbitMqConfig.java`，与 `1c42ea4` S0 PASS 同路径）**：
    - 不导入任何旧卷、旧消息或手工伪造定义；拉起 `ve-p0vfault2-{mysql,redis,mq,probe}` 且 MySQL/RabbitMQ 就绪后，在 `ve-p0vfault2-net` 上以固定 JAR `jars/p0-a3f5c490.jar`（SHA-256 `6b4eb9230afb5c48919dd4128377391ff4b8c540e3cb890f07f0c74289515cb8`）和固定 P0 参数启动 `ve-p0vfault2-app`（仅连本栈 `mysql:3306/voucher_p0vfault2`、`redis:6379`、`rabbitmq:5672/p0vfault2`、`--seckill.rate-limit.enabled=false`、`concurrency=4`、`batch-size=250`、`prefetch=500`、`receive-timeout-ms=10`）。
    - Spring AMQP `RabbitAdmin` 按固定业务代码 `RabbitMqConfig.java`（`a3f5c490`）在新 vhost `p0vfault2` 自动声明：
@@ -60,7 +60,7 @@ python3 /path/to/test_bind_mount_isolation.py /path/to/patched_fault2_copy/p0v_h
 ## 4. 审过且获单独执行授权后的现场顺序（本轮严禁操作 EE317）
 
 1. 完成第 2 节全部材料核验（含 `init.fault2.sql` SHA-256 比对、端口空闲确认）与第 3 节 3 套强制离线回归。Windows 真实路径回归不得以跳过代替通过。
-2. 在全新独立 RUN 目录放置 `compose.yml`（由 `compose.fault2.template.yml` 复制）、`init.sql`（由 `init.fault2.sql` 复制，校验 SHA-256）、`jars/p0-a3f5c490.jar` 及通过离线校验的 3 份脚本；拉起 `ve-p0vfault2-{mysql,redis,mq,probe}`，按第 2 节只读核实既有权限、独立固定新栈身份及文件哈希后，再按已审正常启动路径启动 `ve-p0vfault2-app` 声明新 vhost `p0vfault2` 的 4 交换机/6 队列/6 绑定并只读核实全空。
+2. 在全新独立 RUN 目录放置 `compose.yml`（由 `compose.fault2.template.yml` 复制）、`init.sql`（由 `init.fault2.sql` 复制，校验 SHA-256）、`jars/p0-a3f5c490.jar` 及通过离线校验的 3 份脚本；拉起 `ve-p0vfault2-{mysql,redis,mq,probe}`，按第 2 节只读核实容器内 `root` 权限与无宿主机 MySQL 端口映射、独立固定新栈身份及文件哈希后，再按已审正常启动路径启动 `ve-p0vfault2-app` 声明新 vhost `p0vfault2` 的 4 交换机/6 队列/6 绑定并只读核实全空（空队列核查不替代正式 S0）。
 3. 独立只读 `docker inspect` 采集新栈全部 64-hex 容器/网络 ID、`protected_mysql_id`（Fin），并计算钉死全部 5 份文件 SHA-256（`p0v_harness.py`、`p0v_fault_harness.py`、`load_ids.py`、`compose.yml`、`p0-a3f5c490.jar`），JAR 必须等于 `6b4eb9230afb5c48919dd4128377391ff4b8c540e3cb890f07f0c74289515cb8`。额外记录实际 `init.sql` SHA-256（`6e903e0dfd09de9bb9992531415ae8a3087a4691908d9825adfd555a626dcb24`）及新 vhost 拓扑只读快照，不代替现有门禁。
 4. 运行正式只读 S0：`p0v_harness.py preflight`，确认 `verdict=PASS`、MySQL 双 1（1/1）及 buffer pool `268435456`、哨兵 `ve-p0v-fault2-20261212`、Fin 保护与 6 队列全空。
 5. S0 PASS 后按序执行并留档脱敏报告：`s4a-intrabatch` -> `s4b-crossbatch` -> `s5-restart` -> `s6a-timeout-batch` -> `s6b-refund-replay` -> `s6c-redis-outage`；任一步非 PASS 或触发 `SCENE_HOLD` 立即停手并保留现场。

@@ -251,6 +251,7 @@ class Fault2BindingPatchTest(unittest.TestCase):
             "container_name: ve-p0vfault2-mq",
             "container_name: ve-p0vfault2-probe",
             "MYSQL_DATABASE: voucher_p0vfault2",
+            "MYSQL_ROOT_PASSWORD: ${P0V_MYSQL_PASSWORD:?set P0V_MYSQL_PASSWORD}",
             "RABBITMQ_DEFAULT_VHOST: p0vfault2",
             '"127.0.0.1:25743:15672"',
             "name: ve-p0vfault2-net",
@@ -261,7 +262,6 @@ class Fault2BindingPatchTest(unittest.TestCase):
             "--sync-binlog=1",
             "--innodb-buffer-pool-size=268435456",
             ".:/work",
-            "${P0V_MYSQL_USER:?set P0V_MYSQL_USER}",
             "${P0V_MYSQL_PASSWORD:?set P0V_MYSQL_PASSWORD}",
             "${P0V_RABBIT_USER:?set P0V_RABBIT_USER}",
             "${P0V_RABBIT_PASSWORD:?set P0V_RABBIT_PASSWORD}",
@@ -279,6 +279,9 @@ class Fault2BindingPatchTest(unittest.TestCase):
             "25683",
             "25723",
             "25733",
+            "MYSQL_USER:",
+            "MYSQL_PASSWORD:",
+            ":3306",
         ):
             self.assertNotIn(banned, yml)
 
