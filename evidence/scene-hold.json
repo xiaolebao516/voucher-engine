@@ -1,0 +1,12 @@
+{
+  "path": "runs/p0-s2re-20261212/SCENE_HOLD",
+  "reason": "round failed consistency/gate check",
+  "batch_id": "20261212T041400Z-fallback-p0-c16-133216",
+  "tag": "p0-fallback-respect-close-c16-r1",
+  "failure_reasons": [
+    "fallback_indirect_path_not_batch=inconclusive_mq_stats_unavailable"
+  ],
+  "rounds_started": 1,
+  "retried": false,
+  "old_scene_hold_mtime_utc": "2026-12-12T01:52:19Z"
+}

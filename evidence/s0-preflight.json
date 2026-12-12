@@ -1,0 +1,40 @@
+{
+  "batch_id": "20261212T041304Z-preflight-119168",
+  "verdict": "PASS",
+  "exit_code": 0,
+  "readonly_preflight": true,
+  "p0_sha": "a3f5c490ca07b08a5ff4578ffa4336f32a8bcbbf",
+  "sentinel": "ve-p0v-s2re-20261212",
+  "database": "voucher_p0vs2re",
+  "rabbitmq_version": "3.13.7",
+  "jar_sha256": "6b4eb9230afb5c48919dd4128377391ff4b8c540e3cb890f07f0c74289515cb8",
+  "harness_sha256": "b7b18f91196d29324d4da6f92b3fbd56fbd8ec59cf31edd1fb6ffc07bf0d3cb3",
+  "load_ids_sha256": "edd634dbee933a7db14d780d6fc272ef4f66a2c1ef6b46da2a0d0977770b918f",
+  "compose_sha256": "f321acda37a00bda33e3843620e300ec20860fd44b834b23d1bbdf5f03c3ad66",
+  "pinned": {
+    "p0v_harness.py": true,
+    "load_ids.py": true,
+    "compose.yml": true,
+    "p0-a3f5c490.jar": true,
+    "baseline-86dbf35.jar": false
+  },
+  "mysql": {
+    "innodb_flush_log_at_trx_commit": "1",
+    "sync_binlog": "1",
+    "innodb_buffer_pool_size": "268435456"
+  },
+  "redis": {
+    "ping": "PONG",
+    "maxmemory": "268435456",
+    "policy": "noeviction"
+  },
+  "orders": 0,
+  "pending_outbox": 0,
+  "create_queue": {
+    "ready": 0,
+    "unacked": 0,
+    "consumers": 4,
+    "durable": true
+  },
+  "scene_hold": false
+}

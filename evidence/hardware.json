@@ -1,0 +1,5 @@
+{
+  "cpu": "Intel Core i9-14900KF, 24 cores, 32 logical processors",
+  "docker": "29.8.1, NCPU 32, MemTotal 31536971776",
+  "python": "3.11.5"
+}
