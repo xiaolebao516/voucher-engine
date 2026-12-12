@@ -1,6 +1,6 @@
 --- a/bench/openloop_capacity_gate.py
 +++ b/bench/openloop_capacity_gate.py
-@@ -67,6 +67,24 @@
+@@ -67,6 +67,72 @@
      "order.dlq.queue",
      "order.timeout.dlq",
  )
@@ -14,6 +14,12 @@
 +    RECONCILE_PROFILE_LEGACY_86DBF35E,
 +)
 +
++LEGACY_MAIN_86DBF35E_SHA = "86dbf35e314dcd4e128261acd76de47263ad03f4"
++LEGACY_CONSUME_BIZ_TYPE = "ORDER_CREATE"
++LEGACY_LOCAL_MSG_BIZ_TYPE = "ORDER_TIMEOUT"
++LEGACY_DELAY_EXCHANGE = "order.delay.exchange"
++LEGACY_DELAY_ROUTING_KEY = "order.delay"
++
 +
 +def _normalize_reconcile_profile(val: str | None) -> str:
 +    prof = RECONCILE_PROFILE_P0 if val is None else str(val).strip()
@@ -22,10 +28,52 @@
 +            f"unsupported reconcile_profile {val!r}; expected one of {SUPPORTED_RECONCILE_PROFILES}"
 +        )
 +    return prof
++
++
++def _validate_profile_binding(prof: str, business_sha: str, batch_size: int | None = None) -> str:
++    prof = _normalize_reconcile_profile(prof)
++    if prof == RECONCILE_PROFILE_LEGACY_86DBF35E:
++        if business_sha != LEGACY_MAIN_86DBF35E_SHA:
++            raise ValueError(
++                f"reconcile_profile={prof} requires exact business_sha={LEGACY_MAIN_86DBF35E_SHA}, got {business_sha!r}"
++            )
++        if batch_size is not None and batch_size != 1:
++            raise ValueError(
++                f"reconcile_profile={prof} is a single-message legacy consumer and requires batch_size=1, got {batch_size}"
++            )
++    elif business_sha == LEGACY_MAIN_86DBF35E_SHA:
++        raise ValueError(
++            f"business_sha={LEGACY_MAIN_86DBF35E_SHA} cannot use reconcile_profile={prof!r}; "
++            f"must use {RECONCILE_PROFILE_LEGACY_86DBF35E!r}"
++        )
++    return prof
++
++
++def _validate_manifest_profile_binding(manifest: dict[str, Any]) -> tuple[str, list[str]]:
++    errors: list[str] = []
++    try:
++        prof = _normalize_reconcile_profile(manifest.get("reconcile_profile"))
++    except ValueError as exc:
++        return RECONCILE_PROFILE_P0, [str(exc)]
++    bsha = str(manifest.get("business_sha", ""))
++    bsize = manifest.get("batch_size")
++    try:
++        _validate_profile_binding(prof, bsha, bsize if isinstance(bsize, int) and not isinstance(bsize, bool) else None)
++    except ValueError as exc:
++        errors.append(str(exc))
++    if prof == RECONCILE_PROFILE_LEGACY_86DBF35E:
++        for k in ("jar_sha256", "init_sql_sha256", "schema_sql_sha256"):
++            v = manifest.get(k)
++            if not isinstance(v, str) or not re.fullmatch(r"[0-9a-f]{64}", v):
++                errors.append(f"legacy manifest missing/invalid {k}")
++        src_val = manifest.get("jar_build_source")
++        if not isinstance(src_val, str) or not src_val.strip():
++            errors.append("legacy manifest missing jar_build_source")
++    return prof, errors
  
  INITIAL_STOCK = 1_000_000
  BUCKET_COUNT = 16
-@@ -266,11 +284,17 @@
+@@ -266,11 +332,17 @@
      batch_size: int = 250,
      consumers: int = 4,
      prefetch: int = 500,
@@ -43,7 +91,7 @@
  
      net = ["isolated"]
      audit_profile = ["audit"]
-@@ -287,7 +311,7 @@
+@@ -287,7 +359,7 @@
          }
  
      # Exact read-only reconciliation SQL matching spec/F1_NORMAL_LOCAL_HANDOFF.md
@@ -52,7 +100,7 @@
          "SET TRANSACTION READ ONLY",
          "START TRANSACTION WITH CONSISTENT SNAPSHOT",
          "SELECT 'marker',run_id FROM cap_openloop_marker",
-@@ -295,8 +319,17 @@
+@@ -295,8 +367,19 @@
          "SELECT 'order',id,user_id,voucher_id,stock_bucket_id,status FROM tb_voucher_order ORDER BY id",
          "SELECT 'pending',COUNT(*) FROM tb_local_message",
          "SELECT 'consume',COUNT(*) FROM tb_mq_consume_log",
@@ -66,13 +114,15 @@
 +            "SELECT 'local_msg_sent',COUNT(*) FROM tb_local_message WHERE status=1",
 +            "SELECT 'local_msg_failed',COUNT(*) FROM tb_local_message WHERE status=2",
 +            "SELECT 'local_msg_other',COUNT(*) FROM tb_local_message WHERE status NOT IN (0,1,2) OR status IS NULL",
++            "SELECT 'consume_row',msg_id,COALESCE(biz_type,'') FROM tb_mq_consume_log ORDER BY msg_id",
++            "SELECT 'local_msg_row',biz_id,COALESCE(biz_type,''),COALESCE(status,-1),COALESCE(exchange,''),COALESCE(routing_key,''),COALESCE(payload,'') FROM tb_local_message ORDER BY id",
 +        ])
 +    recon_queries.append("COMMIT")
 +    recon_sql = ";".join(recon_queries)
  
      metric_sql = ";".join([
          "SELECT 'server',VERSION(),@@global.performance_schema,@@global.time_zone,@@session.time_zone,@@global.transaction_isolation,@@session.transaction_isolation",
-@@ -403,9 +436,17 @@
+@@ -403,9 +486,17 @@
                      "SPRING_RABBITMQ_VIRTUAL_HOST": "capopen",
                      "SECKILL_RATE_LIMIT_ENABLED": "false",
                      "SECKILL_ORDER_CONSUMER_CONCURRENCY": str(consumers),
@@ -93,7 +143,13 @@
                      "SERVER_PORT": str(PINNED_TARGET_PORT),
                  },
              ),
-@@ -590,9 +631,15 @@
+@@ -586,15 +677,19 @@
+     jar_path: Path,
+     init_sql_path: Path,
+     expected_jar_sha256: str | None = None,
++    expected_init_sql_sha256: str | None = None,
++    jar_build_source: str | None = None,
+     batch_size: int = 250,
      consumers: int = 4,
      prefetch: int = 500,
      loadgen_image: str = "node:20-alpine",
@@ -101,15 +157,40 @@
  ) -> dict[str, Any]:
      """Package a fresh, non-reusable runnable isolated run directory offline (no Docker calls)."""
      validate_project_name(project)
-+    prof = _normalize_reconcile_profile(reconcile_profile)
-+    if prof == RECONCILE_PROFILE_LEGACY_86DBF35E and batch_size != 1:
-+        raise ValueError(
-+            f"reconcile_profile={prof} is a single-message legacy consumer and requires batch_size=1, got {batch_size}"
-+        )
      if not re.fullmatch(r"[0-9a-f]{40}", business_sha):
          raise ValueError(f"business_sha must be 40-char lowercase hex, got {business_sha!r}")
++    prof = _validate_profile_binding(reconcile_profile, business_sha, batch_size)
      if not re.fullmatch(r"[A-Za-z0-9._-]+", arm):
-@@ -663,30 +710,31 @@
+         raise ValueError(f"invalid arm name {arm!r}")
+     if not jar_path.is_file():
+@@ -608,8 +703,18 @@
+         )
+ 
+     jar_sha = sha256_file(jar_path)
++    init_sql_sha = sha256_file(init_sql_path)
++    if prof == RECONCILE_PROFILE_LEGACY_86DBF35E:
++        if not expected_jar_sha256 or not re.fullmatch(r"[0-9a-f]{64}", expected_jar_sha256):
++            raise ValueError("legacy profile requires pre-verified 64-char expected_jar_sha256")
++        if not expected_init_sql_sha256 or not re.fullmatch(r"[0-9a-f]{64}", expected_init_sql_sha256):
++            raise ValueError("legacy profile requires pre-verified 64-char expected_init_sql_sha256")
++        if not jar_build_source or not str(jar_build_source).strip():
++            raise ValueError("legacy profile requires non-empty jar_build_source provenance")
+     if expected_jar_sha256 and jar_sha != expected_jar_sha256:
+         raise ValueError(f"jar sha256 mismatch: got {jar_sha}, expected {expected_jar_sha256}")
++    if expected_init_sql_sha256 and init_sql_sha != expected_init_sql_sha256:
++        raise ValueError(f"init.sql sha256 mismatch: got {init_sql_sha}, expected {expected_init_sql_sha256}")
+ 
+     bench_dir = Path(__file__).resolve().parent
+     gate_src = Path(__file__).resolve()
+@@ -653,6 +758,7 @@
+     schema_path = run_dir / "schema.sql"
+     schema_path.write_text(schema_text, encoding="utf-8")
+     os.chmod(schema_path, 0o600)
++    schema_sql_sha = sha256_file(schema_path)
+ 
+     mq_audit_path = run_dir / "mq_audit.py"
+     mq_audit_path.write_text(MQ_AUDIT_SCRIPT, encoding="utf-8")
+@@ -663,30 +769,33 @@
          batch_size=batch_size,
          consumers=consumers,
          prefetch=prefetch,
@@ -136,6 +217,8 @@
 +    }
 +    if prof != RECONCILE_PROFILE_P0:
 +        fp_payload["reconcile_profile"] = prof
++        fp_payload["init_sql_sha256"] = init_sql_sha
++        fp_payload["schema_sql_sha256"] = schema_sql_sha
      cfg_fingerprint = hashlib.sha256(
 -        json.dumps(
 -            {
@@ -160,7 +243,7 @@
      ).hexdigest()
  
      commands = _build_operator_commands(project, run_dir.name)
-@@ -706,6 +754,7 @@
+@@ -706,6 +815,7 @@
          "target_port": PINNED_TARGET_PORT,
          "null_host": PINNED_NULL_HOST,
          "null_port": PINNED_NULL_PORT,
@@ -168,7 +251,18 @@
          "rate_limit_enabled": False,
          "batch_size": batch_size,
          "consumers": consumers,
-@@ -730,6 +779,11 @@
+@@ -718,6 +828,10 @@
+         "config_fingerprint": cfg_fingerprint,
+         "operator_commands": commands,
+     }
++    if prof == RECONCILE_PROFILE_LEGACY_86DBF35E:
++        manifest["init_sql_sha256"] = init_sql_sha
++        manifest["schema_sql_sha256"] = schema_sql_sha
++        manifest["jar_build_source"] = str(jar_build_source).strip()
+     (run_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+     return manifest
+ 
+@@ -730,13 +844,21 @@
      orders: list[dict[str, Any]] = []
      pending: int | None = None
      consume: int | None = None
@@ -177,10 +271,23 @@
 +    local_msg_sent: int | None = None
 +    local_msg_failed: int | None = None
 +    local_msg_other: int | None = None
++    consume_rows: list[tuple[str, str]] = []
++    local_msg_rows: list[tuple[str, str, int, str, str, str]] = []
++    malformed_legacy_rows = 0
  
      for raw in text.splitlines():
-         line = raw.strip()
-@@ -755,6 +809,16 @@
+-        line = raw.strip()
+-        if not line:
++        line = raw.rstrip("\r\n")
++        if not line.strip():
+             continue
+         parts = line.split("\t")
+-        tag = parts[0]
++        tag = parts[0].strip()
+         if tag == "marker" and len(parts) >= 2:
+             markers.append(parts[1])
+         elif tag == "bucket" and len(parts) >= 3:
+@@ -755,6 +877,29 @@
              pending = int(parts[1])
          elif tag == "consume" and len(parts) >= 2:
              consume = int(parts[1])
@@ -194,10 +301,23 @@
 +            local_msg_failed = int(parts[1])
 +        elif tag == "local_msg_other" and len(parts) >= 2:
 +            local_msg_other = int(parts[1])
++        elif tag == "consume_row":
++            if len(parts) >= 3:
++                consume_rows.append((parts[1], parts[2]))
++            else:
++                malformed_legacy_rows += 1
++        elif tag == "local_msg_row":
++            if len(parts) >= 7:
++                try:
++                    local_msg_rows.append((parts[1], parts[2], int(parts[3]), parts[4], parts[5], parts[6]))
++                except ValueError:
++                    malformed_legacy_rows += 1
++            else:
++                malformed_legacy_rows += 1
  
      return {
          "markers": markers,
-@@ -762,6 +826,11 @@
+@@ -762,6 +907,14 @@
          "orders": orders,
          "pending": pending,
          "consume": consume,
@@ -206,47 +326,79 @@
 +        "local_msg_sent": local_msg_sent,
 +        "local_msg_failed": local_msg_failed,
 +        "local_msg_other": local_msg_other,
++        "consume_rows": consume_rows,
++        "local_msg_rows": local_msg_rows,
++        "malformed_legacy_rows": malformed_legacy_rows,
      }
  
  
-@@ -815,21 +884,83 @@
+@@ -811,25 +964,165 @@
+ 
+ 
+ def parse_mq_json(data: dict[str, Any]) -> dict[str, Any]:
+-    missing = [q for q in REQUIRED_QUEUES if q not in data]
++    missing = [q for q in REQUIRED_QUEUES if q not in data or not isinstance(data.get(q), dict)]
++    invalid_fields: list[str] = []
      ready_sum = 0
      unacked_sum = 0
      msg_sum = 0
 +    non_delay_ready = 0
 +    non_delay_unacked = 0
 +    non_delay_msgs = 0
-+    delay_ready = 0
-+    delay_unacked = 0
-+    delay_msgs = 0
++    non_delay_all_zero = True
++    delay_ready: int | None = None
++    delay_unacked: int | None = None
++    delay_msgs: int | None = None
      for q in REQUIRED_QUEUES:
-         if q in data:
-             qobj = data[q]
+-        if q in data:
+-            qobj = data[q]
 -            ready_sum += int(qobj.get("messages_ready", 0))
 -            unacked_sum += int(qobj.get("messages_unacknowledged", 0))
 -            msg_sum += int(qobj.get("messages", 0))
-+            r = int(qobj.get("messages_ready", 0))
-+            u = int(qobj.get("messages_unacknowledged", 0))
-+            m = int(qobj.get("messages", 0))
-+            ready_sum += r
-+            unacked_sum += u
-+            msg_sum += m
-+            if q == DELAY_QUEUE:
-+                delay_ready, delay_unacked, delay_msgs = r, u, m
++        if q not in data or not isinstance(data.get(q), dict):
++            non_delay_all_zero = False
++            continue
++        qobj = data[q]
++        vals: dict[str, int | None] = {}
++        for fld in ("messages_ready", "messages_unacknowledged", "messages"):
++            raw_v = qobj.get(fld)
++            if type(raw_v) is int and raw_v >= 0:
++                vals[fld] = raw_v
 +            else:
++                vals[fld] = None
++                invalid_fields.append(f"{q}.{fld}")
++        r = vals["messages_ready"]
++        u = vals["messages_unacknowledged"]
++        m = vals["messages"]
++        if r is not None:
++            ready_sum += r
++        if u is not None:
++            unacked_sum += u
++        if m is not None:
++            msg_sum += m
++        if q == DELAY_QUEUE:
++            delay_ready, delay_unacked, delay_msgs = r, u, m
++        else:
++            if r is None or u is None or m is None or r != 0 or u != 0 or m != 0:
++                non_delay_all_zero = False
++            if r is not None:
 +                non_delay_ready += r
++            if u is not None:
 +                non_delay_unacked += u
++            if m is not None:
 +                non_delay_msgs += m
      return {
          "missing_queues": missing,
++        "invalid_queue_fields": invalid_fields,
          "ready_sum": ready_sum,
          "unacked_sum": unacked_sum,
          "messages_sum": msg_sum,
-         "settled": (not missing) and ready_sum == 0 and unacked_sum == 0 and msg_sum == 0,
+-        "settled": (not missing) and ready_sum == 0 and unacked_sum == 0 and msg_sum == 0,
++        "settled": (not missing) and (not invalid_fields) and ready_sum == 0 and unacked_sum == 0 and msg_sum == 0,
 +        "non_delay_ready_sum": non_delay_ready,
 +        "non_delay_unacked_sum": non_delay_unacked,
 +        "non_delay_messages_sum": non_delay_msgs,
-+        "non_delay_settled": (not missing) and non_delay_ready == 0 and non_delay_unacked == 0 and non_delay_msgs == 0,
++        "non_delay_settled": (not missing) and (not invalid_fields) and non_delay_all_zero,
 +        "delay_ready": delay_ready,
 +        "delay_unacked": delay_unacked,
 +        "delay_messages": delay_msgs,
@@ -256,14 +408,37 @@
 +def _check_legacy_86dbf35e_db_and_mq(
 +    db: dict[str, Any],
 +    mq: dict[str, Any],
-+    expected_total: int,
++    expected_order_ids: set[str],
 +    label: str,
 +) -> list[str]:
 +    reasons: list[str] = []
++    expected_total = len(expected_order_ids)
++    if db.get("malformed_legacy_rows", 0) != 0:
++        reasons.append(f"{label} malformed legacy db-audit rows: {db.get('malformed_legacy_rows')}")
 +    if db.get("consume") != expected_total:
 +        reasons.append(
 +            f"{label} legacy consume_log count={db.get('consume')} != expected={expected_total}"
 +        )
++    c_rows = db.get("consume_rows") or []
++    if len(c_rows) != expected_total:
++        reasons.append(
++            f"{label} legacy consume_log exported rows={len(c_rows)} != expected={expected_total}"
++        )
++    else:
++        bad_c_types = [bt for _, bt in c_rows if bt != LEGACY_CONSUME_BIZ_TYPE]
++        if bad_c_types:
++            reasons.append(
++                f"{label} legacy consume_log unexpected biz_type count={len(bad_c_types)} (sample={bad_c_types[:3]})"
++            )
++        c_ids = [mid for mid, _ in c_rows]
++        if len(c_ids) != len(set(c_ids)):
++            reasons.append(f"{label} legacy consume_log duplicate msg_id rows")
++        if set(c_ids) != expected_order_ids:
++            reasons.append(
++                f"{label} legacy consume_log msg_id set mismatch: "
++                f"missing={len(expected_order_ids - set(c_ids))}, extra={len(set(c_ids) - expected_order_ids)}"
++            )
++
 +    req_lm = ("local_msg_total", "local_msg_pending", "local_msg_sent", "local_msg_failed", "local_msg_other")
 +    if any(db.get(k) is None for k in req_lm):
 +        reasons.append(f"{label} legacy local_message status breakdown missing in db-audit")
@@ -277,18 +452,52 @@
 +                f"{label} legacy local_message non-sent rows: pending={db['local_msg_pending']}, "
 +                f"failed={db['local_msg_failed']}, other={db['local_msg_other']}"
 +            )
++    lm_rows = db.get("local_msg_rows") or []
++    if len(lm_rows) != expected_total:
++        reasons.append(
++            f"{label} legacy local_message exported rows={len(lm_rows)} != expected={expected_total}"
++        )
++    else:
++        lm_ids: list[str] = []
++        bad_lm_fields = 0
++        for biz_id, biz_type, status, exch, rkey, payload in lm_rows:
++            lm_ids.append(biz_id)
++            if (
++                biz_type != LEGACY_LOCAL_MSG_BIZ_TYPE
++                or status != 1
++                or exch != LEGACY_DELAY_EXCHANGE
++                or rkey != LEGACY_DELAY_ROUTING_KEY
++                or payload != biz_id
++            ):
++                bad_lm_fields += 1
++        if bad_lm_fields:
++            reasons.append(f"{label} legacy local_message invalid biz_type/status/exchange/routing_key/payload rows={bad_lm_fields}")
++        if len(lm_ids) != len(set(lm_ids)):
++            reasons.append(f"{label} legacy local_message duplicate biz_id rows")
++        if set(lm_ids) != expected_order_ids:
++            reasons.append(
++                f"{label} legacy local_message biz_id set mismatch: "
++                f"missing={len(expected_order_ids - set(lm_ids))}, extra={len(set(lm_ids) - expected_order_ids)}"
++            )
++
 +    if mq.get("missing_queues"):
 +        reasons.append(f"{label} missing RabbitMQ queues: {mq['missing_queues']}")
-+    elif not mq["non_delay_settled"]:
-+        reasons.append(
-+            f"{label} legacy five non-delay queues not settled: "
-+            f"ready={mq['non_delay_ready_sum']}, unacked={mq['non_delay_unacked_sum']}, messages={mq['non_delay_messages_sum']}"
-+        )
-+    if not mq.get("missing_queues"):
-+        if mq["delay_unacked"] != 0 or mq["delay_messages"] != expected_total:
++    if mq.get("invalid_queue_fields"):
++        reasons.append(f"{label} missing/invalid RabbitMQ queue fields: {mq['invalid_queue_fields']}")
++    if not mq.get("missing_queues") and not mq.get("invalid_queue_fields"):
++        if not mq["non_delay_settled"]:
 +            reasons.append(
-+                f"{label} legacy order.delay.queue mismatch: "
-+                f"messages={mq['delay_messages']}, unacked={mq['delay_unacked']}, expected={expected_total}"
++                f"{label} legacy five non-delay queues not settled: "
++                f"ready={mq['non_delay_ready_sum']}, unacked={mq['non_delay_unacked_sum']}, messages={mq['non_delay_messages_sum']}"
++            )
++        if (
++            mq["delay_unacked"] != 0
++            or mq["delay_ready"] != expected_total
++            or mq["delay_messages"] != expected_total
++        ):
++            reasons.append(
++                f"{label} legacy order.delay.queue count mismatch: "
++                f"ready={mq['delay_ready']}, messages={mq['delay_messages']}, unacked={mq['delay_unacked']}, expected={expected_total}"
 +            )
 +    return reasons
 +
@@ -296,7 +505,7 @@
  def parse_metrics_tsv(text: str) -> dict[str, Any]:
      server: list[str] | None = None
      instruments: dict[str, str] = {}
-@@ -1241,6 +1372,7 @@
+@@ -1241,6 +1534,7 @@
      user_base_offset: int | None = None,
      expected_per_worker_slots: int | None = None,
      procs: int = 4,
@@ -304,7 +513,7 @@
  ) -> tuple[dict[str, Any], list[str]]:
      """Strictly verify that a non-zero (or zero) warm baseline is conserved, residue-free, and UID-disjoint."""
      reasons: list[str] = []
-@@ -1292,8 +1424,14 @@
+@@ -1292,8 +1586,14 @@
          reasons.append(
              f"warm-baseline total conservation broken: buckets={bucket_sum} + orders={baseline_orders} != {INITIAL_STOCK}"
          )
@@ -312,7 +521,7 @@
 -        reasons.append(f"warm-baseline before-db residue: pending={db['pending']}, consume={db['consume']}")
 +    prof = _normalize_reconcile_profile(reconcile_profile)
 +    if prof == RECONCILE_PROFILE_LEGACY_86DBF35E:
-+        reasons.extend(_check_legacy_86dbf35e_db_and_mq(db, mq, baseline_orders, "warm-baseline before"))
++        reasons.extend(_check_legacy_86dbf35e_db_and_mq(db, mq, set(order_map.keys()), "warm-baseline before"))
 +    else:
 +        if db["pending"] != 0 or db["consume"] != 0:
 +            reasons.append(f"warm-baseline before-db residue: pending={db['pending']}, consume={db['consume']}")
@@ -321,7 +530,7 @@
  
      if rd["stock"] != bucket_sum:
          reasons.append(f"warm-baseline before-redis stock={rd['stock']} != db_bucket_sum={bucket_sum}")
-@@ -1304,8 +1442,6 @@
+@@ -1304,8 +1604,6 @@
          )
      if rd["refund"] != 0:
          reasons.append(f"warm-baseline before-redis refund={rd['refund']} != 0")
@@ -330,15 +539,27 @@
  
      if user_base_offset is not None:
          if type(user_base_offset) is not int or not 1 <= user_base_offset < WORKER_UID_STRIDE:
-@@ -1405,6 +1541,7 @@
+@@ -1405,6 +1703,19 @@
  
      mq = parse_mq_json(json.loads((step_dir / "before-mq.json").read_text(encoding="utf-8")))
  
-+    reconcile_profile = _normalize_reconcile_profile(manifest.get("reconcile_profile"))
++    reconcile_profile, profile_errs = _validate_manifest_profile_binding(manifest)
++    reasons.extend(profile_errs)
++    if reconcile_profile == RECONCILE_PROFILE_LEGACY_86DBF35E:
++        if env.get("reconcile_profile") != RECONCILE_PROFILE_LEGACY_86DBF35E:
++            reasons.append("environment.reconcile_profile mismatch")
++        if env.get("init_sql_sha256") != manifest.get("init_sql_sha256"):
++            reasons.append("environment.init_sql_sha256 mismatch")
++        if env.get("mounted_jar_sha256") != manifest.get("jar_sha256"):
++            reasons.append("environment.mounted_jar_sha256 mismatch")
++        if env.get("mounted_schema_sql_sha256") != manifest.get("schema_sql_sha256"):
++            reasons.append("environment.mounted_schema_sql_sha256 mismatch")
++        if not isinstance(env.get("jar_build_source"), str) or env.get("jar_build_source") != manifest.get("jar_build_source"):
++            reasons.append("environment.jar_build_source mismatch")
      if allow_warm_baseline:
          _, warm_reasons = _validate_warm_baseline(
              db,
-@@ -1413,6 +1550,7 @@
+@@ -1413,6 +1724,7 @@
              user_base_offset=user_base_offset,
              expected_per_worker_slots=expected_per_worker_slots,
              procs=procs,
@@ -346,14 +567,14 @@
          )
          reasons.extend(warm_reasons)
      else:
-@@ -1420,14 +1558,17 @@
+@@ -1420,14 +1732,17 @@
              reasons.append("before-db buckets do not equal 16x62500")
          if db["orders"]:
              reasons.append(f"before-db already has {len(db['orders'])} orders")
 -        if db["pending"] != 0 or db["consume"] != 0:
 -            reasons.append(f"before-db residue: pending={db['pending']}, consume={db['consume']}")
 +        if reconcile_profile == RECONCILE_PROFILE_LEGACY_86DBF35E:
-+            reasons.extend(_check_legacy_86dbf35e_db_and_mq(db, mq, 0, "before"))
++            reasons.extend(_check_legacy_86dbf35e_db_and_mq(db, mq, set(), "before"))
 +        else:
 +            if db["pending"] != 0 or db["consume"] != 0:
 +                reasons.append(f"before-db residue: pending={db['pending']}, consume={db['consume']}")
@@ -368,7 +589,20 @@
  
      met = parse_metrics_tsv((step_dir / "before-metrics.tsv").read_text(encoding="utf-8"))
      if met["instruments"].get("transaction") != "YES":
-@@ -1612,7 +1753,14 @@
+@@ -1482,6 +1797,12 @@
+             "reasons": [f"missing manifest.json at {manifest_path}"],
+         }
+     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
++    _, profile_errs = _validate_manifest_profile_binding(manifest)
++    if profile_errs:
++        return {
++            "verdict": "INCONCLUSIVE_MISSING_EVIDENCE",
++            "reasons": profile_errs,
++        }
+ 
+     client_files = sorted(calib_dir.glob("client_p*.json"))
+     if not client_files:
+@@ -1612,7 +1933,14 @@
  
  
  def _check_timeline(
@@ -384,7 +618,7 @@
  ) -> str | None:
      """Replay causal read bounds and the first complete post-tail confirmation."""
      start = client["window_start_epoch_ms"]
-@@ -1675,7 +1823,10 @@
+@@ -1675,7 +2003,10 @@
              if not check_stamp(timing.get("joined")) or previous_us < max(end_us, client["actual_finish_offset_us"]):
                  return "missing window close or worker tail confirmation"
          for i, row in enumerate(rows):
@@ -396,7 +630,7 @@
                      or not last_orders <= row["db_orders"] <= total_persisted):
                  return f"{phase}[{i}] invalid DB/MQ counts"
              last_orders = row["db_orders"]
-@@ -1702,7 +1853,7 @@
+@@ -1702,7 +2033,7 @@
                      or row.get("t_sec") != row["db_stamp"]["t_us"] / 1e6):
                  return f"{phase}[{i}] inconsistent DB clock labels"
              if phase == "drain":
@@ -405,7 +639,7 @@
                  if settled != (i == len(rows) - 1):
                      return "missing or inconsistent first drain confirmation"
      if (timing.get("settled") is not True or last_orders != total_persisted
-@@ -1715,8 +1866,11 @@
+@@ -1715,8 +2046,16 @@
      return None
  
  
@@ -414,16 +648,35 @@
 +def _settled(row: dict, target: int, *, reconcile_profile: str = RECONCILE_PROFILE_P0) -> bool:
 +    base_ok = row["db_orders"] >= target and row["mq_ready"] == row["mq_unacked"] == row["mq_messages"] == 0
 +    if reconcile_profile == RECONCILE_PROFILE_LEGACY_86DBF35E:
-+        return base_ok and row.get("delay_queue_unacked") == 0 and row.get("delay_queue_messages") == target
++        return (
++            base_ok
++            and row.get("delay_queue_unacked") == 0
++            and row.get("delay_queue_ready") == target
++            and row.get("delay_queue_messages") == target
++        )
 +    return base_ok
  
  
  def _parse_inject_samples(samples: list[dict], inject_sec: float, fleet_window_series: list[dict],
-@@ -1944,12 +2098,14 @@
+@@ -1944,12 +2283,28 @@
          missing_reasons.append(
              f"before.ok user_base_offset={before_ok_rec['user_base_offset']} != client user_base_offset={client['user_base_offset']}"
          )
-+    reconcile_profile = _normalize_reconcile_profile(manifest.get("reconcile_profile"))
++    reconcile_profile, profile_errs = _validate_manifest_profile_binding(manifest)
++    if profile_errs:
++        missing_reasons.extend(profile_errs)
++    if reconcile_profile == RECONCILE_PROFILE_LEGACY_86DBF35E:
++        step_env = json.loads((step_dir / "environment.json").read_text(encoding="utf-8"))
++        if step_env.get("reconcile_profile") != RECONCILE_PROFILE_LEGACY_86DBF35E:
++            missing_reasons.append("environment.reconcile_profile mismatch")
++        if step_env.get("init_sql_sha256") != manifest.get("init_sql_sha256"):
++            missing_reasons.append("environment.init_sql_sha256 mismatch")
++        if step_env.get("mounted_jar_sha256") != manifest.get("jar_sha256"):
++            missing_reasons.append("environment.mounted_jar_sha256 mismatch")
++        if step_env.get("mounted_schema_sql_sha256") != manifest.get("schema_sql_sha256"):
++            missing_reasons.append("environment.mounted_schema_sql_sha256 mismatch")
++        if not isinstance(step_env.get("jar_build_source"), str) or step_env.get("jar_build_source") != manifest.get("jar_build_source"):
++            missing_reasons.append("environment.jar_build_source mismatch")
      if warm_baseline or baseline_orders > 0:
          baseline_info, warm_errs = _validate_warm_baseline(
              before_db,
@@ -434,7 +687,7 @@
          )
          baseline_consistency_errors.extend(warm_errs)
          if before_db["markers"] != [manifest["project"]]:
-@@ -2024,7 +2180,13 @@
+@@ -2024,7 +2379,13 @@
                  for name in ("inject_samples.jsonl", "drain_samples.jsonl")
              ]
              issue = _check_timeline(
@@ -449,7 +702,7 @@
              )
              if issue:
                  missing_reasons.append(issue)
-@@ -2203,14 +2365,37 @@
+@@ -2203,14 +2564,73 @@
          consistency_reasons.append(
              f"redis_users ({len(after_redis['users'])}) != db_order_users ({len(set(db_order_map.values()))})"
          )
@@ -462,26 +715,62 @@
 -            f"six queues not settled: ready={after_mq['ready_sum']}, unacked={after_mq['unacked_sum']}"
 -        )
 +    total_persisted_expected = baseline_orders + persisted_orders
++    legacy_consume_1to1_ok = False
++    legacy_local_msg_1to1_ok = False
++    legacy_delay_count_ok = False
 +    if reconcile_profile == RECONCILE_PROFILE_LEGACY_86DBF35E:
 +        if after_redis["refund"] != 0:
 +            consistency_reasons.append(f"residue detected: refund={after_redis['refund']}")
-+        consistency_reasons.extend(
-+            _check_legacy_86dbf35e_db_and_mq(after_db, after_mq, total_persisted_expected, "after")
-+        )
-+        if before_db.get("consume") is not None and after_db.get("consume") is not None:
-+            if after_db["consume"] - before_db["consume"] != persisted_orders:
++        all_expected_order_ids = set(db_order_map.keys())
++        formal_expected_order_ids = set(delta_order_map.keys())
++        legacy_errs = _check_legacy_86dbf35e_db_and_mq(after_db, after_mq, all_expected_order_ids, "after")
++        consistency_reasons.extend(legacy_errs)
++
++        before_c_set = set(before_db.get("consume_rows") or [])
++        after_c_set = set(after_db.get("consume_rows") or [])
++        expected_formal_c = {(oid, LEGACY_CONSUME_BIZ_TYPE) for oid in formal_expected_order_ids}
++        if not before_c_set.issubset(after_c_set):
++            consistency_reasons.append("legacy warm-baseline consume_log rows mutated or deleted during formal step")
++        elif (after_c_set - before_c_set) != expected_formal_c:
++            consistency_reasons.append(
++                f"legacy consume_log delta rows ({len(after_c_set - before_c_set)}) do not match formal orders ({len(expected_formal_c)})"
++            )
++        else:
++            legacy_consume_1to1_ok = not any("consume_log" in e for e in legacy_errs)
++
++        before_lm_set = set(before_db.get("local_msg_rows") or [])
++        after_lm_set = set(after_db.get("local_msg_rows") or [])
++        expected_formal_lm = {
++            (oid, LEGACY_LOCAL_MSG_BIZ_TYPE, 1, LEGACY_DELAY_EXCHANGE, LEGACY_DELAY_ROUTING_KEY, oid)
++            for oid in formal_expected_order_ids
++        }
++        if not before_lm_set.issubset(after_lm_set):
++            consistency_reasons.append("legacy warm-baseline local_message rows mutated or deleted during formal step")
++        elif (after_lm_set - before_lm_set) != expected_formal_lm:
++            consistency_reasons.append(
++                f"legacy local_message delta rows ({len(after_lm_set - before_lm_set)}) do not match formal orders ({len(expected_formal_lm)})"
++            )
++        else:
++            legacy_local_msg_1to1_ok = not any("local_message" in e for e in legacy_errs)
++
++        if (
++            not before_mq.get("missing_queues")
++            and not after_mq.get("missing_queues")
++            and not before_mq.get("invalid_queue_fields")
++            and not after_mq.get("invalid_queue_fields")
++        ):
++            delay_ready_delta = after_mq["delay_ready"] - before_mq["delay_ready"]
++            delay_msg_delta = after_mq["delay_messages"] - before_mq["delay_messages"]
++            if delay_ready_delta != persisted_orders or delay_msg_delta != persisted_orders:
 +                consistency_reasons.append(
-+                    f"legacy consume_log delta ({after_db['consume'] - before_db['consume']}) != persisted_orders ({persisted_orders})"
++                    f"legacy order.delay.queue delta mismatch: ready_delta={delay_ready_delta}, "
++                    f"messages_delta={delay_msg_delta}, expected={persisted_orders}"
 +                )
-+        if before_db.get("local_msg_sent") is not None and after_db.get("local_msg_sent") is not None:
-+            if after_db["local_msg_sent"] - before_db["local_msg_sent"] != persisted_orders:
-+                consistency_reasons.append(
-+                    f"legacy local_message sent delta ({after_db['local_msg_sent'] - before_db['local_msg_sent']}) != persisted_orders ({persisted_orders})"
-+                )
-+        if not before_mq.get("missing_queues") and not after_mq.get("missing_queues"):
-+            if after_mq["delay_messages"] - before_mq["delay_messages"] != persisted_orders:
-+                consistency_reasons.append(
-+                    f"legacy order.delay.queue delta ({after_mq['delay_messages'] - before_mq['delay_messages']}) != persisted_orders ({persisted_orders})"
++            else:
++                legacy_delay_count_ok = (
++                    after_mq["delay_unacked"] == 0
++                    and after_mq["delay_ready"] == total_persisted_expected
++                    and after_mq["delay_messages"] == total_persisted_expected
 +                )
 +    else:
 +        if after_db["pending"] != 0 or after_db["consume"] != 0 or after_redis["refund"] != 0:
@@ -495,7 +784,7 @@
  
      # 5. Four-stage rates computed strictly on the SAME common injection window
      target_qps = float(client["target_qps"])
-@@ -2325,6 +2510,7 @@
+@@ -2325,6 +2745,7 @@
          "bottleneck_clue": _attribute_bottleneck_clue(telemetry, verdict),
          "bottleneck_note": "diagnostic_clue_only_not_causal_proof",
          "reasons": reasons,
@@ -503,35 +792,104 @@
          "arm": manifest["arm"],
          "project": manifest["project"],
          "business_sha": manifest["business_sha"],
-@@ -2429,6 +2615,27 @@
+@@ -2429,6 +2850,25 @@
              "all_six_queues_settled": after_mq["settled"],
          },
      }
 +    if reconcile_profile == RECONCILE_PROFILE_LEGACY_86DBF35E:
 +        out["backlog"]["drain_basis"] = (
-+            "first_confirmed_db_and_five_non_delay_queues_plus_delay_queue_1to1_upper_bound"
++            "first_confirmed_db_five_non_delay_queues_zero_and_delay_queue_ready_messages_count_upper_bound"
 +        )
 +        out["backlog"]["order_chain_drain_sec"] = drain_sec
++        out["backlog"]["order_chain_drain_note"] = (
++            "sampling_upper_bound_only_does_not_read_outbox_status_or_publisher_confirms_at_drain_instant"
++        )
++        out["backlog"]["delay_queue_scheduled_ready"] = after_mq["delay_ready"]
 +        out["backlog"]["delay_queue_scheduled_messages"] = after_mq["delay_messages"]
 +        out["reconciliation"].update({
 +            "non_delay_five_queues_settled": after_mq["non_delay_settled"],
-+            "delay_queue_1to1_match": (
-+                after_mq["delay_unacked"] == 0
-+                and after_mq["delay_messages"] == total_persisted_expected
++            "delay_queue_count_match": legacy_delay_count_ok,
++            "delay_queue_count_only_note": (
++                "management_api_count_conservation_only_does_not_prove_message_body_identity"
 +            ),
-+            "consume_log_1to1_match": after_db.get("consume") == total_persisted_expected,
-+            "local_message_sent_1to1_match": (
-+                after_db.get("local_msg_total") == total_persisted_expected
-+                and after_db.get("local_msg_sent") == total_persisted_expected
-+                and after_db.get("local_msg_pending") == 0
-+                and after_db.get("local_msg_failed") == 0
-+                and after_db.get("local_msg_other") == 0
-+            ),
++            "consume_log_1to1_match": legacy_consume_1to1_ok,
++            "local_message_sent_1to1_match": legacy_local_msg_1to1_ok,
 +        })
      if client.get("clock_basis") == qpc.BASIS:
          out["clock_basis"] = qpc.BASIS
          out["calibration_ref"]["qpc_trace_sha256"] = calib["qpc_trace_sha256"]
-@@ -2660,6 +2867,22 @@
+@@ -2472,6 +2912,8 @@
+     app_count = 0
+     project_labels: set[str] = set()
+     tz_values: set[str] = set()
++    app_cid = ""
++    mysql_cid = ""
+ 
+     for svc_name in ("mysql", "redis", "rabbitmq", "app"):
+         cid_out = _run_checked(dc + ["ps", "-q", svc_name], run_dir, cmd_runner).strip()
+@@ -2480,6 +2922,9 @@
+             raise RuntimeError(f"expected exactly 1 running container for {svc_name}, got {len(cids)}")
+         if svc_name == "app":
+             app_count = len(cids)
++            app_cid = cids[0]
++        elif svc_name == "mysql":
++            mysql_cid = cids[0]
+         insp_raw = _run_checked(["docker", "inspect", cids[0]], run_dir, cmd_runner)
+         insp = json.loads(insp_raw)[0]
+         image_ids[svc_name] = str(insp.get("Image", "")).replace("sha256:", "")
+@@ -2505,7 +2950,7 @@
+     iso_vals = sorted({v for _, var, v in met["app_sessions"] if var == "transaction_isolation"})
+     effective_iso = iso_vals[0] if len(iso_vals) == 1 else ",".join(iso_vals)
+ 
+-    return {
++    env_out = {
+         "project": project,
+         "business_sha": manifest["business_sha"],
+         "jar_sha256": manifest["jar_sha256"],
+@@ -2522,6 +2967,22 @@
+         "hardware_fingerprint": f"{platform.system()}-{platform.machine()}-cpus={os.cpu_count()}",
+         "image_ids": image_ids,
+     }
++    if _normalize_reconcile_profile(manifest.get("reconcile_profile")) == RECONCILE_PROFILE_LEGACY_86DBF35E:
++        mounted_jar_sha = _run_checked(
++            ["docker", "exec", app_cid, "sha256sum", "/app/app.jar"], run_dir, cmd_runner
++        ).strip().split()[0]
++        mounted_schema_sha = _run_checked(
++            ["docker", "exec", mysql_cid, "sha256sum", "/docker-entrypoint-initdb.d/init.sql"], run_dir, cmd_runner
++        ).strip().split()[0]
++        env_out.update({
++            "reconcile_profile": RECONCILE_PROFILE_LEGACY_86DBF35E,
++            "init_sql_sha256": manifest.get("init_sql_sha256"),
++            "schema_sql_sha256": manifest.get("schema_sql_sha256"),
++            "jar_build_source": manifest.get("jar_build_source"),
++            "mounted_jar_sha256": mounted_jar_sha,
++            "mounted_schema_sql_sha256": mounted_schema_sha,
++        })
++    return env_out
+ 
+ 
+ def _to_container_out_path(run_dir: Path, target_path: Path) -> str:
+@@ -2551,6 +3012,9 @@
+         raise FileExistsError(f"refusing to reuse existing calib_dir: {calib_dir}")
+ 
+     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
++    _, profile_errs = _validate_manifest_profile_binding(manifest)
++    if profile_errs:
++        raise RuntimeError(f"cannot start calibration: {'; '.join(profile_errs)}")
+     project = manifest["project"]
+     dc = ["docker", "compose", "-f", "compose.json", "-p", project]
+     calib_dir.mkdir(parents=True, exist_ok=False)
+@@ -2612,6 +3076,9 @@
+         raise FileNotFoundError(f"calib_verdict.json not found: {calib_verdict_path}")
+ 
+     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
++    _, profile_errs = _validate_manifest_profile_binding(manifest)
++    if profile_errs:
++        raise RuntimeError(f"cannot start step: {'; '.join(profile_errs)}")
+     calib = json.loads(calib_verdict_path.read_text(encoding="utf-8"))
+     if windows_qpc:
+         qpc.require_config("seckill", rate, duration_sec, procs, lanes, user_base_offset=user_base_offset)
+@@ -2660,6 +3127,26 @@
          db2 = parse_db_tsv(before_db_txt)
          rd2 = parse_redis_tsv(before_redis_txt)
          mq2 = parse_mq_json(json.loads(before_mq_txt))
@@ -540,21 +898,25 @@
 +            mq_quiescent = (
 +                mq1["non_delay_settled"]
 +                and mq2["non_delay_settled"]
++                and not mq1["invalid_queue_fields"]
++                and not mq2["invalid_queue_fields"]
 +                and mq1["delay_unacked"] == 0
 +                and mq2["delay_unacked"] == 0
-+                and mq1["delay_messages"] == mq2["delay_messages"] == len(db2["orders"])
++                and mq1["delay_ready"] == mq2["delay_ready"] == mq1["delay_messages"] == mq2["delay_messages"] == len(db2["orders"])
 +                and db1["local_msg_total"] == db2["local_msg_total"]
 +                and db1["local_msg_sent"] == db2["local_msg_sent"]
 +                and db1["local_msg_pending"] == db2["local_msg_pending"] == 0
 +                and db1["local_msg_failed"] == db2["local_msg_failed"] == 0
 +                and db1["local_msg_other"] == db2["local_msg_other"] == 0
++                and db1["consume_rows"] == db2["consume_rows"]
++                and db1["local_msg_rows"] == db2["local_msg_rows"]
 +            )
 +        else:
 +            mq_quiescent = mq1["settled"] and mq2["settled"]
          quiescent = (
              db1["orders"] == db2["orders"]
              and db1["buckets"] == db2["buckets"]
-@@ -2668,8 +2891,7 @@
+@@ -2668,8 +3155,7 @@
              and rd1["stock"] == rd2["stock"]
              and rd1["users"] == rd2["users"]
              and rd1["refund"] == rd2["refund"]
@@ -564,12 +926,14 @@
          )
          (step_dir / "before-db.tsv").write_text(before_db_txt, encoding="utf-8")
          (step_dir / "before-redis.tsv").write_text(before_redis_txt, encoding="utf-8")
-@@ -2809,7 +3031,17 @@
+@@ -2809,7 +3295,19 @@
                  mq = parse_mq_json(json.loads(line))
                  if mq["missing_queues"]:
                      raise RuntimeError("incomplete six-queue sample")
 -                row.update(mq_ready=mq["ready_sum"], mq_unacked=mq["unacked_sum"], mq_messages=mq["messages_sum"])
 +                if _normalize_reconcile_profile(manifest.get("reconcile_profile")) == RECONCILE_PROFILE_LEGACY_86DBF35E:
++                    if mq["invalid_queue_fields"]:
++                        raise RuntimeError(f"incomplete legacy six-queue fields: {mq['invalid_queue_fields']}")
 +                    row.update(
 +                        mq_ready=mq["non_delay_ready_sum"],
 +                        mq_unacked=mq["non_delay_unacked_sum"],
@@ -583,7 +947,7 @@
          if load_proc is not None or session is not None:
              row.update(ts_epoch_ms=row["db_read_end_epoch_ms"], t_sec=row["db_stamp"]["t_us"] / 1e6)
          return row
-@@ -2905,7 +3137,11 @@
+@@ -2905,7 +3403,11 @@
          while True:
              row = _sample_db_and_mq()
              drain_samples.append(row)
@@ -596,7 +960,7 @@
              if settled or mono_fn() + 0.25 > deadline:
                  break
              sleep_fn(0.25)
-@@ -2967,6 +3203,9 @@
+@@ -2967,6 +3469,9 @@
      clock_bases = {r.get("clock_basis", "shared_loadgen_hrtime") for r in step_results}
      if len(clock_bases) > 1:
          raise ValueError("cannot mix QPC and guest-clock steps in one ladder summary")
@@ -606,7 +970,7 @@
      safe_steps = [r for r in step_results if r.get("verdict") == "SAFE"]
      valid_steps = [
          r for r in step_results if r.get("verdict") in ("SAFE", "VALID_ABOVE_CANDIDATE_SLA", "SATURATED")
-@@ -3028,6 +3267,7 @@
+@@ -3028,6 +3533,7 @@
      p_cs.add_argument("--batch-size", type=int, default=250)
      p_cs.add_argument("--consumers", type=int, default=4)
      p_cs.add_argument("--prefetch", type=int, default=500)
@@ -614,7 +978,13 @@
  
      p_prep = sub.add_parser("prepare", help="Package a fresh, non-reusable isolated run directory offline")
      p_prep.add_argument("run_dir")
-@@ -3041,6 +3281,7 @@
+@@ -3037,10 +3543,13 @@
+     p_prep.add_argument("--jar-path", required=True)
+     p_prep.add_argument("--init-sql", required=True)
+     p_prep.add_argument("--expected-jar-sha256", default=None)
++    p_prep.add_argument("--expected-init-sql-sha256", default=None)
++    p_prep.add_argument("--jar-build-source", default=None)
+     p_prep.add_argument("--batch-size", type=int, default=250)
      p_prep.add_argument("--consumers", type=int, default=4)
      p_prep.add_argument("--prefetch", type=int, default=500)
      p_prep.add_argument("--loadgen-image", default="node:20-alpine")
@@ -622,7 +992,7 @@
  
      p_rc = sub.add_parser("run-calib", help="Run isolated null-server calibration + calib-gate locally")
      p_rc.add_argument("--windows-qpc", action="store_true",
-@@ -3100,6 +3341,7 @@
+@@ -3100,6 +3609,7 @@
                      batch_size=args.batch_size,
                      consumers=args.consumers,
                      prefetch=args.prefetch,
@@ -630,7 +1000,13 @@
                  ),
                  indent=2,
              )
-@@ -3119,6 +3361,7 @@
+@@ -3115,10 +3625,13 @@
+             jar_path=Path(args.jar_path),
+             init_sql_path=Path(args.init_sql),
+             expected_jar_sha256=args.expected_jar_sha256,
++            expected_init_sql_sha256=args.expected_init_sql_sha256,
++            jar_build_source=args.jar_build_source,
+             batch_size=args.batch_size,
              consumers=args.consumers,
              prefetch=args.prefetch,
              loadgen_image=args.loadgen_image,
