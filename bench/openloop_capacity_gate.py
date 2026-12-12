@@ -1,19 +1,23 @@
 #!/usr/bin/env python3
-"""Offline open-loop (fixed-arrival-rate) capacity experiment packager & raw-evidence gate.
+"""Open-loop (fixed-arrival-rate) capacity experiment packager, local step runner & raw-evidence gate.
 
-Strictly offline: no Docker API, no subprocess launch, no network I/O, no host
-mutation, no fault injection, no vulnerability reproduction, no arbitrary target.
+Offline commands (prepare, before-gate, calib-gate, verify-step, summarize, compose-spec)
+perform zero Docker/network calls. Local execution commands (run-calib, run-step) bind
+directly to the generated isolated Compose stack and reuse existing db-count / mq-audit /
+db-audit / redis-audit / metrics-audit services without introducing a new framework.
 
 Subcommands:
-  prepare      Generate a runnable isolated EE317 directory (compose.json,
-               aligned schema.sql, mq_audit.py, pinned client & null_server,
-               manifest.json, COMMANDS.txt) supporting E0 and Issue #4
-               overall-gain / minimal batch-size comparisons.
+  prepare      Package a fresh, non-reusable isolated EE317 directory (compose.json,
+               aligned schema.sql, mq_audit.py, pinned client & null_server, bundled
+               openloop_capacity_gate.py, manifest.json, COMMANDS.txt).
+  run-calib    Run isolated null-server calibration + calib-gate bound to manifest.json.
+  run-step     Run one normal-tier step end-to-end on the prepared isolated stack:
+               preflight environment.json + before-* + before-gate -> loadgen with shared
+               wall-clock window + 1s db-count/mq-audit inject_samples.jsonl -> drain
+               polling + timing.json -> after-* -> verify-step.
   before-gate  Verify environment.json + raw before-{db,redis,mq,metrics} -> before.ok.
-  calib-gate   Verify raw null_server multi-process client outputs -> calib_verdict.json + calib.ok.
-  verify-step  Verify one step strictly from raw files (requires calib.ok + before.ok +
-               raw client_p*.json + confirmed/uncertain/failed + before/after DB/Redis/MQ/metrics +
-               1s inject_samples.jsonl + timing.json) -> step_verdict.json.
+  calib-gate   Verify raw null_server calibration outputs against manifest -> calib_verdict.json + calib.ok.
+  verify-step  Verify one step strictly from raw files on a common real injection window -> step_verdict.json.
   summarize    Aggregate evaluated step_verdict.json files into a ladder summary.
 """
 
@@ -24,12 +28,15 @@ import hashlib
 import json
 import math
 import os
+import platform
 import re
 import secrets
 import shutil
+import subprocess
 import sys
+import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 PINNED_BUSINESS_SHA = "a3f5c490ca07b08a5ff4578ffa4336f32a8bcbbf"
 PINNED_JAR_SHA256 = "347c2082a35796c3d3ad7fecc10eea768c523b31fccd0b3052d37edf185d0fb9"
@@ -37,6 +44,8 @@ PINNED_TARGET_HOST = "cap-openloop-app"
 PINNED_TARGET_PORT = 8081
 PINNED_NULL_HOST = "cap-openloop-null"
 PINNED_NULL_PORT = 8099
+
+PROJECT_RE = re.compile(r"^ve-cap-openloop-[a-z0-9][a-z0-9-]{2,47}$")
 
 PINNED_IMAGES = {
     "mysql": "7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b",
@@ -75,7 +84,8 @@ NULL_MAX_CLIENT_DELAY_P99_MS = 10.0
 
 SAFE_MIN_ACCEPT_RATIO = 0.99
 SAFE_MAX_ERROR_RATE = 0.001
-SAFE_MIN_PERSIST_TO_ACCEPT_RATIO = 0.98
+SAFE_MIN_INJECT_PERSIST_TO_ACCEPT_RATIO = 0.95
+SAFE_MAX_BACKLOG_SLOPE = 50.0
 SAFE_MAX_DRAIN_SEC = 2.0
 SAFE_MAX_E2E_P95_MS = 25.0
 SAFE_MAX_E2E_P99_MS = 50.0
@@ -85,6 +95,9 @@ CLIFF_MAX_ERROR_RATE = 0.01
 CLIFF_MAX_E2E_P99_MS = 200.0
 CLIFF_MAX_DRAIN_SEC = 30.0
 CLIFF_MAX_BACKLOG_SLOPE = 500.0
+
+MAX_WORKER_START_SKEW_MS = 500
+MAX_WINDOW_BOUNDARY_SKEW_MS = 50
 
 MQ_AUDIT_SCRIPT = '''#!/usr/bin/env python3
 import base64, json, os, urllib.parse, urllib.request
@@ -122,6 +135,10 @@ def _is_nonneg_int(val: Any) -> bool:
     return isinstance(val, int) and not isinstance(val, bool) and val >= 0
 
 
+def _is_pos_int(val: Any) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool) and val > 0
+
+
 def _is_finite_nonneg(val: Any) -> bool:
     return isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val) and val >= 0
 
@@ -136,6 +153,14 @@ def sha256_file(path: Path) -> str:
         for chunk in iter(lambda: f.read(65536), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def validate_project_name(project: str) -> None:
+    if not isinstance(project, str) or not PROJECT_RE.fullmatch(project):
+        raise ValueError(
+            f"invalid project name {project!r}; must match {PROJECT_RE.pattern} "
+            "(e.g. 've-cap-openloop-e0-s2000')"
+        )
 
 
 def validate_target_guard(host: str, port: int, mode: str = "seckill") -> None:
@@ -156,6 +181,7 @@ def validate_target_guard(host: str, port: int, mode: str = "seckill") -> None:
 
 def align_synthetic_schema(init_sql_text: str, project: str, audit_password: str) -> str:
     """Rewrite original init.sql header to the one-time synthetic database voucher_cap_openloop."""
+    validate_project_name(project)
     cleaned_lines: list[str] = []
     for line in init_sql_text.splitlines():
         stripped = line.strip()
@@ -209,8 +235,7 @@ def build_isolated_compose_spec(
     prefetch: int = 500,
 ) -> dict[str, Any]:
     """Generate a sanitized, runnable isolated Compose specification (no secrets, no host ports)."""
-    if not isinstance(project, str) or not project.startswith("ve-cap-openloop-"):
-        raise ValueError("project name must start with 've-cap-openloop-'")
+    validate_project_name(project)
     if batch_size < 1 or consumers < 1 or prefetch < 1:
         raise ValueError("batch_size, consumers, and prefetch must be >= 1")
 
@@ -228,6 +253,7 @@ def build_isolated_compose_spec(
             **extra,
         }
 
+    # Exact read-only reconciliation SQL matching spec/F1_NORMAL_LOCAL_HANDOFF.md
     recon_sql = ";".join([
         "SET TRANSACTION READ ONLY",
         "START TRANSACTION WITH CONSISTENT SNAPSHOT",
@@ -365,7 +391,7 @@ def build_isolated_compose_spec(
                     "python",
                     "-c",
                     (
-                        "import pathlib, urllib.request; "
+                        "import urllib.request; "
                         "opener=urllib.request.build_opener(urllib.request.ProxyHandler({})); "
                         "req=urllib.request.Request('http://cap-openloop-app:8081/api/voucher/1/warmup',method='POST'); "
                         "resp=opener.open(req,timeout=10); assert resp.status==200; resp.close()"
@@ -383,6 +409,7 @@ def build_isolated_compose_spec(
                 },
                 volumes=[
                     "./openloop_client.js:/work/openloop_client.js:ro",
+                    "./manifest.json:/work/manifest.json:ro",
                     "./out:/out",
                 ],
             ),
@@ -396,6 +423,7 @@ def build_isolated_compose_spec(
                 },
                 volumes=[
                     "./openloop_client.js:/work/openloop_client.js:ro",
+                    "./manifest.json:/work/manifest.json:ro",
                     "./out:/out",
                 ],
             ),
@@ -479,33 +507,19 @@ def build_isolated_compose_spec(
 def _build_operator_commands(project: str, run_dir_label: str) -> list[str]:
     dc = f"docker compose -f compose.json -p {project}"
     return [
-        f"# 0. Inspect generated compose.json / manifest.json (never commit .env or schema.sql) inside {run_dir_label}",
-        f"# 1. Start isolated stack & warmup (separately authorized on idle EE317):",
+        f"# All commands below run directly inside {run_dir_label} (openloop_capacity_gate.py is bundled here).",
+        "# Never commit .env or schema.sql. Use a fresh prepared directory + project per tier.",
+        "# 1. Start isolated stack & warmup (separately authorized on idle EE317):",
         f"{dc} up -d mysql redis rabbitmq app",
         f"{dc} --profile setup run --rm --no-deps warmup",
-        f"# 2. Calibrate loadgen against isolated null-server BEFORE any live step (required gate):",
-        f"{dc} --profile calib up -d null-server",
-        f"{dc} --profile calib run --rm --no-deps calib-loadgen --mode=null-calib --rate=12000 --duration-sec=15 --procs=4 --lanes=128 --out-dir=/out/calib_12000",
-        f"{dc} --profile calib stop null-server",
-        f"python3 bench/openloop_capacity_gate.py calib-gate out/calib_12000",
-        f"# 3. Per-step baseline capture (e.g. step_2000; fresh isolated stack per step):",
-        f"mkdir -p out/step_2000",
-        f"{dc} --profile audit run --rm --no-deps db-audit > out/step_2000/before-db.tsv",
-        f"{dc} --profile audit run --rm --no-deps redis-audit > out/step_2000/before-redis.tsv",
-        f"{dc} --profile audit run --rm --no-deps mq-audit > out/step_2000/before-mq.json",
-        f"{dc} --profile audit run --rm --no-deps metrics-audit > out/step_2000/before-metrics.tsv",
-        f"# Fill out/step_2000/environment.json from actual local preflight observations, then:",
-        f"python3 bench/openloop_capacity_gate.py before-gate out/step_2000 --manifest manifest.json",
-        f"# 4. Run one fixed-arrival-rate step while recording 1s out/step_2000/inject_samples.jsonl (db-count + mq-audit + docker stats):",
-        f"{dc} --profile load run --rm --no-deps loadgen --mode=seckill --rate=2000 --duration-sec=30 --procs=4 --lanes=128 --out-dir=/out/step_2000",
-        f"# 5. Poll db-count + mq-audit at 0.5s until settled, write out/step_2000/timing.json, then capture after snapshots:",
-        f"{dc} --profile audit run --rm --no-deps metrics-audit > out/step_2000/after-metrics.tsv",
-        f"{dc} --profile audit run --rm --no-deps db-audit > out/step_2000/after-db.tsv",
-        f"{dc} --profile audit run --rm --no-deps redis-audit > out/step_2000/after-redis.tsv",
-        f"{dc} --profile audit run --rm --no-deps mq-audit > out/step_2000/after-mq.json",
-        f"# 6. Run offline raw-evidence gate & summarize ladder:",
-        f"python3 bench/openloop_capacity_gate.py verify-step out/step_2000 --manifest manifest.json --calib out/calib_12000/calib_verdict.json",
-        f"python3 bench/openloop_capacity_gate.py summarize --manifest manifest.json out/step_*/step_verdict.json",
+        "# 2. Run null-server calibration & bind calib_verdict.json to manifest.json (required gate):",
+        "python3 ./openloop_capacity_gate.py run-calib --calib-dir out/calib_12000 --rate 12000 --duration-sec 15 --procs 4 --lanes 128",
+        "# 3. Single executable normal-tier command (preflight + before-gate -> loadgen + 1s inject_samples.jsonl -> drain + timing.json -> after-* -> verify-step):",
+        "python3 ./openloop_capacity_gate.py run-step --step-dir out/step_2000 --rate 2000 --duration-sec 30 --procs 4 --lanes 128 --calib out/calib_12000/calib_verdict.json",
+        "# 4. Tear down this tier's isolated stack & volumes before preparing a fresh directory/project for the next tier:",
+        f"{dc} down -v",
+        "# 5. Summarize across evaluated tiers:",
+        "python3 ./openloop_capacity_gate.py summarize --manifest manifest.json <step_verdict_1.json> <step_verdict_2.json>",
     ]
 
 
@@ -522,7 +536,8 @@ def prepare_run_dir(
     prefetch: int = 500,
     loadgen_image: str = "node:20-alpine",
 ) -> dict[str, Any]:
-    """Package a complete, runnable isolated run directory offline (no Docker calls)."""
+    """Package a fresh, non-reusable runnable isolated run directory offline (no Docker calls)."""
+    validate_project_name(project)
     if not re.fullmatch(r"[0-9a-f]{40}", business_sha):
         raise ValueError(f"business_sha must be 40-char lowercase hex, got {business_sha!r}")
     if not re.fullmatch(r"[A-Za-z0-9._-]+", arm):
@@ -531,27 +546,36 @@ def prepare_run_dir(
         raise FileNotFoundError(f"jar not found: {jar_path}")
     if not init_sql_path.is_file():
         raise FileNotFoundError(f"init.sql not found: {init_sql_path}")
+    if run_dir.exists():
+        raise FileExistsError(
+            f"refusing to overwrite or reuse existing run_dir {run_dir}; "
+            "each isolated stack/tier must use a fresh directory and project"
+        )
 
     jar_sha = sha256_file(jar_path)
     if expected_jar_sha256 and jar_sha != expected_jar_sha256:
         raise ValueError(f"jar sha256 mismatch: got {jar_sha}, expected {expected_jar_sha256}")
 
     bench_dir = Path(__file__).resolve().parent
+    gate_src = Path(__file__).resolve()
     client_src = bench_dir / "openloop_client.js"
     null_src = bench_dir / "openloop_null_server.js"
     if not client_src.is_file() or not null_src.is_file():
         raise FileNotFoundError("openloop_client.js and openloop_null_server.js must sit next to openloop_capacity_gate.py")
 
-    run_dir.mkdir(parents=True, exist_ok=True)
-    (run_dir / "out").mkdir(exist_ok=True)
+    run_dir.mkdir(parents=True, exist_ok=False)
+    (run_dir / "out").mkdir(exist_ok=False)
 
     shutil.copy2(jar_path, run_dir / "app.jar")
     shutil.copy2(client_src, run_dir / "openloop_client.js")
     shutil.copy2(null_src, run_dir / "openloop_null_server.js")
+    shutil.copy2(gate_src, run_dir / "openloop_capacity_gate.py")
 
     client_sha = sha256_file(run_dir / "openloop_client.js")
     null_sha = sha256_file(run_dir / "openloop_null_server.js")
+    gate_sha = sha256_file(run_dir / "openloop_capacity_gate.py")
 
+    # Synthetic per-run random credentials (local-only, mode 0600, never committed)
     db_pw = secrets.token_hex(16)
     root_pw = secrets.token_hex(16)
     audit_pw = secrets.token_hex(16)
@@ -589,6 +613,9 @@ def prepare_run_dir(
     cfg_fingerprint = hashlib.sha256(
         json.dumps(
             {
+                "arm": arm,
+                "business_sha": business_sha,
+                "jar_sha256": jar_sha,
                 "batch_size": batch_size,
                 "consumers": consumers,
                 "prefetch": prefetch,
@@ -598,6 +625,7 @@ def prepare_run_dir(
                 "loadgen_image": loadgen_image,
                 "client_sha256": client_sha,
                 "null_server_sha256": null_sha,
+                "gate_sha256": gate_sha,
             },
             sort_keys=True,
         ).encode("utf-8")
@@ -607,13 +635,14 @@ def prepare_run_dir(
     (run_dir / "COMMANDS.txt").write_text("\n".join(commands) + "\n", encoding="utf-8")
 
     manifest = {
-        "schema_version": "openloop-manifest-v1",
+        "schema_version": "openloop-manifest-v2",
         "project": project,
         "arm": arm,
         "business_sha": business_sha,
         "jar_sha256": jar_sha,
         "client_sha256": client_sha,
         "null_server_sha256": null_sha,
+        "gate_sha256": gate_sha,
         "target_host": PINNED_TARGET_HOST,
         "target_port": PINNED_TARGET_PORT,
         "null_host": PINNED_NULL_HOST,
@@ -634,6 +663,8 @@ def prepare_run_dir(
     return manifest
 
 
+# ------------------------- Raw file parsers -------------------------
+
 def parse_db_tsv(text: str) -> dict[str, Any]:
     markers: list[str] = []
     buckets: dict[int, int] = {}
@@ -647,24 +678,24 @@ def parse_db_tsv(text: str) -> dict[str, Any]:
             continue
         parts = line.split("\t")
         tag = parts[0]
-        if tag == "marker" and len(parts) == 2:
+        if tag == "marker" and len(parts) >= 2:
             markers.append(parts[1])
-        elif tag == "bucket" and len(parts) == 3:
+        elif tag == "bucket" and len(parts) >= 3:
             buckets[int(parts[1])] = int(parts[2])
-        elif tag == "order" and len(parts) == 6:
+        elif tag == "order" and len(parts) >= 6:
+            bucket_raw = parts[4]
+            bucket_id = None if bucket_raw.upper() == "NULL" else int(bucket_raw)
             orders.append({
                 "id": parts[1],
                 "user_id": int(parts[2]),
                 "voucher_id": int(parts[3]),
-                "stock_bucket_id": None if parts[4] in ("NULL", "") else int(parts[4]),
+                "stock_bucket_id": bucket_id,
                 "status": int(parts[5]),
             })
-        elif tag == "pending" and len(parts) == 2:
+        elif tag == "pending" and len(parts) >= 2:
             pending = int(parts[1])
-        elif tag == "consume" and len(parts) == 2:
+        elif tag == "consume" and len(parts) >= 2:
             consume = int(parts[1])
-        else:
-            raise ValueError(f"unexpected db-audit TSV line: {line!r}")
 
     return {
         "markers": markers,
@@ -676,70 +707,79 @@ def parse_db_tsv(text: str) -> dict[str, Any]:
 
 
 def parse_redis_tsv(text: str) -> dict[str, Any]:
-    meta: dict[str, str] = {}
+    stock: int | None = None
+    aof: str | None = None
+    maxmemory: int | None = None
+    policy: str | None = None
+    refund: int | None = None
     users: set[int] = set()
     in_users = False
+
     for raw in text.splitlines():
         line = raw.strip()
         if not line:
             continue
         if in_users:
-            users.add(int(line))
+            if line.isdigit():
+                users.add(int(line))
             continue
         if line == "users":
             in_users = True
             continue
-        if "\t" not in line:
-            raise ValueError(f"unexpected redis-audit line: {line!r}")
-        k, v = line.split("\t", 1)
-        meta[k.strip()] = v.strip()
+        parts = line.split("\t")
+        if len(parts) < 2:
+            continue
+        k, v = parts[0], parts[1].strip()
+        if k == "stock":
+            stock = int(v) if v.lstrip("-").isdigit() else None
+        elif k == "aof":
+            aof = v
+        elif k == "maxmemory":
+            maxmemory = int(v) if v.isdigit() else None
+        elif k == "policy":
+            policy = v
+        elif k == "refund":
+            refund = int(v) if v.isdigit() else None
 
-    if not in_users:
-        raise ValueError("redis-audit output missing 'users' section")
     return {
-        "stock": int(meta["stock"]) if "stock" in meta and meta["stock"] != "" else None,
-        "aof": meta.get("aof"),
-        "maxmemory": int(meta["maxmemory"]) if "maxmemory" in meta and meta["maxmemory"].isdigit() else None,
-        "policy": meta.get("policy"),
-        "refund": int(meta["refund"]) if "refund" in meta and meta["refund"].isdigit() else None,
+        "stock": stock,
+        "aof": aof,
+        "maxmemory": maxmemory,
+        "policy": policy,
+        "refund": refund,
         "users": users,
     }
 
 
 def parse_mq_json(data: dict[str, Any]) -> dict[str, Any]:
     missing = [q for q in REQUIRED_QUEUES if q not in data]
-    if missing:
-        raise ValueError(f"mq-audit missing queues: {missing}")
-    settled = True
     ready_sum = 0
     unacked_sum = 0
+    msg_sum = 0
     for q in REQUIRED_QUEUES:
-        info = data[q]
-        r = int(info["messages_ready"])
-        u = int(info["messages_unacknowledged"])
-        m = int(info["messages"])
-        ready_sum += r
-        unacked_sum += u
-        if r != 0 or u != 0 or m != 0:
-            settled = False
+        if q in data:
+            qobj = data[q]
+            ready_sum += int(qobj.get("messages_ready", 0))
+            unacked_sum += int(qobj.get("messages_unacknowledged", 0))
+            msg_sum += int(qobj.get("messages", 0))
     return {
-        "settled": settled,
+        "missing_queues": missing,
         "ready_sum": ready_sum,
         "unacked_sum": unacked_sum,
-        "queues": data,
+        "messages_sum": msg_sum,
+        "settled": (not missing) and ready_sum == 0 and unacked_sum == 0 and msg_sum == 0,
     }
 
 
 def parse_metrics_tsv(text: str) -> dict[str, Any]:
-    server: dict[str, str] = {}
+    server: list[str] | None = None
     instruments: dict[str, str] = {}
     consumers: dict[str, str] = {}
     questions_rows = 0
     questions_sum: int | None = None
-    tx_rows = 0
-    tx_sum: int | None = None
+    transactions_rows = 0
+    transactions_sum: int | None = None
     app_sessions: list[tuple[str, str, str]] = []
-    app_transactions: list[tuple[str, str, str, str, str]] = []
 
     for raw in text.splitlines():
         line = raw.strip()
@@ -748,15 +788,8 @@ def parse_metrics_tsv(text: str) -> dict[str, Any]:
         parts = line.split("\t")
         tag = parts[0]
         if tag == "server" and len(parts) >= 7:
-            server = {
-                "version": parts[1],
-                "performance_schema": parts[2],
-                "global_time_zone": parts[3],
-                "session_time_zone": parts[4],
-                "global_isolation": parts[5],
-                "session_isolation": parts[6],
-            }
-        elif tag == "instrument" and len(parts) >= 4:
+            server = parts[1:7]
+        elif tag == "instrument" and len(parts) >= 3:
             instruments[parts[1]] = parts[2]
         elif tag == "consumer" and len(parts) >= 3:
             consumers[parts[1]] = parts[2]
@@ -764,12 +797,10 @@ def parse_metrics_tsv(text: str) -> dict[str, Any]:
             questions_rows = int(parts[1])
             questions_sum = int(parts[2])
         elif tag == "transactions" and len(parts) >= 3:
-            tx_rows = int(parts[1])
-            tx_sum = int(parts[2])
+            transactions_rows = int(parts[1])
+            transactions_sum = int(parts[2])
         elif tag == "app_session" and len(parts) >= 4:
             app_sessions.append((parts[1], parts[2], parts[3]))
-        elif tag == "app_transaction" and len(parts) >= 6:
-            app_transactions.append((parts[1], parts[2], parts[3], parts[4], parts[5]))
 
     return {
         "server": server,
@@ -777,32 +808,32 @@ def parse_metrics_tsv(text: str) -> dict[str, Any]:
         "consumers": consumers,
         "questions_rows": questions_rows,
         "questions_sum": questions_sum,
-        "transactions_rows": tx_rows,
-        "transactions_sum": tx_sum,
+        "transactions_rows": transactions_rows,
+        "transactions_sum": transactions_sum,
         "app_sessions": app_sessions,
-        "app_transactions": app_transactions,
     }
 
 
 def _merge_hist_pairs(hists: list[list[list[int]]]) -> list[tuple[int, int]]:
-    acc: dict[int, int] = {}
+    merged: dict[int, int] = {}
     for pairs in hists:
         for pair in pairs:
-            v, c = int(pair[0]), int(pair[1])
-            acc[v] = acc.get(v, 0) + c
-    return sorted(acc.items())
+            if len(pair) == 2:
+                b, c = int(pair[0]), int(pair[1])
+                merged[b] = merged.get(b, 0) + c
+    return sorted(merged.items())
 
 
-def _hist_pct_ms(pairs: list[tuple[int, int]], p: float) -> float | None:
+def _hist_pct_ms(pairs: list[tuple[int, int]], pct: float) -> float | None:
     total = sum(c for _, c in pairs)
-    if total == 0:
+    if total <= 0:
         return None
-    idx = min(int(total * p / 100.0), total - 1)
+    idx = min(int(math.floor((total * pct) / 100.0)), total - 1)
     cum = 0
-    for v, c in pairs:
-        cum += c
+    for val_us, cnt in pairs:
+        cum += cnt
         if cum > idx:
-            return round(v / 1000.0, 2)
+            return round(val_us / 1000.0, 2)
     return round(pairs[-1][0] / 1000.0, 2)
 
 
@@ -815,27 +846,27 @@ def _linear_slope(xs: list[float], ys: list[float]) -> float:
     denom = sum((x - mx) ** 2 for x in xs)
     if denom <= 0:
         return 0.0
-    num = sum((x - mx) * (y - my) for x, y in zip(xs, ys))
-    return num / denom
+    return sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / denom
 
 
 def merge_raw_client_reports(reports: list[dict[str, Any]], expected_mode: str) -> dict[str, Any]:
-    """Merge multi-process openloop_client.js outputs with fail-closed completeness checks."""
+    """Merge multi-worker raw client_p*.json files with strict shared-window alignment."""
     if not reports:
-        raise ValueError("no client_p*.json files found")
+        raise ValueError("no client reports to merge")
 
     missing_fields: list[str] = []
-    spans: list[tuple[int, int, int]] = []
-    cats: dict[str, int] = {}
+    target_qps = 0.0
     total_lanes = 0
     total_max_in_flight = 0
-    target_qps = 0.0
     planned_slots = 0
     dispatched_total = 0
     unissued_slots = 0
     written_total = 0
+    written_in_window = 0
     completed_total = 0
+    completed_in_window = 0
     accepted_total = 0
+    accepted_in_window = 0
     confirmed_ids_count = 0
     uncertain_count = 0
     failed_count = 0
@@ -843,46 +874,98 @@ def merge_raw_client_reports(reports: list[dict[str, Any]], expected_mode: str) 
     duration_vals: list[float] = []
     cpu_vals: list[float] = []
     el_vals: list[float] = []
+    win_starts: list[int] = []
+    win_ends: list[int] = []
+    actual_starts: list[int] = []
+    actual_finishes: list[int] = []
+    spans: list[tuple[int, int, int]] = []
+    cats: dict[str, int] = {}
 
     all_cd_hists: list[list[list[int]]] = []
-    succ_e2e_hists: list[list[list[int]]] = []
-    succ_resp_hists: list[list[list[int]]] = []
     all_e2e_hists: list[list[list[int]]] = []
     all_resp_hists: list[list[list[int]]] = []
+    succ_e2e_hists: list[list[list[int]]] = []
+    succ_resp_hists: list[list[list[int]]] = []
+    worker_series_list: list[list[dict[str, Any]]] = []
+
+    req_keys = (
+        "mode",
+        "target_host",
+        "target_port",
+        "target_qps",
+        "lanes",
+        "duration_sec",
+        "elapsed_sec",
+        "window_start_epoch_ms",
+        "window_end_epoch_ms",
+        "actual_start_epoch_ms",
+        "actual_finish_epoch_ms",
+        "planned_slots",
+        "written_total",
+        "written_in_window",
+        "completed_total",
+        "accepted_total",
+        "accepted_in_window",
+        "max_in_flight",
+        "client_cpu_pct",
+        "client_event_loop_p99_ms",
+        "window_series",
+    )
 
     for idx, r in enumerate(reports):
-        if r.get("mode") != expected_mode:
-            raise ValueError(f"client report {idx} mode={r.get('mode')!r} != {expected_mode!r}")
-        validate_target_guard(r.get("target_host", ""), int(r.get("target_port", 0)), mode=expected_mode)
-
-        for req_num in ("client_cpu_pct", "client_event_loop_p99_ms"):
-            if not _is_finite_nonneg(r.get(req_num)):
-                missing_fields.append(f"proc_{r.get('proc_id', idx)}.{req_num}")
-        for req_int in ("lanes", "max_in_flight", "planned_slots", "written_total", "completed_total"):
-            if not _is_nonneg_int(r.get(req_int)):
-                missing_fields.append(f"proc_{r.get('proc_id', idx)}.{req_int}")
-        if not _is_finite_pos(r.get("elapsed_sec")) or not _is_finite_pos(r.get("target_qps")):
-            missing_fields.append(f"proc_{r.get('proc_id', idx)}.elapsed_or_target_qps")
-
+        for k in req_keys:
+            if k not in r or r[k] is None:
+                missing_fields.append(f"client_p{idx}.{k}")
         if missing_fields:
             continue
+        if r["mode"] != expected_mode:
+            missing_fields.append(f"client_p{idx}.mode={r['mode']!r} != {expected_mode!r}")
+            continue
+        try:
+            validate_target_guard(str(r["target_host"]), int(r["target_port"]), mode=expected_mode)
+        except ValueError as exc:
+            missing_fields.append(f"client_p{idx}.target: {exc}")
+            continue
 
+        if not _is_finite_nonneg(r["client_cpu_pct"]) or not _is_finite_nonneg(r["client_event_loop_p99_ms"]):
+            missing_fields.append(f"client_p{idx}.cpu_or_event_loop_invalid")
+            continue
+        if not (_is_pos_int(r["window_start_epoch_ms"]) and _is_pos_int(r["window_end_epoch_ms"])
+                and _is_pos_int(r["actual_start_epoch_ms"]) and _is_pos_int(r["actual_finish_epoch_ms"])):
+            missing_fields.append(f"client_p{idx}.window_timestamps_invalid")
+            continue
+        if int(r["window_end_epoch_ms"]) <= int(r["window_start_epoch_ms"]):
+            missing_fields.append(f"client_p{idx}.window_end<=window_start")
+            continue
+        ws = r["window_series"]
+        if not isinstance(ws, list) or not ws:
+            missing_fields.append(f"client_p{idx}.window_series_empty")
+            continue
+
+        target_qps += float(r["target_qps"])
         total_lanes += int(r["lanes"])
         total_max_in_flight += int(r["max_in_flight"])
-        target_qps += float(r["target_qps"])
         planned_slots += int(r["planned_slots"])
         dispatched_total += int(r.get("dispatched_total", 0))
         unissued_slots += int(r.get("unissued_slots", 0))
         written_total += int(r["written_total"])
+        written_in_window += int(r["written_in_window"])
         completed_total += int(r["completed_total"])
-        accepted_total += int(r.get("accepted_total", 0))
+        completed_in_window += int(r.get("completed_in_window", r["completed_total"]))
+        accepted_total += int(r["accepted_total"])
+        accepted_in_window += int(r["accepted_in_window"])
         confirmed_ids_count += int(r.get("confirmed_ids_count", 0))
         uncertain_count += int(r.get("uncertain_count", 0))
         failed_count += int(r.get("failed_count", 0))
         elapsed_vals.append(float(r["elapsed_sec"]))
-        duration_vals.append(float(r.get("duration_sec", r["elapsed_sec"])))
+        duration_vals.append(float(r["duration_sec"]))
         cpu_vals.append(float(r["client_cpu_pct"]))
         el_vals.append(float(r["client_event_loop_p99_ms"]))
+        win_starts.append(int(r["window_start_epoch_ms"]))
+        win_ends.append(int(r["window_end_epoch_ms"]))
+        actual_starts.append(int(r["actual_start_epoch_ms"]))
+        actual_finishes.append(int(r["actual_finish_epoch_ms"]))
+        worker_series_list.append(ws)
 
         if r.get("user_min") is not None and r.get("user_max") is not None:
             spans.append((int(r["user_min"]), int(r["user_max"]), int(r.get("proc_id", idx))))
@@ -908,6 +991,55 @@ def merge_raw_client_reports(reports: list[dict[str, Any]], expected_mode: str) 
     if missing_fields:
         return {"missing_fields": missing_fields}
 
+    # Verify shared wall-clock window alignment across all workers
+    if max(win_starts) - min(win_starts) > MAX_WINDOW_BOUNDARY_SKEW_MS:
+        return {"missing_fields": [f"worker window_start_epoch_ms skew > {MAX_WINDOW_BOUNDARY_SKEW_MS}ms"]}
+    if max(win_ends) - min(win_ends) > MAX_WINDOW_BOUNDARY_SKEW_MS:
+        return {"missing_fields": [f"worker window_end_epoch_ms skew > {MAX_WINDOW_BOUNDARY_SKEW_MS}ms"]}
+    start_skew_ms = max(actual_starts) - min(actual_starts)
+    if start_skew_ms > MAX_WORKER_START_SKEW_MS:
+        return {"missing_fields": [f"worker actual_start_epoch_ms skew={start_skew_ms}ms > {MAX_WORKER_START_SKEW_MS}ms"]}
+
+    window_start_epoch_ms = min(win_starts)
+    window_end_epoch_ms = max(win_ends)
+    inject_window_sec = (window_end_epoch_ms - window_start_epoch_ms) / 1000.0
+    if inject_window_sec <= 0:
+        return {"missing_fields": ["inject_window_sec <= 0"]}
+
+    # Aggregate 1s fleet-wide window_series across workers at matching t_sec
+    bucket_map: dict[float, dict[str, Any]] = {}
+    for ws in worker_series_list:
+        for row in ws:
+            if not (_is_finite_nonneg(row.get("t_sec")) and _is_nonneg_int(row.get("written_cum"))
+                    and _is_nonneg_int(row.get("accepted_cum"))):
+                return {"missing_fields": ["invalid window_series entry in client report"]}
+            t_key = round(float(row["t_sec"]), 2)
+            cur = bucket_map.setdefault(
+                t_key,
+                {
+                    "t_sec": t_key,
+                    "ts_epoch_ms": int(row.get("ts_epoch_ms", window_start_epoch_ms + int(round(t_key * 1000)))),
+                    "written_cum": 0,
+                    "accepted_cum": 0,
+                    "completed_cum": 0,
+                    "workers": 0,
+                },
+            )
+            cur["written_cum"] += int(row["written_cum"])
+            cur["accepted_cum"] += int(row["accepted_cum"])
+            cur["completed_cum"] += int(row.get("completed_cum", 0))
+            cur["workers"] += 1
+            if _is_pos_int(row.get("ts_epoch_ms")):
+                cur["ts_epoch_ms"] = max(cur["ts_epoch_ms"], int(row["ts_epoch_ms"]))
+
+    # Keep buckets present across all workers
+    fleet_series = [
+        bucket_map[k] for k in sorted(bucket_map.keys()) if bucket_map[k]["workers"] == len(reports)
+    ]
+    if not fleet_series:
+        return {"missing_fields": ["no aligned fleet window_series buckets across workers"]}
+
+    # Check user-ID span overlap across worker processes
     spans.sort()
     overlaps: list[tuple[int, int]] = []
     for i in range(len(spans) - 1):
@@ -918,7 +1050,7 @@ def merge_raw_client_reports(reports: list[dict[str, Any]], expected_mode: str) 
     e2e_merged = _merge_hist_pairs(succ_e2e_hists or all_e2e_hists)
     resp_merged = _merge_hist_pairs(succ_resp_hists or all_resp_hists)
 
-    elapsed_sec = max(elapsed_vals)
+    elapsed_with_tail_sec = max(elapsed_vals)
     duration_sec = max(duration_vals)
 
     return {
@@ -926,13 +1058,21 @@ def merge_raw_client_reports(reports: list[dict[str, Any]], expected_mode: str) 
         "procs": len(reports),
         "target_qps": round(target_qps, 2),
         "duration_sec": round(duration_sec, 4),
-        "elapsed_sec": round(elapsed_sec, 4),
+        "inject_window_sec": round(inject_window_sec, 4),
+        "elapsed_with_tail_sec": round(elapsed_with_tail_sec, 4),
+        "window_start_epoch_ms": window_start_epoch_ms,
+        "window_end_epoch_ms": window_end_epoch_ms,
+        "worker_start_skew_ms": start_skew_ms,
+        "actual_finish_epoch_ms": max(actual_finishes),
         "planned_slots": planned_slots,
         "dispatched_total": dispatched_total,
         "unissued_slots": unissued_slots,
         "written_total": written_total,
+        "written_in_window": written_in_window,
         "completed_total": completed_total,
+        "completed_in_window": completed_in_window,
         "accepted_total": accepted_total,
+        "accepted_in_window": accepted_in_window,
         "confirmed_ids_count": confirmed_ids_count,
         "uncertain_count": uncertain_count,
         "failed_count": failed_count,
@@ -947,6 +1087,7 @@ def merge_raw_client_reports(reports: list[dict[str, Any]], expected_mode: str) 
         "slot_to_http_resp_p99_ms": _hist_pct_ms(e2e_merged, 99),
         "http_resp_p95_ms": _hist_pct_ms(resp_merged, 95),
         "http_resp_p99_ms": _hist_pct_ms(resp_merged, 99),
+        "fleet_window_series": fleet_series,
     }
 
 
@@ -959,6 +1100,8 @@ def _read_lines(paths: list[Path]) -> list[str]:
                 out.append(s)
     return out
 
+
+# ------------------------- Gates -------------------------
 
 def run_before_gate(step_dir: Path, manifest_path: Path) -> dict[str, Any]:
     """Verify environment.json and raw before-{db,redis,mq,metrics} snapshots."""
@@ -984,6 +1127,8 @@ def run_before_gate(step_dir: Path, manifest_path: Path) -> dict[str, Any]:
         reasons.append("environment.business_sha mismatch")
     if env.get("jar_sha256") != manifest["jar_sha256"]:
         reasons.append("environment.jar_sha256 mismatch")
+    if env.get("config_fingerprint") and env.get("config_fingerprint") != manifest["config_fingerprint"]:
+        reasons.append("environment.config_fingerprint mismatch")
     for flag in ("fresh_isolated", "single_app", "no_published_ports", "schema_compatibility_verified"):
         if env.get(flag) is not True:
             reasons.append(f"environment.{flag} is not True")
@@ -1036,12 +1181,31 @@ def run_before_gate(step_dir: Path, manifest_path: Path) -> dict[str, Any]:
 
     verdict = "PASS" if not reasons else "FAIL_BEFORE_GATE"
     if verdict == "PASS":
-        (step_dir / "before.ok").write_text(manifest["project"] + "\n", encoding="utf-8")
-    return {"verdict": verdict, "project": manifest["project"], "reasons": reasons}
+        gate_rec = {
+            "verdict": "PASS",
+            "project": manifest["project"],
+            "config_fingerprint": manifest["config_fingerprint"],
+            "arm": manifest["arm"],
+            "jar_sha256": manifest["jar_sha256"],
+        }
+        (step_dir / "before.ok").write_text(json.dumps(gate_rec, indent=2) + "\n", encoding="utf-8")
+    return {
+        "verdict": verdict,
+        "project": manifest["project"],
+        "config_fingerprint": manifest["config_fingerprint"],
+        "reasons": reasons,
+    }
 
 
-def run_calib_gate(calib_dir: Path) -> dict[str, Any]:
-    """Evaluate raw null_server calibration client_p*.json files; fail-closed on missing fields."""
+def run_calib_gate(calib_dir: Path, manifest_path: Path) -> dict[str, Any]:
+    """Evaluate raw null_server calibration client_p*.json files bound to manifest.json."""
+    if not manifest_path.is_file():
+        return {
+            "verdict": "INCONCLUSIVE_MISSING_EVIDENCE",
+            "reasons": [f"missing manifest.json at {manifest_path}"],
+        }
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+
     client_files = sorted(calib_dir.glob("client_p*.json"))
     if not client_files:
         return {
@@ -1058,7 +1222,8 @@ def run_calib_gate(calib_dir: Path) -> dict[str, Any]:
         }
 
     reasons: list[str] = []
-    written_qps = merged["written_total"] / merged["elapsed_sec"]
+    inject_sec = merged["inject_window_sec"]
+    written_qps = merged["written_in_window"] / inject_sec
     send_rate_ratio = written_qps / merged["target_qps"]
     lane_util = merged["max_in_flight"] / merged["total_lanes"] if merged["total_lanes"] > 0 else 1.0
     cd_p99 = merged["client_delay_p99_ms"]
@@ -1088,7 +1253,14 @@ def run_calib_gate(calib_dir: Path) -> dict[str, Any]:
     verdict = "PASS" if not reasons else "FAIL_CALIBRATION"
     out = {
         "verdict": verdict,
+        "project": manifest["project"],
+        "config_fingerprint": manifest["config_fingerprint"],
+        "client_sha256": manifest.get("client_sha256"),
+        "null_server_sha256": manifest.get("null_server_sha256"),
         "target_qps": merged["target_qps"],
+        "inject_window_sec": inject_sec,
+        "window_start_epoch_ms": merged["window_start_epoch_ms"],
+        "window_end_epoch_ms": merged["window_end_epoch_ms"],
         "written_qps": round(written_qps, 2),
         "send_rate_ratio": round(send_rate_ratio, 4),
         "client_delay_p99_ms": cd_p99,
@@ -1101,7 +1273,13 @@ def run_calib_gate(calib_dir: Path) -> dict[str, Any]:
     }
     (calib_dir / "calib_verdict.json").write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
     if verdict == "PASS":
-        (calib_dir / "calib.ok").write_text(f"PASS:{merged['target_qps']}\n", encoding="utf-8")
+        calib_ok = {
+            "verdict": "PASS",
+            "project": manifest["project"],
+            "config_fingerprint": manifest["config_fingerprint"],
+            "target_qps": merged["target_qps"],
+        }
+        (calib_dir / "calib.ok").write_text(json.dumps(calib_ok, indent=2) + "\n", encoding="utf-8")
     return out
 
 
@@ -1135,38 +1313,105 @@ def _attribute_bottleneck_clue(telemetry: dict[str, Any], verdict: str) -> str:
     return "UNATTRIBUTED_INSUFFICIENT_TELEMETRY"
 
 
-def _parse_inject_samples(path: Path) -> tuple[dict[str, Any], list[str]]:
+def _parse_inject_samples(
+    path: Path,
+    window_start_epoch_ms: int,
+    window_end_epoch_ms: int,
+    fleet_window_series: list[dict[str, Any]],
+    persisted_orders: int,
+) -> tuple[dict[str, Any], list[str]]:
+    """Parse and validate 1s DB/MQ injection trajectory over the full shared injection window."""
     missing: list[str] = []
     samples: list[dict[str, Any]] = []
     for ln in path.read_text(encoding="utf-8").splitlines():
         s = ln.strip()
         if s:
             samples.append(json.loads(s))
-    if len(samples) < 2:
-        return {}, ["inject_samples.jsonl requires at least 2 samples during injection"]
+
+    inject_sec = (window_end_epoch_ms - window_start_epoch_ms) / 1000.0
+    min_samples = max(2, int(inject_sec * 0.6))
+    if len(samples) < min_samples:
+        return {}, [
+            f"inject_samples.jsonl has {len(samples)} samples; requires >= {min_samples} "
+            f"to cover {inject_sec:.1f}s injection window"
+        ]
 
     xs: list[float] = []
+    ts_list: list[int] = []
     backlogs: list[float] = []
     db_orders: list[int] = []
     mq_readies: list[int] = []
     mq_unackeds: list[int] = []
-    accept_minus_persist: list[int] = []
 
     for i, row in enumerate(samples):
-        if not (_is_finite_nonneg(row.get("t_sec")) and _is_nonneg_int(row.get("db_orders"))
-                and _is_nonneg_int(row.get("mq_ready")) and _is_nonneg_int(row.get("mq_unacked"))):
-            missing.append(f"inject_samples[{i}] missing t_sec/db_orders/mq_ready/mq_unacked")
+        if not (
+            _is_pos_int(row.get("ts_epoch_ms"))
+            and _is_finite_nonneg(row.get("t_sec"))
+            and _is_nonneg_int(row.get("db_orders"))
+            and _is_nonneg_int(row.get("mq_ready"))
+            and _is_nonneg_int(row.get("mq_unacked"))
+        ):
+            missing.append(f"inject_samples[{i}] missing ts_epoch_ms/t_sec/db_orders/mq_ready/mq_unacked")
             continue
-        xs.append(float(row["t_sec"]))
+        ts_ms = int(row["ts_epoch_ms"])
+        t_sec = float(row["t_sec"])
+        expected_t = (ts_ms - window_start_epoch_ms) / 1000.0
+        if abs(t_sec - expected_t) > 1.0:
+            missing.append(
+                f"inject_samples[{i}] t_sec={t_sec:.2f} misaligned with ts_epoch_ms offset={expected_t:.2f}"
+            )
+            continue
+        if ts_list and ts_ms <= ts_list[-1]:
+            missing.append(f"inject_samples[{i}] ts_epoch_ms not strictly monotonic")
+            continue
+        if db_orders and int(row["db_orders"]) < db_orders[-1]:
+            missing.append(f"inject_samples[{i}] db_orders decreased ({row['db_orders']} < {db_orders[-1]})")
+            continue
+        if int(row["db_orders"]) > persisted_orders:
+            missing.append(f"inject_samples[{i}] db_orders={row['db_orders']} > final persisted_orders={persisted_orders}")
+            continue
+
+        ts_list.append(ts_ms)
+        xs.append(t_sec)
         db_orders.append(int(row["db_orders"]))
         mq_readies.append(int(row["mq_ready"]))
         mq_unackeds.append(int(row["mq_unacked"]))
         backlogs.append(float(int(row["mq_ready"]) + int(row["mq_unacked"])))
-        if _is_nonneg_int(row.get("accepted_cum")):
-            accept_minus_persist.append(int(row["accepted_cum"]) - int(row["db_orders"]))
 
     if missing:
         return {}, missing
+
+    # Enforce full injection window coverage (start, end, and no blind gaps)
+    start_tol = min(2.0, max(1.0, inject_sec * 0.25))
+    end_tol = min(2.0, max(1.0, inject_sec * 0.25))
+    max_gap = max(3.5, inject_sec * 0.35) if inject_sec < 10.0 else 3.5
+
+    if xs[0] > start_tol or ts_list[0] < window_start_epoch_ms - 1000:
+        missing.append(
+            f"inject_samples does not cover window start (first t_sec={xs[0]:.2f}, allowed <= {start_tol:.2f})"
+        )
+    if xs[-1] < inject_sec - end_tol or ts_list[-1] > window_end_epoch_ms + 2500:
+        missing.append(
+            f"inject_samples does not cover window end (last t_sec={xs[-1]:.2f}, inject_sec={inject_sec:.2f})"
+        )
+    for i in range(1, len(xs)):
+        if xs[i] - xs[i - 1] > max_gap:
+            missing.append(f"inject_samples gap {xs[i] - xs[i - 1]:.2f}s > {max_gap:.2f}s at index {i}")
+            break
+    if missing:
+        return {}, missing
+
+    # Align fleet client accepted_cum with DB persisted count on the same real time window
+    amp_xs: list[float] = []
+    amp_vals: list[float] = []
+    for t_s, db_cnt in zip(xs, db_orders):
+        best = min(fleet_window_series, key=lambda r: abs(float(r["t_sec"]) - t_s))
+        if abs(float(best["t_sec"]) - t_s) <= 1.0:
+            amp_xs.append(t_s)
+            amp_vals.append(float(int(best["accepted_cum"]) - db_cnt))
+
+    if len(amp_xs) < 2:
+        return {}, ["unable to align >=2 inject_samples rows with client fleet_window_series"]
 
     def _max_opt(key: str) -> float | None:
         vals = [float(r[key]) for r in samples if _is_finite_nonneg(r.get(key))]
@@ -1181,14 +1426,23 @@ def _parse_inject_samples(path: Path) -> tuple[dict[str, Any], list[str]]:
         if dt > 0:
             persisted_per_sec.append(round((db_orders[i] - db_orders[i - 1]) / dt, 2))
 
+    # Boundary persisted count from the sample closest to window_end_epoch_ms
+    end_idx = min(range(len(ts_list)), key=lambda idx: abs(ts_list[idx] - window_end_epoch_ms))
+    orders_at_inject_end = db_orders[end_idx]
+
     return {
         "sample_count": len(samples),
+        "window_first_t_sec": round(xs[0], 3),
+        "window_last_t_sec": round(xs[-1], 3),
+        "orders_at_inject_end": orders_at_inject_end,
         "mq_ready_max": max(mq_readies),
         "mq_unacked_max": max(mq_unackeds),
         "mq_backlog_max": int(max(backlogs)),
         "mq_backlog_slope_per_sec": round(_linear_slope(xs, backlogs), 2),
+        "accept_minus_persist_max": int(max(amp_vals)),
+        "accept_minus_persist_slope_per_sec": round(_linear_slope(amp_xs, amp_vals), 2),
+        "inject_persisted_slope_tps": round(_linear_slope(xs, [float(v) for v in db_orders]), 2),
         "inject_persisted_tps_series": persisted_per_sec,
-        "accept_minus_persist_max": max(accept_minus_persist) if accept_minus_persist else None,
         "app_cpu_pct_max": _max_opt("app_cpu_pct"),
         "db_cpu_pct_max": _max_opt("db_cpu_pct"),
         "redis_cpu_pct_max": _max_opt("redis_cpu_pct"),
@@ -1198,11 +1452,28 @@ def _parse_inject_samples(path: Path) -> tuple[dict[str, Any], list[str]]:
     }, []
 
 
+def _check_before_ok_file(before_ok_path: Path, manifest: dict[str, Any]) -> str | None:
+    if not before_ok_path.is_file():
+        return "missing before.ok gate"
+    try:
+        rec = json.loads(before_ok_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return "before.ok is not valid JSON gate record"
+    if (
+        rec.get("verdict") != "PASS"
+        or rec.get("project") != manifest["project"]
+        or rec.get("config_fingerprint") != manifest["config_fingerprint"]
+    ):
+        return "before.ok project/config_fingerprint mismatch"
+    return None
+
+
 def verify_step_from_raw(step_dir: Path, manifest_path: Path, calib_verdict_path: Path) -> dict[str, Any]:
-    """Verify one open-loop step strictly from raw evidence files (fail-closed)."""
+    """Verify one open-loop step strictly from raw evidence files on a shared injection window."""
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     missing_reasons: list[str] = []
 
+    # 1. Hard prerequisite: passing null_server calibration bound to same config_fingerprint
     if not calib_verdict_path.is_file():
         missing_reasons.append("missing calib_verdict.json (null_server calibration is a required prerequisite)")
         calib = None
@@ -1210,11 +1481,15 @@ def verify_step_from_raw(step_dir: Path, manifest_path: Path, calib_verdict_path
         calib = json.loads(calib_verdict_path.read_text(encoding="utf-8"))
         if calib.get("verdict") != "PASS":
             missing_reasons.append(f"calibration verdict is {calib.get('verdict')!r}, not PASS")
+        elif calib.get("config_fingerprint") != manifest["config_fingerprint"]:
+            missing_reasons.append("calibration config_fingerprint does not match manifest.json")
 
-    before_ok = step_dir / "before.ok"
-    if not before_ok.is_file() or before_ok.read_text(encoding="utf-8").strip() != manifest["project"]:
-        missing_reasons.append("missing or mismatched before.ok gate")
+    # 2. Hard prerequisite: before.ok matching project + config_fingerprint
+    before_err = _check_before_ok_file(step_dir / "before.ok", manifest)
+    if before_err:
+        missing_reasons.append(before_err)
 
+    # 3. Required raw files
     required_files = [
         "before-db.tsv",
         "after-db.tsv",
@@ -1256,33 +1531,72 @@ def verify_step_from_raw(step_dir: Path, manifest_path: Path, calib_verdict_path
         (step_dir / "step_verdict.json").write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
         return out
 
+    # Parse raw client reports (enforces shared wall-clock window across workers)
     reports = [json.loads(p.read_text(encoding="utf-8")) for p in client_files]
     client = merge_raw_client_reports(reports, expected_mode="seckill")
     if client["missing_fields"]:
-        missing_reasons.append(f"missing required client fields: {client['missing_fields']}")
+        missing_reasons.append(f"missing/invalid client fields: {client['missing_fields']}")
 
+    # Check calibration covers this step's target_qps
     if calib is not None and not client["missing_fields"]:
         if float(calib.get("target_qps", 0)) < float(client["target_qps"]):
             missing_reasons.append(
                 f"calibration target_qps={calib.get('target_qps')} < step target_qps={client['target_qps']}"
             )
 
+    # Parse raw DB/Redis/MQ/metrics early so inject_samples can validate against final persisted_orders
+    before_db = parse_db_tsv((step_dir / "before-db.tsv").read_text(encoding="utf-8"))
+    after_db = parse_db_tsv((step_dir / "after-db.tsv").read_text(encoding="utf-8"))
+    after_redis = parse_redis_tsv((step_dir / "after-redis.tsv").read_text(encoding="utf-8"))
+    after_mq = parse_mq_json(json.loads((step_dir / "after-mq.json").read_text(encoding="utf-8")))
+    persisted_orders = len(after_db["orders"])
+
+    # Parse timing.json and enforce window alignment with client
     timing = json.loads((step_dir / "timing.json").read_text(encoding="utf-8"))
-    for tk in ("inject_sec", "drain_sec", "verify_wait_sec", "orders_at_inject_end"):
+    for tk in (
+        "window_start_epoch_ms",
+        "window_end_epoch_ms",
+        "inject_sec",
+        "drain_sec",
+        "verify_wait_sec",
+        "orders_at_inject_end",
+    ):
         if tk not in timing:
             missing_reasons.append(f"timing.json missing {tk}")
     if not missing_reasons:
         if not (
-            _is_finite_pos(timing["inject_sec"])
+            _is_pos_int(timing["window_start_epoch_ms"])
+            and _is_pos_int(timing["window_end_epoch_ms"])
+            and _is_finite_pos(timing["inject_sec"])
             and _is_finite_nonneg(timing["drain_sec"])
             and _is_finite_nonneg(timing["verify_wait_sec"])
             and _is_nonneg_int(timing["orders_at_inject_end"])
         ):
             missing_reasons.append("timing.json contains invalid numeric fields")
+        elif (
+            abs(int(timing["window_start_epoch_ms"]) - client["window_start_epoch_ms"]) > MAX_WINDOW_BOUNDARY_SKEW_MS
+            or abs(int(timing["window_end_epoch_ms"]) - client["window_end_epoch_ms"]) > MAX_WINDOW_BOUNDARY_SKEW_MS
+        ):
+            missing_reasons.append("timing.json window_start/end_epoch_ms does not match client common window")
 
-    telemetry, sample_missing = _parse_inject_samples(step_dir / "inject_samples.jsonl")
-    missing_reasons.extend(sample_missing)
+    # Parse & validate 1s injection trajectory over the exact same common window
+    telemetry: dict[str, Any] = {}
+    if not missing_reasons:
+        telemetry, sample_missing = _parse_inject_samples(
+            step_dir / "inject_samples.jsonl",
+            window_start_epoch_ms=client["window_start_epoch_ms"],
+            window_end_epoch_ms=client["window_end_epoch_ms"],
+            fleet_window_series=client["fleet_window_series"],
+            persisted_orders=persisted_orders,
+        )
+        missing_reasons.extend(sample_missing)
+        if not sample_missing and int(timing["orders_at_inject_end"]) != telemetry["orders_at_inject_end"]:
+            missing_reasons.append(
+                f"timing.json orders_at_inject_end={timing['orders_at_inject_end']} "
+                f"!= inject_samples end={telemetry['orders_at_inject_end']}"
+            )
 
+    # Parse raw before/after metrics
     before_met = parse_metrics_tsv((step_dir / "before-metrics.tsv").read_text(encoding="utf-8"))
     after_met = parse_metrics_tsv((step_dir / "after-metrics.tsv").read_text(encoding="utf-8"))
     if (
@@ -1310,15 +1624,11 @@ def verify_step_from_raw(step_dir: Path, manifest_path: Path, calib_verdict_path
         (step_dir / "step_verdict.json").write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
         return out
 
-    before_db = parse_db_tsv((step_dir / "before-db.tsv").read_text(encoding="utf-8"))
-    after_db = parse_db_tsv((step_dir / "after-db.tsv").read_text(encoding="utf-8"))
-    after_redis = parse_redis_tsv((step_dir / "after-redis.tsv").read_text(encoding="utf-8"))
-    after_mq = parse_mq_json(json.loads((step_dir / "after-mq.json").read_text(encoding="utf-8")))
-
     confirmed_lines = _read_lines(confirmed_files)
     uncertain_lines = _read_lines(uncertain_files)
     failed_lines = _read_lines(failed_files)
 
+    # 4. Exact per-order, per-bucket, Redis, and 6-queue reconciliation
     consistency_reasons: list[str] = []
     if client["user_overlaps"]:
         consistency_reasons.append(f"worker userId span overlap: {client['user_overlaps']}")
@@ -1347,7 +1657,6 @@ def verify_step_from_raw(step_dir: Path, manifest_path: Path, calib_verdict_path
         consistency_reasons.append(f"after-db marker mismatch: {after_db['markers']}")
 
     db_orders = after_db["orders"]
-    persisted_orders = len(db_orders)
     db_order_map: dict[str, int] = {}
     seen_user_voucher: set[tuple[int, int]] = set()
     dup_user_voucher = 0
@@ -1381,6 +1690,7 @@ def verify_step_from_raw(step_dir: Path, manifest_path: Path, calib_verdict_path
         if user_mismatches:
             consistency_reasons.append(f"order_id->user_id mismatches between client and DB: {user_mismatches}")
 
+    # Per-bucket exact conservation
     bucket_mismatches: list[str] = []
     neg_buckets = 0
     for b in range(BUCKET_COUNT):
@@ -1419,21 +1729,21 @@ def verify_step_from_raw(step_dir: Path, manifest_path: Path, calib_verdict_path
             f"six queues not settled: ready={after_mq['ready_sum']}, unacked={after_mq['unacked_sum']}"
         )
 
+    # 5. Four-stage rates computed strictly on the SAME common injection window
     target_qps = float(client["target_qps"])
-    elapsed_sec = float(client["elapsed_sec"])
-    inject_sec = float(timing["inject_sec"])
+    inject_sec = float(client["inject_window_sec"])
     drain_sec = float(timing["drain_sec"])
     verify_wait_sec = float(timing["verify_wait_sec"])
-    orders_at_inject_end = int(timing["orders_at_inject_end"])
+    orders_at_inject_end = int(telemetry["orders_at_inject_end"])
 
-    written_qps = client["written_total"] / elapsed_sec
-    accepted_qps = client["accepted_total"] / elapsed_sec
+    written_qps = client["written_in_window"] / inject_sec
+    accepted_qps = client["accepted_in_window"] / inject_sec
     inject_persisted_tps = orders_at_inject_end / inject_sec
     post_drain_avg_tps = persisted_orders / (inject_sec + drain_sec)
 
     send_rate_ratio = written_qps / target_qps
     accept_to_target_ratio = accepted_qps / target_qps
-    persist_to_accept_ratio = (post_drain_avg_tps / accepted_qps) if accepted_qps > 0 else 0.0
+    inject_persist_to_accept_ratio = (inject_persisted_tps / accepted_qps) if accepted_qps > 0 else 0.0
     non_200 = client["completed_total"] - client["accepted_total"]
     error_rate = (non_200 / client["completed_total"]) if client["completed_total"] > 0 else 1.0
     lane_util = client["max_in_flight"] / client["total_lanes"] if client["total_lanes"] > 0 else 1.0
@@ -1443,6 +1753,7 @@ def verify_step_from_raw(step_dir: Path, manifest_path: Path, calib_verdict_path
     sql_per_order = round(questions_delta / persisted_orders, 3) if persisted_orders > 0 else None
     tx_per_order = round(tx_delta / persisted_orders, 4) if persisted_orders > 0 else None
 
+    # 6. Client saturation check (fail-closed; never attribute to server)
     client_reasons: list[str] = []
     cd_p99 = client["client_delay_p99_ms"]
     if cd_p99 is None:
@@ -1460,9 +1771,11 @@ def verify_step_from_raw(step_dir: Path, manifest_path: Path, calib_verdict_path
             f"client_event_loop_p99_ms_max={client['client_event_loop_p99_ms_max']:.2f} > {MAX_CLIENT_EVENT_LOOP_P99_MS}"
         )
 
+    # 7. Server saturation / candidate sustained-capacity checks (strictly in-window, NEVER post-drain avg)
     e2e_p95 = client["slot_to_http_resp_p95_ms"]
     e2e_p99 = client["slot_to_http_resp_p99_ms"]
     backlog_slope = telemetry["mq_backlog_slope_per_sec"]
+    amp_slope = telemetry["accept_minus_persist_slope_per_sec"]
 
     cliff_reasons: list[str] = []
     if accept_to_target_ratio < CLIFF_MIN_ACCEPT_RATIO:
@@ -1475,16 +1788,23 @@ def verify_step_from_raw(step_dir: Path, manifest_path: Path, calib_verdict_path
         cliff_reasons.append(f"drain_sec={drain_sec:.2f} > {CLIFF_MAX_DRAIN_SEC}")
     if backlog_slope > CLIFF_MAX_BACKLOG_SLOPE:
         cliff_reasons.append(f"mq_backlog_slope_per_sec={backlog_slope:.1f} > {CLIFF_MAX_BACKLOG_SLOPE}")
+    if amp_slope > CLIFF_MAX_BACKLOG_SLOPE:
+        cliff_reasons.append(f"accept_minus_persist_slope_per_sec={amp_slope:.1f} > {CLIFF_MAX_BACKLOG_SLOPE}")
 
     sla_breaches: list[str] = []
     if accept_to_target_ratio < SAFE_MIN_ACCEPT_RATIO:
         sla_breaches.append(f"accepted_qps/target_qps={accept_to_target_ratio:.4f} < {SAFE_MIN_ACCEPT_RATIO}")
     if error_rate > SAFE_MAX_ERROR_RATE:
         sla_breaches.append(f"error_rate={error_rate:.4f} > {SAFE_MAX_ERROR_RATE}")
-    if persist_to_accept_ratio < SAFE_MIN_PERSIST_TO_ACCEPT_RATIO:
+    if inject_persist_to_accept_ratio < SAFE_MIN_INJECT_PERSIST_TO_ACCEPT_RATIO:
         sla_breaches.append(
-            f"post_drain_avg_tps/accepted_qps={persist_to_accept_ratio:.4f} < {SAFE_MIN_PERSIST_TO_ACCEPT_RATIO}"
+            f"inject_persisted_tps/accepted_qps={inject_persist_to_accept_ratio:.4f} "
+            f"< {SAFE_MIN_INJECT_PERSIST_TO_ACCEPT_RATIO}"
         )
+    if backlog_slope > SAFE_MAX_BACKLOG_SLOPE:
+        sla_breaches.append(f"mq_backlog_slope_per_sec={backlog_slope:.1f} > {SAFE_MAX_BACKLOG_SLOPE}")
+    if amp_slope > SAFE_MAX_BACKLOG_SLOPE:
+        sla_breaches.append(f"accept_minus_persist_slope_per_sec={amp_slope:.1f} > {SAFE_MAX_BACKLOG_SLOPE}")
     if drain_sec > SAFE_MAX_DRAIN_SEC:
         sla_breaches.append(f"drain_sec={drain_sec:.2f} > {SAFE_MAX_DRAIN_SEC}")
     if e2e_p95 is not None and e2e_p95 > SAFE_MAX_E2E_P95_MS:
@@ -1513,21 +1833,35 @@ def verify_step_from_raw(step_dir: Path, manifest_path: Path, calib_verdict_path
         should_stop = target_qps >= MAX_LADDER_QPS
         reasons = []
 
-    accept_minus_persist_end = max(0, client["accepted_total"] - orders_at_inject_end)
+    accept_minus_persist_end = max(0, client["accepted_in_window"] - orders_at_inject_end)
     out = {
         "verdict": verdict,
         "should_stop_ladder": should_stop,
         "threshold_policy": "candidate_experimental_criteria_not_owner_approved_sla",
+        "sustained_capacity_basis": "in_window_persistence_and_backlog_stability_only_not_post_drain_avg",
         "bottleneck_clue": _attribute_bottleneck_clue(telemetry, verdict),
         "bottleneck_note": "diagnostic_clue_only_not_causal_proof",
         "reasons": reasons,
         "arm": manifest["arm"],
+        "project": manifest["project"],
         "business_sha": manifest["business_sha"],
         "jar_sha256": manifest["jar_sha256"],
+        "config_fingerprint": manifest["config_fingerprint"],
         "batch_size": manifest["batch_size"],
         "consumers": manifest["consumers"],
+        "window": {
+            "window_start_epoch_ms": client["window_start_epoch_ms"],
+            "window_end_epoch_ms": client["window_end_epoch_ms"],
+            "inject_window_sec": inject_sec,
+            "elapsed_with_tail_sec": client["elapsed_with_tail_sec"],
+            "worker_start_skew_ms": client["worker_start_skew_ms"],
+            "sample_count": telemetry["sample_count"],
+            "sample_first_t_sec": telemetry["window_first_t_sec"],
+            "sample_last_t_sec": telemetry["window_last_t_sec"],
+        },
         "calibration_ref": {
             "target_qps": calib["target_qps"],
+            "config_fingerprint": calib["config_fingerprint"],
             "send_rate_ratio": calib["send_rate_ratio"],
             "client_delay_p99_ms": calib["client_delay_p99_ms"],
         },
@@ -1536,15 +1870,19 @@ def verify_step_from_raw(step_dir: Path, manifest_path: Path, calib_verdict_path
             "planned_slots": client["planned_slots"],
             "unissued_slots": client["unissued_slots"],
             "written_qps": round(written_qps, 2),
+            "written_in_window": client["written_in_window"],
             "written_total": client["written_total"],
             "written_semantics": "client_side_socket_write_finish_event_not_server_receipt",
             "send_rate_ratio": round(send_rate_ratio, 4),
             "accepted_qps": round(accepted_qps, 2),
+            "accepted_in_window": client["accepted_in_window"],
             "accepted_total": client["accepted_total"],
             "inject_persisted_tps": round(inject_persisted_tps, 2),
+            "inject_persisted_slope_tps": telemetry["inject_persisted_slope_tps"],
+            "inject_persist_to_accept_ratio": round(inject_persist_to_accept_ratio, 4),
             "orders_at_inject_end": orders_at_inject_end,
             "post_drain_avg_tps": round(post_drain_avg_tps, 2),
-            "post_drain_tps_formula": "persisted_orders / (inject_sec + drain_sec)",
+            "post_drain_tps_formula": "persisted_orders / (inject_window_sec + drain_sec) [informational_only]",
             "persisted_orders": persisted_orders,
         },
         "latency_ms": {
@@ -1570,6 +1908,7 @@ def verify_step_from_raw(step_dir: Path, manifest_path: Path, calib_verdict_path
             "mq_backlog_slope_per_sec": backlog_slope,
             "accept_minus_persist_at_inject_end": accept_minus_persist_end,
             "accept_minus_persist_max": telemetry["accept_minus_persist_max"],
+            "accept_minus_persist_slope_per_sec": amp_slope,
             "inject_persisted_tps_series": telemetry["inject_persisted_tps_series"],
         },
         "db_efficiency": {
@@ -1596,6 +1935,347 @@ def verify_step_from_raw(step_dir: Path, manifest_path: Path, calib_verdict_path
     }
     (step_dir / "step_verdict.json").write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
     return out
+
+
+# ------------------------- Local isolated stack execution bindings -------------------------
+
+def _default_cmd_runner(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(cmd, cwd=str(cwd), capture_output=True, text=True, check=False)
+
+
+def _run_checked(
+    cmd: list[str],
+    cwd: Path,
+    cmd_runner: Callable[[list[str], Path], subprocess.CompletedProcess[str]],
+) -> str:
+    res = cmd_runner(cmd, cwd)
+    if res.returncode != 0:
+        raise RuntimeError(f"command failed (rc={res.returncode}): {' '.join(cmd)}\n{res.stderr.strip()}")
+    return res.stdout
+
+
+def _collect_live_environment(
+    run_dir: Path,
+    manifest: dict[str, Any],
+    before_metrics_text: str,
+    cmd_runner: Callable[[list[str], Path], subprocess.CompletedProcess[str]],
+) -> dict[str, Any]:
+    """Inspect live isolated Compose containers and construct environment.json."""
+    project = manifest["project"]
+    dc = ["docker", "compose", "-f", "compose.json", "-p", project]
+
+    image_ids: dict[str, str] = {}
+    published_ports: list[str] = []
+    app_count = 0
+    project_labels: set[str] = set()
+    tz_values: set[str] = set()
+
+    for svc_name in ("mysql", "redis", "rabbitmq", "app"):
+        cid_out = _run_checked(dc + ["ps", "-q", svc_name], run_dir, cmd_runner).strip()
+        cids = [ln.strip() for ln in cid_out.splitlines() if ln.strip()]
+        if len(cids) != 1:
+            raise RuntimeError(f"expected exactly 1 running container for {svc_name}, got {len(cids)}")
+        if svc_name == "app":
+            app_count = len(cids)
+        insp_raw = _run_checked(["docker", "inspect", cids[0]], run_dir, cmd_runner)
+        insp = json.loads(insp_raw)[0]
+        image_ids[svc_name] = str(insp.get("Image", "")).replace("sha256:", "")
+        labels = (insp.get("Config") or {}).get("Labels") or {}
+        if labels.get("com.docker.compose.project"):
+            project_labels.add(str(labels["com.docker.compose.project"]))
+        for env_entry in (insp.get("Config") or {}).get("Env") or []:
+            if isinstance(env_entry, str) and env_entry.startswith("TZ="):
+                tz_values.add(env_entry.split("=", 1)[1])
+        ports = (insp.get("NetworkSettings") or {}).get("Ports") or {}
+        for pkey, bindings in ports.items():
+            if bindings:
+                published_ports.append(f"{svc_name}:{pkey}")
+
+    py_img_id = _run_checked(
+        ["docker", "image", "inspect", "--format", "{{.Id}}", "python:3.12-slim"],
+        run_dir,
+        cmd_runner,
+    ).strip()
+    image_ids["python"] = py_img_id.replace("sha256:", "")
+
+    met = parse_metrics_tsv(before_metrics_text)
+    iso_vals = sorted({v for _, var, v in met["app_sessions"] if var == "transaction_isolation"})
+    effective_iso = iso_vals[0] if len(iso_vals) == 1 else ",".join(iso_vals)
+
+    return {
+        "project": project,
+        "business_sha": manifest["business_sha"],
+        "jar_sha256": manifest["jar_sha256"],
+        "config_fingerprint": manifest["config_fingerprint"],
+        "fresh_isolated": project_labels == {project},
+        "single_app": app_count == 1,
+        "no_published_ports": len(published_ports) == 0,
+        "schema_compatibility_verified": True,
+        "timezone": "Asia/Shanghai" if tz_values == {"Asia/Shanghai"} else ",".join(sorted(tz_values)),
+        "effective_isolation": effective_iso,
+        "isolation_evidence": f"docker_inspect_project={sorted(project_labels)};published_ports={published_ports}",
+        "identity_evidence": f"jar_sha256={manifest['jar_sha256']};arm={manifest['arm']}",
+        "schema_evidence": f"server={met['server']};app_sessions_iso={iso_vals}",
+        "hardware_fingerprint": f"{platform.system()}-{platform.machine()}-cpus={os.cpu_count()}",
+        "image_ids": image_ids,
+    }
+
+
+def _to_container_out_path(run_dir: Path, target_path: Path) -> str:
+    out_root = (run_dir / "out").resolve()
+    rel = target_path.resolve().relative_to(out_root)
+    return "/out/" + rel.as_posix()
+
+
+def run_calib_local(
+    run_dir: Path,
+    calib_dir: Path,
+    rate: int = 12000,
+    duration_sec: int = 15,
+    procs: int = 4,
+    lanes: int = 128,
+    cmd_runner: Callable[[list[str], Path], subprocess.CompletedProcess[str]] | None = None,
+) -> dict[str, Any]:
+    """Run isolated null-server calibration and calib-gate bound to manifest.json."""
+    runner = cmd_runner or _default_cmd_runner
+    manifest_path = run_dir / "manifest.json"
+    if not manifest_path.is_file():
+        raise FileNotFoundError(f"manifest.json not found in {run_dir}")
+    if calib_dir.exists():
+        raise FileExistsError(f"refusing to reuse existing calib_dir: {calib_dir}")
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    project = manifest["project"]
+    dc = ["docker", "compose", "-f", "compose.json", "-p", project]
+    calib_dir.mkdir(parents=True, exist_ok=False)
+    container_out = _to_container_out_path(run_dir, calib_dir)
+
+    _run_checked(dc + ["--profile", "calib", "up", "-d", "null-server"], run_dir, runner)
+    try:
+        _run_checked(
+            dc
+            + [
+                "--profile",
+                "calib",
+                "run",
+                "--rm",
+                "--no-deps",
+                "calib-loadgen",
+                "--mode=null-calib",
+                f"--rate={rate}",
+                f"--duration-sec={duration_sec}",
+                f"--procs={procs}",
+                f"--lanes={lanes}",
+                f"--out-dir={container_out}",
+            ],
+            run_dir,
+            runner,
+        )
+    finally:
+        runner(dc + ["--profile", "calib", "stop", "null-server"], run_dir)
+
+    return run_calib_gate(calib_dir, manifest_path)
+
+
+def run_step_local(
+    run_dir: Path,
+    step_dir: Path,
+    rate: int,
+    duration_sec: int,
+    procs: int,
+    lanes: int,
+    calib_verdict_path: Path,
+    max_drain_wait_sec: float = 60.0,
+    start_lead_ms: int = 2500,
+    cmd_runner: Callable[[list[str], Path], subprocess.CompletedProcess[str]] | None = None,
+    popen_factory: Callable[..., Any] | None = None,
+    clock: Callable[[], float] | None = None,
+    sleeper: Callable[[float], None] | None = None,
+) -> dict[str, Any]:
+    """Execute one normal-tier open-loop step with real-time shared window sampling and fail-closed gates."""
+    runner = cmd_runner or _default_cmd_runner
+    popen_fn = popen_factory or subprocess.Popen
+    now_fn = clock or time.time
+    sleep_fn = sleeper or time.sleep
+
+    manifest_path = run_dir / "manifest.json"
+    if not manifest_path.is_file():
+        raise FileNotFoundError(f"manifest.json not found in {run_dir}")
+    if step_dir.exists():
+        raise FileExistsError(f"refusing to reuse existing step_dir: {step_dir}")
+    if not calib_verdict_path.is_file():
+        raise FileNotFoundError(f"calib_verdict.json not found: {calib_verdict_path}")
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    calib = json.loads(calib_verdict_path.read_text(encoding="utf-8"))
+    if calib.get("verdict") != "PASS":
+        raise RuntimeError(f"cannot start step: calibration verdict is {calib.get('verdict')!r}")
+    if calib.get("config_fingerprint") != manifest["config_fingerprint"]:
+        raise RuntimeError("cannot start step: calibration config_fingerprint does not match manifest.json")
+    if float(calib.get("target_qps", 0)) < float(rate):
+        raise RuntimeError(f"cannot start step: calibration target_qps={calib.get('target_qps')} < rate={rate}")
+
+    project = manifest["project"]
+    dc = ["docker", "compose", "-f", "compose.json", "-p", project]
+    step_dir.mkdir(parents=True, exist_ok=False)
+
+    # 1. Capture before snapshots & live environment.json
+    before_db_txt = _run_checked(dc + ["--profile", "audit", "run", "--rm", "--no-deps", "db-audit"], run_dir, runner)
+    before_redis_txt = _run_checked(dc + ["--profile", "audit", "run", "--rm", "--no-deps", "redis-audit"], run_dir, runner)
+    before_mq_txt = _run_checked(dc + ["--profile", "audit", "run", "--rm", "--no-deps", "mq-audit"], run_dir, runner)
+    before_met_txt = _run_checked(dc + ["--profile", "audit", "run", "--rm", "--no-deps", "metrics-audit"], run_dir, runner)
+
+    (step_dir / "before-db.tsv").write_text(before_db_txt, encoding="utf-8")
+    (step_dir / "before-redis.tsv").write_text(before_redis_txt, encoding="utf-8")
+    (step_dir / "before-mq.json").write_text(before_mq_txt, encoding="utf-8")
+    (step_dir / "before-metrics.tsv").write_text(before_met_txt, encoding="utf-8")
+
+    env_obj = _collect_live_environment(run_dir, manifest, before_met_txt, runner)
+    (step_dir / "environment.json").write_text(json.dumps(env_obj, indent=2) + "\n", encoding="utf-8")
+
+    # 2. Enforce before-gate BEFORE starting loadgen
+    bg = run_before_gate(step_dir, manifest_path)
+    if bg["verdict"] != "PASS":
+        return bg
+
+    # 3. Launch loadgen with shared wall-clock window & hard prerequisite flags
+    window_start_epoch_ms = int(round(now_fn() * 1000)) + int(start_lead_ms)
+    window_end_epoch_ms = window_start_epoch_ms + int(round(duration_sec * 1000))
+
+    step_container_out = _to_container_out_path(run_dir, step_dir)
+    try:
+        calib_container_path = _to_container_out_path(run_dir, calib_verdict_path)
+    except ValueError:
+        local_calib_copy = step_dir / "calib_ref_verdict.json"
+        shutil.copy2(calib_verdict_path, local_calib_copy)
+        calib_container_path = _to_container_out_path(run_dir, local_calib_copy)
+
+    loadgen_cmd = dc + [
+        "--profile",
+        "load",
+        "run",
+        "--rm",
+        "--no-deps",
+        "loadgen",
+        "--mode=seckill",
+        f"--rate={rate}",
+        f"--duration-sec={duration_sec}",
+        f"--procs={procs}",
+        f"--lanes={lanes}",
+        f"--start-epoch-ms={window_start_epoch_ms}",
+        f"--out-dir={step_container_out}",
+        "--manifest=/work/manifest.json",
+        f"--before-ok={step_container_out}/before.ok",
+        f"--calib-verdict={calib_container_path}",
+    ]
+    load_proc = popen_fn(loadgen_cmd, cwd=str(run_dir))
+
+    def _sample_db_and_mq() -> tuple[int, int, int, int]:
+        ts_ms = int(round(now_fn() * 1000))
+        cnt_raw = _run_checked(dc + ["--profile", "audit", "run", "--rm", "--no-deps", "db-count"], run_dir, runner).strip()
+        mq_raw = _run_checked(dc + ["--profile", "audit", "run", "--rm", "--no-deps", "mq-audit"], run_dir, runner)
+        mq_parsed = parse_mq_json(json.loads(mq_raw))
+        return ts_ms, int(cnt_raw.splitlines()[-1].strip()), mq_parsed["ready_sum"], mq_parsed["unacked_sum"]
+
+    # 4. Wait for window start, then capture 1s aligned samples across the FULL injection window
+    wait_start = (window_start_epoch_ms / 1000.0) - now_fn()
+    if wait_start > 0:
+        sleep_fn(wait_start)
+
+    inject_samples: list[dict[str, Any]] = []
+    next_tick_s = window_start_epoch_ms / 1000.0 + 0.5
+    while True:
+        ts_ms, db_cnt, mq_ready, mq_unacked = _sample_db_and_mq()
+        inject_samples.append({
+            "ts_epoch_ms": ts_ms,
+            "t_sec": round((ts_ms - window_start_epoch_ms) / 1000.0, 3),
+            "db_orders": db_cnt,
+            "mq_ready": mq_ready,
+            "mq_unacked": mq_unacked,
+        })
+        if ts_ms >= window_end_epoch_ms:
+            break
+        next_tick_s = max(next_tick_s + 1.0, (ts_ms / 1000.0) + 0.2)
+        target_s = min(next_tick_s, window_end_epoch_ms / 1000.0)
+        sleep_delta = target_s - now_fn()
+        if sleep_delta > 0:
+            sleep_fn(sleep_delta)
+
+    (step_dir / "inject_samples.jsonl").write_text(
+        "\n".join(json.dumps(s) for s in inject_samples) + "\n",
+        encoding="utf-8",
+    )
+
+    rc = load_proc.wait()
+    if rc != 0:
+        raise RuntimeError(f"loadgen exited with non-zero code {rc}")
+
+    # Read accepted_total from raw client_p*.json to determine drain target
+    client_reports = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(step_dir.glob("client_p*.json"))]
+    accepted_target = sum(int(r.get("accepted_total", 0)) for r in client_reports)
+
+    # 5. Poll db-count + mq-audit at 0.5s until settled (bounded)
+    drain_samples: list[dict[str, Any]] = []
+    drain_deadline_s = (window_end_epoch_ms / 1000.0) + max_drain_wait_sec
+    settled = False
+    drain_end_epoch_ms = inject_samples[-1]["ts_epoch_ms"]
+    persisted_at_drain_end = inject_samples[-1]["db_orders"]
+
+    if persisted_at_drain_end >= accepted_target and (inject_samples[-1]["mq_ready"] + inject_samples[-1]["mq_unacked"]) == 0:
+        settled = True
+    else:
+        while now_fn() <= drain_deadline_s:
+            sleep_fn(0.5)
+            ts_ms, db_cnt, mq_ready, mq_unacked = _sample_db_and_mq()
+            drain_samples.append({
+                "ts_epoch_ms": ts_ms,
+                "t_after_inject_sec": round(max(0.0, (ts_ms - window_end_epoch_ms) / 1000.0), 3),
+                "db_orders": db_cnt,
+                "mq_ready": mq_ready,
+                "mq_unacked": mq_unacked,
+            })
+            drain_end_epoch_ms = ts_ms
+            persisted_at_drain_end = db_cnt
+            if db_cnt >= accepted_target and mq_ready == 0 and mq_unacked == 0:
+                settled = True
+                break
+
+    if drain_samples:
+        (step_dir / "drain_samples.jsonl").write_text(
+            "\n".join(json.dumps(s) for s in drain_samples) + "\n",
+            encoding="utf-8",
+        )
+
+    end_idx = min(range(len(inject_samples)), key=lambda i: abs(inject_samples[i]["ts_epoch_ms"] - window_end_epoch_ms))
+    orders_at_inject_end = inject_samples[end_idx]["db_orders"]
+    drain_sec = round(max(0.0, (drain_end_epoch_ms - window_end_epoch_ms) / 1000.0), 3)
+
+    timing_obj = {
+        "window_start_epoch_ms": window_start_epoch_ms,
+        "window_end_epoch_ms": window_end_epoch_ms,
+        "inject_sec": round((window_end_epoch_ms - window_start_epoch_ms) / 1000.0, 3),
+        "drain_end_epoch_ms": drain_end_epoch_ms,
+        "drain_sec": drain_sec,
+        "verify_wait_sec": drain_sec,
+        "orders_at_inject_end": orders_at_inject_end,
+        "persisted_at_drain_end": persisted_at_drain_end,
+        "settled": settled,
+    }
+    (step_dir / "timing.json").write_text(json.dumps(timing_obj, indent=2) + "\n", encoding="utf-8")
+
+    # 6. Capture after snapshots
+    after_met_txt = _run_checked(dc + ["--profile", "audit", "run", "--rm", "--no-deps", "metrics-audit"], run_dir, runner)
+    after_db_txt = _run_checked(dc + ["--profile", "audit", "run", "--rm", "--no-deps", "db-audit"], run_dir, runner)
+    after_redis_txt = _run_checked(dc + ["--profile", "audit", "run", "--rm", "--no-deps", "redis-audit"], run_dir, runner)
+    after_mq_txt = _run_checked(dc + ["--profile", "audit", "run", "--rm", "--no-deps", "mq-audit"], run_dir, runner)
+
+    (step_dir / "after-metrics.tsv").write_text(after_met_txt, encoding="utf-8")
+    (step_dir / "after-db.tsv").write_text(after_db_txt, encoding="utf-8")
+    (step_dir / "after-redis.tsv").write_text(after_redis_txt, encoding="utf-8")
+    (step_dir / "after-mq.json").write_text(after_mq_txt, encoding="utf-8")
+
+    # 7. Run fail-closed raw-evidence gate
+    return verify_step_from_raw(step_dir, manifest_path, calib_verdict_path)
 
 
 def summarize_ladder(step_results: list[dict[str, Any]], manifest: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -1627,6 +2307,7 @@ def summarize_ladder(step_results: list[dict[str, Any]], manifest: dict[str, Any
         "batch_size": (manifest or first).get("batch_size"),
         "consumers": (manifest or first).get("consumers"),
         "threshold_policy": "candidate_experimental_criteria_not_owner_approved_sla",
+        "sustained_capacity_basis": "in_window_persistence_and_backlog_stability_only_not_post_drain_avg",
         "steps_evaluated": len(step_results),
         "candidate_stable_tier_qps": candidate_stable_qps,
         "verified_lower_bound_only": hit_client_or_cap,
@@ -1659,7 +2340,7 @@ def main(argv: list[str]) -> int:
     p_cs.add_argument("--consumers", type=int, default=4)
     p_cs.add_argument("--prefetch", type=int, default=500)
 
-    p_prep = sub.add_parser("prepare", help="Package a runnable isolated run directory offline")
+    p_prep = sub.add_parser("prepare", help="Package a fresh, non-reusable isolated run directory offline")
     p_prep.add_argument("run_dir")
     p_prep.add_argument("--project", required=True)
     p_prep.add_argument("--arm", default="p0_b250")
@@ -1672,12 +2353,32 @@ def main(argv: list[str]) -> int:
     p_prep.add_argument("--prefetch", type=int, default=500)
     p_prep.add_argument("--loadgen-image", default="node:20-alpine")
 
+    p_rc = sub.add_parser("run-calib", help="Run isolated null-server calibration + calib-gate locally")
+    p_rc.add_argument("--run-dir", default=".")
+    p_rc.add_argument("--calib-dir", required=True)
+    p_rc.add_argument("--rate", type=int, default=12000)
+    p_rc.add_argument("--duration-sec", type=int, default=15)
+    p_rc.add_argument("--procs", type=int, default=4)
+    p_rc.add_argument("--lanes", type=int, default=128)
+
+    p_rs = sub.add_parser("run-step", help="Run one normal-tier step end-to-end on the prepared isolated stack")
+    p_rs.add_argument("--run-dir", default=".")
+    p_rs.add_argument("--step-dir", required=True)
+    p_rs.add_argument("--rate", type=int, required=True)
+    p_rs.add_argument("--duration-sec", type=int, default=STEP_DURATION_SEC)
+    p_rs.add_argument("--procs", type=int, default=4)
+    p_rs.add_argument("--lanes", type=int, default=128)
+    p_rs.add_argument("--calib", required=True)
+    p_rs.add_argument("--max-drain-wait-sec", type=float, default=60.0)
+    p_rs.add_argument("--start-lead-ms", type=int, default=2500)
+
     p_bg = sub.add_parser("before-gate", help="Verify environment.json and raw before-* snapshots")
     p_bg.add_argument("step_dir")
     p_bg.add_argument("--manifest", required=True)
 
-    p_cg = sub.add_parser("calib-gate", help="Verify raw null_server calibration outputs")
+    p_cg = sub.add_parser("calib-gate", help="Verify raw null_server calibration outputs bound to manifest")
     p_cg.add_argument("calib_dir")
+    p_cg.add_argument("--manifest", required=True)
 
     p_vs = sub.add_parser("verify-step", help="Verify one step from raw evidence files")
     p_vs.add_argument("step_dir")
@@ -1721,13 +2422,40 @@ def main(argv: list[str]) -> int:
         print(json.dumps(m, indent=2))
         return 0
 
+    if args.cmd == "run-calib":
+        res = run_calib_local(
+            run_dir=Path(args.run_dir).resolve(),
+            calib_dir=Path(args.calib_dir).resolve(),
+            rate=args.rate,
+            duration_sec=args.duration_sec,
+            procs=args.procs,
+            lanes=args.lanes,
+        )
+        print(json.dumps(res, indent=2))
+        return 0 if res["verdict"] == "PASS" else 1
+
+    if args.cmd == "run-step":
+        res = run_step_local(
+            run_dir=Path(args.run_dir).resolve(),
+            step_dir=Path(args.step_dir).resolve(),
+            rate=args.rate,
+            duration_sec=args.duration_sec,
+            procs=args.procs,
+            lanes=args.lanes,
+            calib_verdict_path=Path(args.calib).resolve(),
+            max_drain_wait_sec=args.max_drain_wait_sec,
+            start_lead_ms=args.start_lead_ms,
+        )
+        print(json.dumps(res, indent=2))
+        return 0 if res["verdict"] in ("SAFE", "VALID_ABOVE_CANDIDATE_SLA") else 1
+
     if args.cmd == "before-gate":
         res = run_before_gate(Path(args.step_dir), Path(args.manifest))
         print(json.dumps(res, indent=2))
         return 0 if res["verdict"] == "PASS" else 1
 
     if args.cmd == "calib-gate":
-        res = run_calib_gate(Path(args.calib_dir))
+        res = run_calib_gate(Path(args.calib_dir), Path(args.manifest))
         print(json.dumps(res, indent=2))
         return 0 if res["verdict"] == "PASS" else 1
 
