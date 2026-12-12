@@ -1,0 +1,252 @@
+--- a/p0v_fault_harness.py
++++ b/p0v_fault_harness.py
+@@ -35,6 +35,10 @@
+ S4_BUCKETS = 16
+ S4A_SEED_WAIT_SEC = 15.0
+ S4A_SEED_POLL_INTERVAL_SEC = 0.5
++S5B_INITIAL_STOCK = 1000
++S5B_SEED_ORDERS = 200
++S5B_CONSUMERS_ZERO_WAIT_SEC = 15.0
++S5B_CONSUMERS_ZERO_POLL_INTERVAL_SEC = 0.5
+ S6_BATCH_ORDERS = 10_000
+ S6_PER_BUCKET = S6_BATCH_ORDERS // h.BUCKETS  # 625
+ S6_REPLAY_ROWS = 100
+@@ -155,6 +159,34 @@
+         time.sleep(min(poll_interval, deadline - now))
+         if time.monotonic() >= deadline:
+             return snap, False
++
++
++def wait_consumers_zero(
++    queue_name: str,
++    *,
++    timeout_sec: float = S5B_CONSUMERS_ZERO_WAIT_SEC,
++    poll_interval: float = S5B_CONSUMERS_ZERO_POLL_INTERVAL_SEC,
++) -> tuple[dict[str, dict[str, Any]], bool]:
++    """Bound poll admission until RabbitMQ management reports consumers==0 on an empty queue."""
++    deadline = time.monotonic() + timeout_sec
++    while True:
++        snap = queue_snapshot()
++        oc = snap[queue_name]
++        now = time.monotonic()
++        ready, unacked, consumers, messages = (
++            oc["ready"], oc["unacked"], oc["consumers"], oc["messages"]
++        )
++        if (ready < 0 or unacked < 0 or consumers < 0
++                or messages != ready + unacked or ready != 0 or unacked != 0):
++            return snap, False
++        if now >= deadline:
++            return snap, False
++        if consumers == 0 and ready == 0 and unacked == 0 and messages == 0:
++            return snap, True
++        time.sleep(min(poll_interval, deadline - now))
++        if time.monotonic() >= deadline:
++            return snap, False
++
+ 
+ def fetch_order_ids() -> set[int]:
+     out = h.sql("SELECT id FROM tb_voucher_order WHERE voucher_id = 1")
+@@ -941,11 +973,203 @@
+     return (h.EXIT_PASS if ok else h.EXIT_HOLD_OR_FAIL), report, app_meta
+ 
+ 
++def run_s5b_restart_backlog() -> tuple[int, dict[str, Any], dict | None]:
++    """S5b: Deterministic normal-restart backlog processing on the same ve-p0vfault2-app container."""
++    seed_order_ids = list(range(550_001, 550_001 + S5B_SEED_ORDERS))
++    seed_user_ids = list(range(650_000, 650_000 + S5B_SEED_ORDERS))
++    if not check_comp_keys([], seed_order_ids)["ok"]:
++        h.refuse("S5b synthetic compensation IDs already exist; require a fresh fault scene")
++
++    h.stop_app()
++    reset_synthetic_voucher(
++        S5B_INITIAL_STOCK,
++        h.BUCKETS,
++        redis_stock=S5B_INITIAL_STOCK - S5B_SEED_ORDERS,
++    )
++    h.redis("SADD", "seckill:order:1", *[str(u) for u in seed_user_ids])
++    app_before = h.start_app("p0")
++    h.assert_world(require_app=True)
++    pre_snap = queue_snapshot()
++    oc_pre = pre_snap["order.create.queue"]
++    if (oc_pre["consumers"] != 4 or oc_pre["ready"] != 0
++            or oc_pre["unacked"] != 0 or oc_pre["messages"] != 0):
++        return h.EXIT_INVALID, {
++            "scenario": "s5b-restart-backlog",
++            "verdict": "INVALID",
++            "reason": "pre_stop_queue_not_ready",
++            "pre_snap": pre_snap,
++        }, app_before
++
++    app_cid = h.BOUND["ve-p0vfault2-app"]
++    app_before_info = h.docker_inspect("ve-p0vfault2-app")
++    if (not app_before_info or app_before_info["Id"] != app_cid
++            or app_before_info["State"]["Status"] != "running"):
++        h.refuse("S5b app container identity or running state mismatch before normal stop")
++
++    h.mark_scene_mutated(f"s5b_normal_stop:{app_cid[:12]}")
++    h.run(["docker", "stop", app_cid], check=True, timeout=60)
++    app_stopped = h.docker_inspect("ve-p0vfault2-app")
++    if (not app_stopped or app_stopped["Id"] != app_cid
++            or app_stopped["State"]["Status"] != "exited"):
++        h.hold_scene("S5b normal stop not established", {"app_id": app_cid})
++
++    stop_zero_snap, consumers_zero_ok = wait_consumers_zero("order.create.queue")
++    if not consumers_zero_ok:
++        return h.EXIT_INVALID, {
++            "scenario": "s5b-restart-backlog",
++            "verdict": "INVALID",
++            "reason": "stop_consumers_not_zero",
++            "app_before": app_before,
++            "stop_zero_snap": stop_zero_snap["order.create.queue"],
++        }, app_before
++
++    msgs: list[dict[str, Any]] = []
++    for i in range(S5B_SEED_ORDERS):
++        uid = seed_user_ids[i]
++        msgs.append({
++            "orderId": seed_order_ids[i],
++            "userId": uid,
++            "voucherId": 1,
++            "bucketNo": uid % h.BUCKETS,
++        })
++    publish_mq_messages(msgs)
++    post_stop_snap, seeded_ok = wait_queue_seeded("order.create.queue", S5B_SEED_ORDERS)
++    orders_before_restart = h.sql_int("SELECT COUNT(*) FROM tb_voucher_order WHERE voucher_id = 1")
++    oc_post = post_stop_snap["order.create.queue"]
++    if (
++        not seeded_ok
++        or oc_post["ready"] != S5B_SEED_ORDERS
++        or oc_post["unacked"] != 0
++        or oc_post["consumers"] != 0
++        or oc_post["messages"] != S5B_SEED_ORDERS
++        or orders_before_restart != 0
++    ):
++        return h.EXIT_INVALID, {
++            "scenario": "s5b-restart-backlog",
++            "verdict": "INVALID",
++            "reason": "post_stop_backlog_not_established",
++            "app_before": app_before,
++            "stop_zero_snap": stop_zero_snap["order.create.queue"],
++            "post_stop_queue_snap": oc_post,
++            "orders_before_restart": orders_before_restart,
++        }, app_before
++
++    recheck_stopped = h.docker_inspect("ve-p0vfault2-app")
++    if not recheck_stopped or recheck_stopped["Id"] != app_cid:
++        h.refuse("S5b app ID drifted before restart")
++    h.mark_scene_mutated(f"s5b_normal_start:{app_cid[:12]}")
++    h.run(["docker", "start", app_cid], check=True, timeout=60)
++    ready_deadline = time.monotonic() + 120
++    while not h.app_ready():
++        if time.monotonic() >= ready_deadline:
++            h.hold_scene("S5b application failed to become ready after restart", {"app_id": app_cid})
++        time.sleep(1)
++    h.assert_world(require_app=True)
++    restarted = h.docker_inspect("ve-p0vfault2-app")
++    same_app_restarted = bool(
++        restarted
++        and restarted["Id"] == app_cid
++        and restarted["State"]["Status"] == "running"
++        and restarted["State"]["StartedAt"] != app_before_info["State"]["StartedAt"]
++    )
++    app_after = {"container_id": app_cid, "same_app_restarted": same_app_restarted}
++    post_snap = wait_queues_drained(180)
++
++    expected_triples = {
++        (seed_order_ids[i], seed_user_ids[i], seed_user_ids[i] % h.BUCKETS)
++        for i in range(S5B_SEED_ORDERS)
++    }
++    rows = h.sql("SELECT id,user_id,stock_bucket_id FROM tb_voucher_order WHERE voucher_id=1")
++    actual_triples = {tuple(map(int, ln.split("\t"))) for ln in rows.splitlines() if ln.strip()}
++    db_ids = fetch_order_ids()
++    db_users = fetch_order_user_ids()
++    dup_pairs = h.sql_int(
++        "SELECT COUNT(*) FROM (SELECT user_id, voucher_id FROM tb_voucher_order "
++        "WHERE voucher_id = 1 GROUP BY user_id, voucher_id HAVING COUNT(*) > 1) t"
++    )
++    expected_buckets = h.bucket_plan("unique", S5B_INITIAL_STOCK)
++    for _, _, bucket in expected_triples:
++        expected_buckets[bucket] -= 1
++    actual_buckets = h.bucket_stocks_map()
++    neg_buckets = sum(1 for v in actual_buckets.values() if v < 0)
++    db_stock = sum(actual_buckets.values())
++    redis_stock = int(h.redis("GET", "seckill:stock:1") or "-1")
++    redis_users = fetch_redis_set_ints("seckill:order:1")
++    refund_set_empty = h.redis("SCARD", "seckill:refund:1") == "0"
++    outbox_cnt = h.sql_int("SELECT COUNT(*) FROM tb_local_message WHERE biz_type = 'REDIS_REFUND'")
++    consume_log_cnt = h.sql_int("SELECT COUNT(*) FROM tb_mq_consume_log")
++    dlq_cnt = post_snap["order.dlq.queue"]["ready"] + post_snap["order.timeout.dlq"]["ready"]
++
++    backlog_recovery_ok = (
++        same_app_restarted
++        and consumers_zero_ok
++        and seeded_ok
++        and orders_before_restart == 0
++        and len(db_ids) == S5B_SEED_ORDERS
++    )
++    order_integrity_ok = (
++        actual_triples == expected_triples
++        and db_ids == set(seed_order_ids)
++        and db_users == set(seed_user_ids)
++        and dup_pairs == 0
++        and actual_buckets == dict(enumerate(expected_buckets))
++        and neg_buckets == 0
++        and db_stock == S5B_INITIAL_STOCK - S5B_SEED_ORDERS
++        and redis_stock == S5B_INITIAL_STOCK - S5B_SEED_ORDERS
++        and redis_users == set(seed_user_ids)
++        and refund_set_empty
++        and outbox_cnt == 0
++        and consume_log_cnt == 0
++        and dlq_cnt == 0
++        and post_snap["order.create.queue"]["consumers"] == 4
++    )
++
++    if not backlog_recovery_ok:
++        verdict = "INVALID"
++        rc = h.EXIT_INVALID
++    elif order_integrity_ok:
++        verdict = "PASS"
++        rc = h.EXIT_PASS
++    else:
++        verdict = "FAIL"
++        rc = h.EXIT_HOLD_OR_FAIL
++
++    report = {
++        "scenario": "s5b-restart-backlog",
++        "verdict": verdict,
++        "evidence_scope": "normal_restart_backlog_processing",
++        "unacked_redelivery_proven": False,
++        "backlog_recovery_ok": backlog_recovery_ok,
++        "order_integrity_ok": order_integrity_ok,
++        "app_before": app_before,
++        "app_after": app_after,
++        "pre_snap": pre_snap["order.create.queue"],
++        "stop_zero_snap": stop_zero_snap["order.create.queue"],
++        "post_stop_queue_snap": oc_post,
++        "post_snap": post_snap,
++        "orders_before_restart": orders_before_restart,
++        "db_order_count": len(db_ids),
++        "order_user_bucket_exact": actual_triples == expected_triples,
++        "bucket_stock_exact": actual_buckets == dict(enumerate(expected_buckets)),
++        "dup_pairs": dup_pairs,
++        "neg_buckets": neg_buckets,
++        "db_stock": db_stock,
++        "redis_stock": redis_stock,
++        "redis_users_exact_match": redis_users == set(seed_user_ids),
++        "refund_set_empty": refund_set_empty,
++        "outbox_redis_refund_count": outbox_cnt,
++        "mq_consume_log_count": consume_log_cnt,
++        "dlq_count": dlq_cnt,
++    }
++    return rc, report, app_after
++
++
+ SCENARIOS = {
+     "s4a-intrabatch": run_s4a_intrabatch,
+     "s4b-crossbatch": run_s4b_crossbatch,
+     "s5-restart": run_s5_restart,
++    "s5b-restart-backlog": run_s5b_restart_backlog,
+     "s6a-timeout-batch": run_s6a_timeout_batch,
+     "s6b-refund-replay": run_s6b_refund_replay,
+     "s6c-redis-outage": run_s6c_redis_outage,
+ }
