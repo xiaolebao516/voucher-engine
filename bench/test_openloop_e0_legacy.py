@@ -1,7 +1,14 @@
-"""Offline unit tests for E0 legacy-main-86dbf35e version-aware reconciliation."""
+"""Offline unit tests for E0 legacy-main-86dbf35e version-aware reconciliation.
+
+Note: These are offline synthetic unit tests (using guest-clock test fixtures)
+to verify fail-closed profile binding, per-order consume_log/local_message
+reconciliation, and strict RabbitMQ count validation. They do not replace real
+Windows QPC integration or live single-order smoke verification.
+"""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 import tempfile
@@ -16,23 +23,39 @@ import openloop_capacity_gate as gate
 import test_openloop_capacity_gate as base_tests
 
 
-LEGACY_SHA = "86dbf35e314dcd4e128261acd76de47263ad03f4"
+LEGACY_SHA = gate.LEGACY_MAIN_86DBF35E_SHA
+P0_SHA = "a3f5c490ca07b08a5ff4578ffa4336f32a8bcbbf"
+
+
+def _sha256_bytes(b: bytes) -> str:
+    return hashlib.sha256(b).hexdigest()
 
 
 def _legacy_db_tsv(
     project: str,
     orders: list[tuple[str, int, int, int, int]],
     *,
-    consume: int,
-    lm_total: int,
-    lm_pending: int = 0,
+    consume_rows: list[tuple[str, str]] | None = None,
+    local_msg_rows: list[tuple[str, str, int, str, str, str]] | None = None,
+    lm_pending: int | None = None,
     lm_sent: int | None = None,
     lm_failed: int = 0,
     lm_other: int = 0,
     include_lm_breakdown: bool = True,
 ) -> str:
+    if consume_rows is None:
+        consume_rows = [(oid, gate.LEGACY_CONSUME_BIZ_TYPE) for oid, _, _, _, _ in orders]
+    if local_msg_rows is None:
+        local_msg_rows = [
+            (oid, gate.LEGACY_LOCAL_MSG_BIZ_TYPE, 1, gate.LEGACY_DELAY_EXCHANGE, gate.LEGACY_DELAY_ROUTING_KEY, oid)
+            for oid, _, _, _, _ in orders
+        ]
+    lm_total = len(local_msg_rows)
+    if lm_pending is None:
+        lm_pending = sum(1 for r in local_msg_rows if r[2] == 0)
     if lm_sent is None:
-        lm_sent = lm_total - lm_pending - lm_failed - lm_other
+        lm_sent = sum(1 for r in local_msg_rows if r[2] == 1)
+
     buckets = {b: gate.STOCK_PER_BUCKET for b in range(gate.BUCKET_COUNT)}
     for _, _, _, b, _ in orders:
         buckets[b] -= 1
@@ -42,17 +65,28 @@ def _legacy_db_tsv(
     for oid, uid, vid, b, st in orders:
         lines.append(f"order\t{oid}\t{uid}\t{vid}\t{b}\t{st}")
     lines.append(f"pending\t{lm_total}")
-    lines.append(f"consume\t{consume}")
+    lines.append(f"consume\t{len(consume_rows)}")
     if include_lm_breakdown:
         lines.append(f"local_msg_total\t{lm_total}")
         lines.append(f"local_msg_pending\t{lm_pending}")
         lines.append(f"local_msg_sent\t{lm_sent}")
         lines.append(f"local_msg_failed\t{lm_failed}")
         lines.append(f"local_msg_other\t{lm_other}")
+    for mid, bt in consume_rows:
+        lines.append(f"consume_row\t{mid}\t{bt}")
+    for bid, bt, st, exch, rkey, pl in local_msg_rows:
+        lines.append(f"local_msg_row\t{bid}\t{bt}\t{st}\t{exch}\t{rkey}\t{pl}")
     return "\n".join(lines) + "\n"
 
 
-def _legacy_mq_json(delay_messages: int, *, delay_unacked: int = 0, create_unacked: int = 0) -> dict:
+def _legacy_mq_json(
+    delay_messages: int,
+    *,
+    delay_ready: int | None = None,
+    delay_unacked: int = 0,
+    create_unacked: int = 0,
+    drop_field: tuple[str, str] | None = None,
+) -> dict:
     out = {
         q: {"messages_ready": 0, "messages_unacknowledged": 0, "messages": 0, "consumers": 0}
         for q in gate.REQUIRED_QUEUES
@@ -61,21 +95,40 @@ def _legacy_mq_json(delay_messages: int, *, delay_unacked: int = 0, create_unack
     out["order.create.queue"]["messages_unacknowledged"] = create_unacked
     out["order.create.queue"]["messages"] = create_unacked
     out[gate.DELAY_QUEUE] = {
-        "messages_ready": max(0, delay_messages - delay_unacked),
+        "messages_ready": (max(0, delay_messages - delay_unacked) if delay_ready is None else delay_ready),
         "messages_unacknowledged": delay_unacked,
         "messages": delay_messages,
         "consumers": 0,
     }
+    if drop_field is not None:
+        qname, fname = drop_field
+        out[qname].pop(fname, None)
     return out
+
+
+def _legacy_env_json(manifest: dict, **overrides) -> dict:
+    env = base_tests._make_env_json(manifest)
+    env.update({
+        "reconcile_profile": gate.RECONCILE_PROFILE_LEGACY_86DBF35E,
+        "init_sql_sha256": manifest["init_sql_sha256"],
+        "schema_sql_sha256": manifest["schema_sql_sha256"],
+        "jar_build_source": manifest["jar_build_source"],
+        "mounted_jar_sha256": manifest["jar_sha256"],
+        "mounted_schema_sql_sha256": manifest["schema_sql_sha256"],
+    })
+    env.update(overrides)
+    return env
 
 
 class LegacyMain86dbf35eReconcileTests(unittest.TestCase):
     def _prep_legacy_dir(self, td: str, name: str = "e0_run") -> tuple[Path, dict]:
         tmp = Path(td)
         jar = tmp / "legacy.jar"
-        jar.write_bytes(b"legacy-86dbf35e-jar")
+        jar_bytes = b"legacy-86dbf35e-clean-build-jar"
+        jar.write_bytes(jar_bytes)
         init_sql = tmp / "init.sql"
-        init_sql.write_text("CREATE DATABASE voucher_engine;\nUSE voucher_engine;\n", encoding="utf-8")
+        sql_bytes = b"CREATE DATABASE voucher_engine;\nUSE voucher_engine;\n"
+        init_sql.write_bytes(sql_bytes)
         run_dir = tmp / name
         manifest = gate.prepare_run_dir(
             run_dir=run_dir,
@@ -84,6 +137,9 @@ class LegacyMain86dbf35eReconcileTests(unittest.TestCase):
             business_sha=LEGACY_SHA,
             jar_path=jar,
             init_sql_path=init_sql,
+            expected_jar_sha256=_sha256_bytes(jar_bytes),
+            expected_init_sql_sha256=_sha256_bytes(sql_bytes),
+            jar_build_source="git-clean-build:86dbf35e314dcd4e128261acd76de47263ad03f4",
             batch_size=1,
             consumers=4,
             prefetch=500,
@@ -91,7 +147,7 @@ class LegacyMain86dbf35eReconcileTests(unittest.TestCase):
         )
         return run_dir, manifest
 
-    def test_legacy_prepare_uses_spring_simple_prefetch_and_rejects_batch_gt_1(self) -> None:
+    def test_legacy_prepare_bidirectional_binding_and_mandatory_digests(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             run_dir, manifest = self._prep_legacy_dir(td)
             self.assertEqual(manifest["reconcile_profile"], gate.RECONCILE_PROFILE_LEGACY_86DBF35E)
@@ -105,47 +161,101 @@ class LegacyMain86dbf35eReconcileTests(unittest.TestCase):
             self.assertNotIn("SECKILL_ORDER_CONSUMER_RECEIVE_TIMEOUT_MS", app_env)
 
             db_audit_cmd = " ".join(compose["services"]["db-audit"]["entrypoint"])
-            self.assertIn("local_msg_total", db_audit_cmd)
-            self.assertIn("WHERE status=0", db_audit_cmd)
+            self.assertIn("consume_row", db_audit_cmd)
+            self.assertIn("local_msg_row", db_audit_cmd)
             self.assertIn("WHERE status=1", db_audit_cmd)
-            self.assertIn("WHERE status=2", db_audit_cmd)
 
-            # Distinct fingerprint from P0 even with same batch=1/consumers=4/prefetch=500
-            p0_manifest = gate.prepare_run_dir(
-                run_dir=Path(td) / "p0_run",
-                project="ve-cap-openloop-p0-01",
-                arm="e0_main_86dbf35e",
-                business_sha=LEGACY_SHA,
-                jar_path=Path(td) / "legacy.jar",
-                init_sql_path=Path(td) / "init.sql",
-                batch_size=1,
-                consumers=4,
-                prefetch=500,
-                reconcile_profile=gate.RECONCILE_PROFILE_P0,
-            )
-            self.assertNotEqual(manifest["config_fingerprint"], p0_manifest["config_fingerprint"])
+            jar = Path(td) / "legacy.jar"
+            init_sql = Path(td) / "init.sql"
+            jar_sha = gate.sha256_file(jar)
+            sql_sha = gate.sha256_file(init_sql)
 
-            # Fail-closed when batch_size != 1 for single-message legacy consumer
+            # 1. Bidirectional: legacy SHA cannot select p0 profile
+            with self.assertRaises(ValueError):
+                gate.prepare_run_dir(
+                    run_dir=Path(td) / "bad_p0_with_legacy_sha",
+                    project="ve-cap-openloop-bad-01",
+                    arm="bad",
+                    business_sha=LEGACY_SHA,
+                    jar_path=jar,
+                    init_sql_path=init_sql,
+                    batch_size=1,
+                    consumers=4,
+                    prefetch=500,
+                    reconcile_profile=gate.RECONCILE_PROFILE_P0,
+                )
+
+            # 2. Bidirectional: non-legacy SHA cannot select legacy-main-86dbf35e profile
+            with self.assertRaises(ValueError):
+                gate.prepare_run_dir(
+                    run_dir=Path(td) / "bad_legacy_with_p0_sha",
+                    project="ve-cap-openloop-bad-02",
+                    arm="bad",
+                    business_sha=P0_SHA,
+                    jar_path=jar,
+                    init_sql_path=init_sql,
+                    expected_jar_sha256=jar_sha,
+                    expected_init_sql_sha256=sql_sha,
+                    jar_build_source="git-clean-build:a3f5c490",
+                    batch_size=1,
+                    consumers=4,
+                    prefetch=500,
+                    reconcile_profile=gate.RECONCILE_PROFILE_LEGACY_86DBF35E,
+                )
+
+            # 3. Missing mandatory pre-verified digests / build provenance rejected
+            for missing_kw in (
+                {"expected_jar_sha256": None, "expected_init_sql_sha256": sql_sha, "jar_build_source": "clean"},
+                {"expected_jar_sha256": jar_sha, "expected_init_sql_sha256": None, "jar_build_source": "clean"},
+                {"expected_jar_sha256": jar_sha, "expected_init_sql_sha256": sql_sha, "jar_build_source": None},
+            ):
+                with self.assertRaises(ValueError):
+                    gate.prepare_run_dir(
+                        run_dir=Path(td) / f"bad_missing_{len(str(missing_kw))}",
+                        project="ve-cap-openloop-bad-03",
+                        arm="bad",
+                        business_sha=LEGACY_SHA,
+                        jar_path=jar,
+                        init_sql_path=init_sql,
+                        batch_size=1,
+                        consumers=4,
+                        prefetch=500,
+                        reconcile_profile=gate.RECONCILE_PROFILE_LEGACY_86DBF35E,
+                        **missing_kw,
+                    )
+
+            # 4. batch_size != 1 rejected
             with self.assertRaises(ValueError):
                 gate.build_isolated_compose_spec(
-                    project="ve-cap-openloop-e0-bad-01",
+                    project="ve-cap-openloop-e0-bad-04",
                     batch_size=250,
                     consumers=4,
                     prefetch=500,
                     reconcile_profile=gate.RECONCILE_PROFILE_LEGACY_86DBF35E,
                 )
 
+            # 5. Tampered manifest rejected at calib-gate
+            bad_manifest = dict(manifest, business_sha=P0_SHA)
+            bad_m_path = Path(td) / "tampered_manifest.json"
+            bad_m_path.write_text(json.dumps(bad_manifest), encoding="utf-8")
+            cg = gate.run_calib_gate(run_dir / "out", bad_m_path, write=False)
+            self.assertEqual(cg["verdict"], "INCONCLUSIVE_MISSING_EVIDENCE", cg)
+
     def _build_legacy_step(
         self,
         run_dir: Path,
         manifest: dict,
         *,
-        after_consume: int | None = None,
-        after_lm_pending: int = 0,
-        after_lm_sent: int | None = None,
+        after_consume_rows: list[tuple[str, str]] | None = None,
+        after_local_msg_rows: list[tuple[str, str, int, str, str, str]] | None = None,
         after_delay_msgs: int | None = None,
+        after_delay_ready: int | None = None,
         after_create_unacked: int = 0,
+        after_mq_drop_field: tuple[str, str] | None = None,
+        drain_delay_ready: int | None = None,
         include_after_lm_breakdown: bool = True,
+        env_overrides: dict | None = None,
+        expect_before_pass: bool = True,
     ) -> dict:
         calib_dir = run_dir / "out" / "calib"
         calib_dir.mkdir(parents=True, exist_ok=True)
@@ -169,7 +279,7 @@ class LegacyMain86dbf35eReconcileTests(unittest.TestCase):
         step_dir = run_dir / "out" / "step_500"
         step_dir.mkdir(parents=True, exist_ok=True)
         (step_dir / "environment.json").write_text(
-            json.dumps(base_tests._make_env_json(manifest)), encoding="utf-8"
+            json.dumps(_legacy_env_json(manifest, **(env_overrides or {}))), encoding="utf-8"
         )
 
         # Warmup baseline: 16 orders (50M offset)
@@ -205,7 +315,7 @@ class LegacyMain86dbf35eReconcileTests(unittest.TestCase):
         total = len(all_orders)  # 56
 
         (step_dir / "before-db.tsv").write_text(
-            _legacy_db_tsv(manifest["project"], warm_orders, consume=16, lm_total=16),
+            _legacy_db_tsv(manifest["project"], warm_orders),
             encoding="utf-8",
         )
         (step_dir / "before-redis.tsv").write_text(
@@ -227,16 +337,16 @@ class LegacyMain86dbf35eReconcileTests(unittest.TestCase):
             allow_warm_baseline=True,
             user_base_offset=60_000_000,
         )
+        if not expect_before_pass:
+            return bg
         self.assertEqual(bg["verdict"], "PASS", bg)
 
         (step_dir / "after-db.tsv").write_text(
             _legacy_db_tsv(
                 manifest["project"],
                 all_orders,
-                consume=total if after_consume is None else after_consume,
-                lm_total=total,
-                lm_pending=after_lm_pending,
-                lm_sent=after_lm_sent,
+                consume_rows=after_consume_rows,
+                local_msg_rows=after_local_msg_rows,
                 include_lm_breakdown=include_after_lm_breakdown,
             ),
             encoding="utf-8",
@@ -251,7 +361,9 @@ class LegacyMain86dbf35eReconcileTests(unittest.TestCase):
             json.dumps(
                 _legacy_mq_json(
                     total if after_delay_msgs is None else after_delay_msgs,
+                    delay_ready=after_delay_ready,
                     create_unacked=after_create_unacked,
+                    drop_field=after_mq_drop_field,
                 )
             ),
             encoding="utf-8",
@@ -274,7 +386,7 @@ class LegacyMain86dbf35eReconcileTests(unittest.TestCase):
                 "rtt_us": 500,
             }
 
-        def mk_row(t_us: int, db_cnt: int, mq_r: int, mq_u: int, delay_m: int) -> dict:
+        def mk_row(t_us: int, db_cnt: int, mq_r: int, mq_u: int, delay_m: int, delay_r: int | None = None) -> dict:
             db_s, db_e = t_us, t_us + 2000
             mq_s, mq_e = t_us + 5000, t_us + 7000
             return {
@@ -294,7 +406,7 @@ class LegacyMain86dbf35eReconcileTests(unittest.TestCase):
                 "mq_ready": mq_r,
                 "mq_unacked": mq_u,
                 "mq_messages": mq_r + mq_u,
-                "delay_queue_ready": delay_m,
+                "delay_queue_ready": delay_m if delay_r is None else delay_r,
                 "delay_queue_unacked": 0,
                 "delay_queue_messages": delay_m,
                 "ts_epoch_ms": host0 + db_e // 1000,
@@ -306,7 +418,7 @@ class LegacyMain86dbf35eReconcileTests(unittest.TestCase):
             mk_row(1_000_000, 36, 0, 0, 36),
             mk_row(1_850_000, 56, 0, 0, 56),
         ]
-        drain_rows = [mk_row(2_300_000, 56, 0, 0, 56)]
+        drain_rows = [mk_row(2_300_000, 56, 0, 0, 56, delay_r=drain_delay_ready)]
         (step_dir / "inject_samples.jsonl").write_text(
             "\n".join(json.dumps(r) for r in inject_rows) + "\n", encoding="utf-8"
         )
@@ -342,18 +454,60 @@ class LegacyMain86dbf35eReconcileTests(unittest.TestCase):
             self.assertEqual(res["reconcile_profile"], gate.RECONCILE_PROFILE_LEGACY_86DBF35E)
             self.assertFalse(res["reconciliation"]["all_six_queues_settled"])
             self.assertTrue(res["reconciliation"]["non_delay_five_queues_settled"])
-            self.assertTrue(res["reconciliation"]["delay_queue_1to1_match"])
+            self.assertTrue(res["reconciliation"]["delay_queue_count_match"])
+            self.assertNotIn("delay_queue_1to1_match", res["reconciliation"])
+            self.assertIn("does_not_prove_message_body_identity", res["reconciliation"]["delay_queue_count_only_note"])
             self.assertTrue(res["reconciliation"]["consume_log_1to1_match"])
             self.assertTrue(res["reconciliation"]["local_message_sent_1to1_match"])
+            self.assertEqual(res["backlog"]["delay_queue_scheduled_ready"], 56)
             self.assertEqual(res["backlog"]["delay_queue_scheduled_messages"], 56)
-            self.assertIn("five_non_delay_queues", res["backlog"]["drain_basis"])
+            self.assertIn("sampling_upper_bound_only", res["backlog"]["order_chain_drain_note"])
 
-    def test_legacy_fails_closed_on_pending_outbox_delay_purge_or_consume_gap(self) -> None:
+    def test_legacy_fails_closed_on_mounted_artifact_mismatch(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            run_dir, manifest = self._prep_legacy_dir(td)
+            bg = self._build_legacy_step(
+                run_dir,
+                manifest,
+                env_overrides={"mounted_jar_sha256": "0" * 64},
+                expect_before_pass=False,
+            )
+            self.assertEqual(bg["verdict"], "FAIL_BEFORE_GATE", bg)
+            self.assertTrue(any("mounted_jar_sha256" in r for r in bg["reasons"]), bg["reasons"])
+
+    def test_legacy_fails_closed_on_same_count_wrong_identity_or_fields(self) -> None:
+        all_ids = [str(9000 + i) for i in range(16)] + [str(10_000 + i) for i in range(40)]
+        good_c = [(oid, gate.LEGACY_CONSUME_BIZ_TYPE) for oid in all_ids]
+        good_lm = [
+            (oid, gate.LEGACY_LOCAL_MSG_BIZ_TYPE, 1, gate.LEGACY_DELAY_EXCHANGE, gate.LEGACY_DELAY_ROUTING_KEY, oid)
+            for oid in all_ids
+        ]
+
+        bad_c_id = list(good_c)
+        bad_c_id[-1] = ("999999", gate.LEGACY_CONSUME_BIZ_TYPE)
+
+        bad_c_type = list(good_c)
+        bad_c_type[-1] = (all_ids[-1], "WRONG_BIZ_TYPE")
+
+        bad_lm_id = list(good_lm)
+        bad_lm_id[-1] = ("999999", gate.LEGACY_LOCAL_MSG_BIZ_TYPE, 1, gate.LEGACY_DELAY_EXCHANGE, gate.LEGACY_DELAY_ROUTING_KEY, "999999")
+
+        bad_lm_route = list(good_lm)
+        bad_lm_route[-1] = (all_ids[-1], gate.LEGACY_LOCAL_MSG_BIZ_TYPE, 1, gate.LEGACY_DELAY_EXCHANGE, "wrong.routing.key", all_ids[-1])
+
+        bad_lm_payload = list(good_lm)
+        bad_lm_payload[-1] = (all_ids[-1], gate.LEGACY_LOCAL_MSG_BIZ_TYPE, 1, gate.LEGACY_DELAY_EXCHANGE, gate.LEGACY_DELAY_ROUTING_KEY, "wrong-payload")
+
+        bad_lm_pending = list(good_lm)
+        bad_lm_pending[-1] = (all_ids[-1], gate.LEGACY_LOCAL_MSG_BIZ_TYPE, 0, gate.LEGACY_DELAY_EXCHANGE, gate.LEGACY_DELAY_ROUTING_KEY, all_ids[-1])
+
         cases = [
-            ("pending_outbox", {"after_lm_pending": 1, "after_lm_sent": 55}),
-            ("delay_queue_purged", {"after_delay_msgs": 0}),
-            ("consume_log_short", {"after_consume": 55}),
-            ("non_delay_unacked", {"after_create_unacked": 1}),
+            ("same_count_wrong_consume_msg_id", {"after_consume_rows": bad_c_id}),
+            ("same_count_wrong_consume_biz_type", {"after_consume_rows": bad_c_type}),
+            ("same_count_wrong_local_msg_biz_id", {"after_local_msg_rows": bad_lm_id}),
+            ("same_count_wrong_local_msg_routing_key", {"after_local_msg_rows": bad_lm_route}),
+            ("same_count_wrong_local_msg_payload", {"after_local_msg_rows": bad_lm_payload}),
+            ("same_count_pending_outbox_status0", {"after_local_msg_rows": bad_lm_pending}),
             ("missing_lm_breakdown", {"include_after_lm_breakdown": False}),
         ]
         for label, kwargs in cases:
@@ -361,6 +515,21 @@ class LegacyMain86dbf35eReconcileTests(unittest.TestCase):
                 run_dir, manifest = self._prep_legacy_dir(td, name=f"run_{label}")
                 res = self._build_legacy_step(run_dir, manifest, **kwargs)
                 self.assertEqual(res["verdict"], "FAIL_CONSISTENCY", (label, res))
+
+    def test_legacy_fails_closed_on_missing_mq_fields_or_delay_ready_mismatch(self) -> None:
+        cases = [
+            ("missing_delay_ready_field", {"after_mq_drop_field": (gate.DELAY_QUEUE, "messages_ready")}, "FAIL_CONSISTENCY"),
+            ("missing_create_unacked_field", {"after_mq_drop_field": ("order.create.queue", "messages_unacknowledged")}, "FAIL_CONSISTENCY"),
+            ("delay_ready_mismatch_messages", {"after_delay_msgs": 56, "after_delay_ready": 55}, "FAIL_CONSISTENCY"),
+            ("delay_queue_purged", {"after_delay_msgs": 0, "after_delay_ready": 0}, "FAIL_CONSISTENCY"),
+            ("non_delay_unacked", {"after_create_unacked": 1}, "FAIL_CONSISTENCY"),
+            ("drain_sample_delay_ready_short", {"drain_delay_ready": 55}, "INCONCLUSIVE_MISSING_EVIDENCE"),
+        ]
+        for label, kwargs, expected_verdict in cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as td:
+                run_dir, manifest = self._prep_legacy_dir(td, name=f"run_{label}")
+                res = self._build_legacy_step(run_dir, manifest, **kwargs)
+                self.assertEqual(res["verdict"], expected_verdict, (label, res))
 
     def test_summarize_refuses_mixing_p0_and_legacy_profiles(self) -> None:
         with self.assertRaises(ValueError):
