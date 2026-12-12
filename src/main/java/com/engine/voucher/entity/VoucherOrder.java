@@ -21,4 +21,6 @@ public class VoucherOrder {
     private LocalDateTime createTime;
     private LocalDateTime useTime;
     private LocalDateTime refundTime;
+    // 冲突/换桶批处理路径的事务内唯一尝试归属凭据；正常无冲突快路径与历史订单保持 null。
+    private Long claimToken;
 }

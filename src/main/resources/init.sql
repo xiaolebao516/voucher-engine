@@ -34,6 +34,7 @@ CREATE TABLE `tb_voucher_order` (
   `create_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '抢券时间',
   `use_time` DATETIME NULL COMMENT '核销时间',
   `refund_time` DATETIME NULL COMMENT '过期退还时间',
+  `claim_token` BIGINT NULL DEFAULT NULL COMMENT '冲突/换桶路径事务内唯一归属凭据；正常批处理快路径保持NULL',
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_user_voucher` (`user_id`, `voucher_id`),
   KEY `idx_status_create_time` (`status`, `create_time`, `id`, `voucher_id`, `user_id`, `stock_bucket_id`)

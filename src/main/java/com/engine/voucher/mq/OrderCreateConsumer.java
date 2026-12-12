@@ -1,5 +1,6 @@
 package com.engine.voucher.mq;
 
+import cn.hutool.core.util.IdUtil;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.engine.voucher.config.LuaScripts;
@@ -33,6 +34,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 
@@ -173,7 +175,7 @@ public class OrderCreateConsumer {
         try {
             return executeFastBatchTx(voucherId, bucketCount, group);
         } catch (BatchConflictException conflict) {
-            // 批次内包含重复消息或重复下单：先区分 preExistingIds，再精确扣库存
+            // 批次内包含重复消息或重复下单：基于事务内唯一 claim_token 精准归属库存扣减
             return executeConflictAwareBatchTx(voucherId, bucketCount, group);
         } catch (StockBucketService.StockExhaustedException exhausted) {
             if (bucketCount == 0) {
@@ -207,45 +209,31 @@ public class OrderCreateConsumer {
         LocalDateTime now = LocalDateTime.now();
         try {
             return transactionTemplate.execute(status -> {
-                List<Long> allIds = group.stream().map(ParsedOrder::orderId).toList();
-                Set<Long> preExistingIds = new HashSet<>(voucherOrderMapper.selectExistingIds(allIds));
-
-                List<ParsedOrder> candidates = new ArrayList<>(group.size());
+                List<VoucherOrder> orders = new ArrayList<>(group.size());
                 for (ParsedOrder item : group) {
-                    if (preExistingIds.contains(item.orderId())) {
-                        log.warn("检测到重复消费消息，直接幂等跳过，orderId={}", item.orderId());
-                    } else {
-                        candidates.add(item);
-                    }
-                }
-                if (candidates.isEmpty()) {
-                    return new BatchOutcome(0, List.of());
-                }
-
-                List<VoucherOrder> orders = new ArrayList<>(candidates.size());
-                for (ParsedOrder item : candidates) {
                     Integer bucketId = bucketCount == 0 ? null : Math.floorMod(item.userId(), bucketCount);
                     orders.add(buildOrder(item, bucketId, now));
                 }
-                voucherOrderMapper.insertIgnoreBatch(orders);
 
-                List<Long> candidateIds = candidates.stream().map(ParsedOrder::orderId).toList();
-                Set<Long> insertedIds = new HashSet<>(voucherOrderMapper.selectExistingIds(candidateIds));
+                long claimToken = IdUtil.getSnowflakeNextId();
+                int inserted = voucherOrderMapper.insertIgnoreBatchWithClaimToken(orders, claimToken);
 
                 Map<Integer, Integer> bucketDeltas = new HashMap<>();
-                List<ParsedOrder> duplicateOrders = new ArrayList<>();
-                for (int i = 0; i < candidates.size(); i++) {
-                    ParsedOrder item = candidates.get(i);
-                    if (insertedIds.contains(item.orderId())) {
-                        bucketDeltas.merge(orders.get(i).getStockBucketId(), 1, Integer::sum);
-                    } else {
-                        duplicateOrders.add(item);
+                List<ParsedOrder> duplicateOrders;
+                if (inserted == orders.size()) {
+                    for (VoucherOrder order : orders) {
+                        bucketDeltas.merge(order.getStockBucketId(), 1, Integer::sum);
                     }
+                    duplicateOrders = List.of();
+                } else {
+                    duplicateOrders = reconcileClaimedAndUnclaimed(
+                            group, inserted, claimToken, bucketDeltas);
                 }
+
                 if (!bucketDeltas.isEmpty()) {
                     stockBucketService.deductByDeltas(voucherId, bucketDeltas);
                 }
-                return new BatchOutcome(insertedIds.size(), duplicateOrders);
+                return new BatchOutcome(inserted, duplicateOrders);
             });
         } catch (StockBucketService.StockExhaustedException exhausted) {
             if (bucketCount == 0) {
@@ -275,11 +263,17 @@ public class OrderCreateConsumer {
                 throw new StockBucketService.StockExhaustedException();
             }
 
-            List<Long> allIds = group.stream().map(ParsedOrder::orderId).toList();
-            Set<Long> preExistingIds = new HashSet<>(voucherOrderMapper.selectExistingIds(allIds));
+            // 以当前读（FOR SHARE）过滤已落库的合法重投消息，保证 RR/RC 下一致且校验业务身份
+            List<Long> sortedAllIds = group.stream().map(ParsedOrder::orderId).sorted().toList();
+            Map<Long, VoucherOrder> preExistingById = indexOrdersById(
+                    voucherOrderMapper.selectExistingOrdersForShare(sortedAllIds));
             List<ParsedOrder> candidates = new ArrayList<>(group.size());
             for (ParsedOrder item : group) {
-                if (!preExistingIds.contains(item.orderId())) {
+                VoucherOrder existing = preExistingById.get(item.orderId());
+                if (existing != null) {
+                    verifyOrderBusinessIdentity(item, existing);
+                    log.warn("检测到重复消费消息，直接幂等跳过，orderId={}", item.orderId());
+                } else {
                     candidates.add(item);
                 }
             }
@@ -301,31 +295,102 @@ public class OrderCreateConsumer {
                 orders.add(buildOrder(item, assigned, now));
             }
 
-            int inserted = voucherOrderMapper.insertIgnoreBatch(orders);
+            long claimToken = IdUtil.getSnowflakeNextId();
+            int inserted = voucherOrderMapper.insertIgnoreBatchWithClaimToken(orders, claimToken);
             Map<Integer, Integer> actualDeltas = new TreeMap<>();
-            List<ParsedOrder> duplicateOrders = new ArrayList<>();
+            List<ParsedOrder> duplicateOrders;
             if (inserted == orders.size()) {
                 for (VoucherOrder order : orders) {
                     actualDeltas.merge(order.getStockBucketId(), 1, Integer::sum);
                 }
+                duplicateOrders = List.of();
             } else {
-                List<Long> candidateIds = candidates.stream().map(ParsedOrder::orderId).toList();
-                Set<Long> insertedIds = new HashSet<>(voucherOrderMapper.selectExistingIds(candidateIds));
-                for (int i = 0; i < candidates.size(); i++) {
-                    ParsedOrder item = candidates.get(i);
-                    if (insertedIds.contains(item.orderId())) {
-                        actualDeltas.merge(orders.get(i).getStockBucketId(), 1, Integer::sum);
-                    } else {
-                        duplicateOrders.add(item);
-                    }
-                }
+                duplicateOrders = reconcileClaimedAndUnclaimed(
+                        candidates, inserted, claimToken, actualDeltas);
             }
 
             if (!actualDeltas.isEmpty()) {
                 stockBucketService.deductByDeltas(voucherId, actualDeltas);
             }
-            return new BatchOutcome(orders.size() - duplicateOrders.size(), duplicateOrders);
+            return new BatchOutcome(inserted, duplicateOrders);
         });
+    }
+
+    /**
+     * 归属对账与未认领行分类：
+     * 1. 仅按本事务唯一 claimToken 回查实际新写入的订单行，并以持久化行的实际 stock_bucket_id 汇总扣减量；
+     * 2. 对未被本事务认领的候选订单，以当前读（FOR SHARE）按主键回查，在 RR/RC 两种隔离级别下均可可靠区分
+     *    「同 orderId 合法重投（校验 userId/voucherId 业务身份一致，不比较首选桶与实际桶）」与
+     *    「uk_user_voucher 业务重复下单（加入 duplicateOrders 供提交后补偿 Redis）」。
+     */
+    private List<ParsedOrder> reconcileClaimedAndUnclaimed(
+            List<ParsedOrder> candidates,
+            int inserted,
+            long claimToken,
+            Map<Integer, Integer> bucketDeltas) {
+        Set<Long> claimedIds = new HashSet<>(Math.max(inserted * 2, 16));
+        if (inserted > 0) {
+            List<Long> candidateIds = candidates.stream().map(ParsedOrder::orderId).toList();
+            List<VoucherOrder> claimedOrders = voucherOrderMapper.selectClaimedOrders(candidateIds, claimToken);
+            if (claimedOrders.size() != inserted) {
+                throw new IllegalStateException("订单归属回查数量与插入行数不一致: inserted="
+                        + inserted + ", claimed=" + claimedOrders.size() + ", claimToken=" + claimToken);
+            }
+            for (VoucherOrder claimed : claimedOrders) {
+                claimedIds.add(claimed.getId());
+                bucketDeltas.merge(claimed.getStockBucketId(), 1, Integer::sum);
+            }
+        }
+
+        List<ParsedOrder> unclaimed = new ArrayList<>();
+        for (ParsedOrder item : candidates) {
+            if (!claimedIds.contains(item.orderId())) {
+                unclaimed.add(item);
+            }
+        }
+        if (unclaimed.isEmpty()) {
+            return List.of();
+        }
+
+        List<Long> sortedUnclaimedIds = unclaimed.stream().map(ParsedOrder::orderId).sorted().toList();
+        Map<Long, VoucherOrder> existingById = indexOrdersById(
+                voucherOrderMapper.selectExistingOrdersForShare(sortedUnclaimedIds));
+
+        List<ParsedOrder> duplicateOrders = new ArrayList<>();
+        for (ParsedOrder item : unclaimed) {
+            VoucherOrder existing = existingById.get(item.orderId());
+            if (existing != null) {
+                verifyOrderBusinessIdentity(item, existing);
+                log.warn("检测到重复消费消息，直接幂等跳过，orderId={}", item.orderId());
+            } else {
+                duplicateOrders.add(item);
+            }
+        }
+        return duplicateOrders;
+    }
+
+    private static Map<Long, VoucherOrder> indexOrdersById(List<VoucherOrder> orders) {
+        if (orders == null || orders.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, VoucherOrder> byId = new HashMap<>(orders.size() * 2);
+        for (VoucherOrder order : orders) {
+            byId.put(order.getId(), order);
+        }
+        return byId;
+    }
+
+    /**
+     * 校验同 orderId 已存在订单的业务身份（orderId / userId / voucherId）。
+     * 注意：stock_bucket_id 是实际库存分配结果，正常换桶会合法变更桶号，不得作为身份冲突判定依据。
+     */
+    private static void verifyOrderBusinessIdentity(ParsedOrder item, VoucherOrder existing) {
+        if (!Objects.equals(item.userId(), existing.getUserId())
+                || !Objects.equals(item.voucherId(), existing.getVoucherId())) {
+            throw new IllegalStateException("同 orderId 已存在订单与消息业务身份不一致: orderId=" + item.orderId()
+                    + ", msgUserId=" + item.userId() + ", dbUserId=" + existing.getUserId()
+                    + ", msgVoucherId=" + item.voucherId() + ", dbVoucherId=" + existing.getVoucherId());
+        }
     }
 
     private Integer allocateBucket(TreeMap<Integer, Integer> remainingByBucket, int preferred) {
@@ -363,7 +428,9 @@ public class OrderCreateConsumer {
         MDC.put(TraceConstant.TRACE_ID_KEY, item.traceId());
         try {
             SingleOutcome outcome = stockBucketService.execute(item.voucherId(), item.userId(), (bucketId, status) -> {
-                if (voucherOrderMapper.selectById(item.orderId()) != null) {
+                VoucherOrder existing = voucherOrderMapper.selectById(item.orderId());
+                if (existing != null) {
+                    verifyOrderBusinessIdentity(item, existing);
                     return SingleOutcome.DUPLICATE_MSG;
                 }
                 VoucherOrder order = buildOrder(item, bucketId, LocalDateTime.now());
