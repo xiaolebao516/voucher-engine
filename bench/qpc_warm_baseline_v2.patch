@@ -1,0 +1,1399 @@
+diff --git a/bench/openloop_capacity_gate.py b/bench/openloop_capacity_gate.py
+--- a/bench/openloop_capacity_gate.py
++++ b/bench/openloop_capacity_gate.py
+@@ -71,6 +71,8 @@
+ INITIAL_STOCK = 1_000_000
+ BUCKET_COUNT = 16
+ STOCK_PER_BUCKET = INITIAL_STOCK // BUCKET_COUNT
++DEFAULT_USER_BASE_OFFSET = qpc.DEFAULT_USER_BASE_OFFSET
++WORKER_UID_STRIDE = qpc.WORKER_UID_STRIDE
+ 
+ DEFAULT_LADDER_QPS = (2000, 4000, 5000, 6000, 7000, 8000, 10000, 12000)
+ MAX_LADDER_QPS = 12000
+@@ -1231,7 +1233,127 @@
+ 
+ # ------------------------- Gates -------------------------
+ 
+-def run_before_gate(step_dir: Path, manifest_path: Path) -> dict[str, Any]:
++def _validate_warm_baseline(
++    db: dict[str, Any],
++    rd: dict[str, Any],
++    mq: dict[str, Any],
++    *,
++    user_base_offset: int | None = None,
++    expected_per_worker_slots: int | None = None,
++    procs: int = 4,
++) -> tuple[dict[str, Any], list[str]]:
++    """Strictly verify that a non-zero (or zero) warm baseline is conserved, residue-free, and UID-disjoint."""
++    reasons: list[str] = []
++    if len(db["buckets"]) != BUCKET_COUNT or any(
++        b not in db["buckets"] or not (0 <= db["buckets"][b] <= STOCK_PER_BUCKET)
++        for b in range(BUCKET_COUNT)
++    ):
++        reasons.append("warm-baseline before-db buckets missing or out of [0, 62500]")
++
++    order_map: dict[str, tuple[int, int, int, int]] = {}
++    orders_per_bucket = {b: 0 for b in range(BUCKET_COUNT)}
++    seen_uv: set[tuple[int, int]] = set()
++    dup_oids = 0
++    dup_uv = 0
++    bad_orders = 0
++    for o in db["orders"]:
++        oid = o["id"]
++        if oid in order_map:
++            dup_oids += 1
++        uv = (o["user_id"], o["voucher_id"])
++        if uv in seen_uv:
++            dup_uv += 1
++        seen_uv.add(uv)
++        b = o["stock_bucket_id"]
++        if o["voucher_id"] != 1 or b is None or b not in orders_per_bucket:
++            bad_orders += 1
++        else:
++            orders_per_bucket[b] += 1
++            order_map[oid] = (o["user_id"], o["voucher_id"], b, o["status"])
++
++    if dup_oids:
++        reasons.append(f"warm-baseline duplicate order_id in before-db: {dup_oids}")
++    if dup_uv:
++        reasons.append(f"warm-baseline duplicate (user_id, voucher_id) in before-db: {dup_uv}")
++    if bad_orders:
++        reasons.append(f"warm-baseline invalid voucher_id/bucket in before-db: {bad_orders}")
++
++    for b in range(BUCKET_COUNT):
++        rem = db["buckets"].get(b)
++        if rem is not None and rem + orders_per_bucket[b] != STOCK_PER_BUCKET:
++            reasons.append(
++                f"warm-baseline bucket {b} conservation broken: stock={rem} + orders={orders_per_bucket[b]} != {STOCK_PER_BUCKET}"
++            )
++            break
++
++    baseline_orders = len(db["orders"])
++    bucket_sum = sum(db["buckets"].values())
++    if bucket_sum + baseline_orders != INITIAL_STOCK:
++        reasons.append(
++            f"warm-baseline total conservation broken: buckets={bucket_sum} + orders={baseline_orders} != {INITIAL_STOCK}"
++        )
++    if db["pending"] != 0 or db["consume"] != 0:
++        reasons.append(f"warm-baseline before-db residue: pending={db['pending']}, consume={db['consume']}")
++
++    if rd["stock"] != bucket_sum:
++        reasons.append(f"warm-baseline before-redis stock={rd['stock']} != db_bucket_sum={bucket_sum}")
++    order_users = {v[0] for v in order_map.values()}
++    if rd["users"] != order_users:
++        reasons.append(
++            f"warm-baseline before-redis users ({len(rd['users'])}) != before-db order users ({len(order_users)})"
++        )
++    if rd["refund"] != 0:
++        reasons.append(f"warm-baseline before-redis refund={rd['refund']} != 0")
++    if not mq["settled"]:
++        reasons.append(f"warm-baseline before-mq not empty: ready={mq['ready_sum']}, unacked={mq['unacked_sum']}")
++
++    if user_base_offset is not None:
++        if type(user_base_offset) is not int or not 1 <= user_base_offset < WORKER_UID_STRIDE:
++            reasons.append(f"invalid user_base_offset={user_base_offset!r}")
++        elif baseline_orders > 0:
++            if user_base_offset == DEFAULT_USER_BASE_OFFSET:
++                reasons.append(
++                    f"warm-baseline with {baseline_orders} orders requires disjoint user_base_offset != {DEFAULT_USER_BASE_OFFSET}"
++                )
++            elif expected_per_worker_slots is not None:
++                if user_base_offset + expected_per_worker_slots > WORKER_UID_STRIDE:
++                    reasons.append("user_base_offset + per-worker slots exceeds worker UID stride")
++                else:
++                    overlaps = 0
++                    for p in range(procs):
++                        lo = user_base_offset + p * WORKER_UID_STRIDE
++                        hi = lo + expected_per_worker_slots - 1
++                        overlaps += sum(1 for uid in order_users if lo <= uid <= hi)
++                    if overlaps:
++                        reasons.append(f"warm-baseline user_id overlaps formal step span: {overlaps}")
++                needed = expected_per_worker_slots * procs
++                if bucket_sum < needed:
++                    reasons.append(f"warm-baseline remaining stock={bucket_sum} < planned_slots={needed}")
++            else:
++                for p in range(procs):
++                    if (user_base_offset + p * WORKER_UID_STRIDE) in order_users:
++                        reasons.append("warm-baseline user_id collides with formal step user_base_offset")
++                        break
++
++    info = {
++        "baseline_orders": baseline_orders,
++        "order_map": order_map,
++        "orders_per_bucket": orders_per_bucket,
++        "order_users": order_users,
++        "bucket_sum": bucket_sum,
++    }
++    return info, reasons
++
++
++def run_before_gate(
++    step_dir: Path,
++    manifest_path: Path,
++    *,
++    allow_warm_baseline: bool = False,
++    user_base_offset: int = DEFAULT_USER_BASE_OFFSET,
++    expected_per_worker_slots: int | None = None,
++    procs: int = 4,
++) -> dict[str, Any]:
+     """Verify environment.json and raw before-{db,redis,mq,metrics} snapshots."""
+     reasons: list[str] = []
+     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+@@ -1276,24 +1398,36 @@
+     db = parse_db_tsv((step_dir / "before-db.tsv").read_text(encoding="utf-8"))
+     if db["markers"] != [manifest["project"]]:
+         reasons.append(f"before-db marker mismatch: {db['markers']}")
+-    if len(db["buckets"]) != BUCKET_COUNT or any(db["buckets"].get(i) != STOCK_PER_BUCKET for i in range(BUCKET_COUNT)):
+-        reasons.append("before-db buckets do not equal 16x62500")
+-    if db["orders"]:
+-        reasons.append(f"before-db already has {len(db['orders'])} orders")
+-    if db["pending"] != 0 or db["consume"] != 0:
+-        reasons.append(f"before-db residue: pending={db['pending']}, consume={db['consume']}")
+ 
+     rd = parse_redis_tsv((step_dir / "before-redis.tsv").read_text(encoding="utf-8"))
+-    if rd["stock"] != INITIAL_STOCK:
+-        reasons.append(f"before-redis stock={rd['stock']} != {INITIAL_STOCK}")
+     if rd["aof"] != "yes" or rd["maxmemory"] != 268435456 or rd["policy"] != "noeviction":
+         reasons.append(f"before-redis config mismatch: aof={rd['aof']}, maxmemory={rd['maxmemory']}, policy={rd['policy']}")
+-    if rd["refund"] != 0 or rd["users"]:
+-        reasons.append(f"before-redis residue: refund={rd['refund']}, users={len(rd['users'])}")
+ 
+     mq = parse_mq_json(json.loads((step_dir / "before-mq.json").read_text(encoding="utf-8")))
+-    if not mq["settled"]:
+-        reasons.append(f"before-mq not empty: ready={mq['ready_sum']}, unacked={mq['unacked_sum']}")
++
++    if allow_warm_baseline:
++        _, warm_reasons = _validate_warm_baseline(
++            db,
++            rd,
++            mq,
++            user_base_offset=user_base_offset,
++            expected_per_worker_slots=expected_per_worker_slots,
++            procs=procs,
++        )
++        reasons.extend(warm_reasons)
++    else:
++        if len(db["buckets"]) != BUCKET_COUNT or any(db["buckets"].get(i) != STOCK_PER_BUCKET for i in range(BUCKET_COUNT)):
++            reasons.append("before-db buckets do not equal 16x62500")
++        if db["orders"]:
++            reasons.append(f"before-db already has {len(db['orders'])} orders")
++        if db["pending"] != 0 or db["consume"] != 0:
++            reasons.append(f"before-db residue: pending={db['pending']}, consume={db['consume']}")
++        if rd["stock"] != INITIAL_STOCK:
++            reasons.append(f"before-redis stock={rd['stock']} != {INITIAL_STOCK}")
++        if rd["refund"] != 0 or rd["users"]:
++            reasons.append(f"before-redis residue: refund={rd['refund']}, users={len(rd['users'])}")
++        if not mq["settled"]:
++            reasons.append(f"before-mq not empty: ready={mq['ready_sum']}, unacked={mq['unacked_sum']}")
+ 
+     met = parse_metrics_tsv((step_dir / "before-metrics.tsv").read_text(encoding="utf-8"))
+     if met["instruments"].get("transaction") != "YES":
+@@ -1315,12 +1449,18 @@
+             "config_fingerprint": manifest["config_fingerprint"],
+             "arm": manifest["arm"],
+             "jar_sha256": manifest["jar_sha256"],
++            "warm_baseline": allow_warm_baseline,
++            "baseline_orders": len(db["orders"]),
++            "user_base_offset": user_base_offset,
+         }
+         (step_dir / "before.ok").write_text(json.dumps(gate_rec, indent=2) + "\n", encoding="utf-8")
+     return {
+         "verdict": verdict,
+         "project": manifest["project"],
+         "config_fingerprint": manifest["config_fingerprint"],
++        "warm_baseline": allow_warm_baseline,
++        "baseline_orders": len(db["orders"]),
++        "user_base_offset": user_base_offset,
+         "reasons": reasons,
+     }
+ 
+@@ -1471,7 +1611,9 @@
+     return "UNATTRIBUTED_INSUFFICIENT_TELEMETRY"
+ 
+ 
+-def _check_timeline(timing: dict, client: dict, samples: list, drains: list, persisted: int) -> str | None:
++def _check_timeline(
++    timing: dict, client: dict, samples: list, drains: list, persisted: int, *, baseline_orders: int = 0
++) -> str | None:
+     """Replay causal read bounds and the first complete post-tail confirmation."""
+     start = client["window_start_epoch_ms"]
+     end_us = (client["window_end_epoch_ms"] - start) * 1000
+@@ -1524,7 +1666,8 @@
+ 
+     if not check_stamp(anchor) or anchor["wall_ms"] - anchor["t_us"] / 1000 != start:
+         return "invalid controller/worker clock alignment"
+-    last_orders = 0
++    last_orders = baseline_orders
++    total_persisted = baseline_orders + persisted
+     if not drains:
+         return "missing post-tail drain samples"
+     for phase, rows in (("inject", samples), ("drain", drains)):
+@@ -1533,7 +1676,7 @@
+                 return "missing window close or worker tail confirmation"
+         for i, row in enumerate(rows):
+             if (not all(_is_nonneg_int(row.get(k)) for k in ("db_orders", "mq_ready", "mq_unacked", "mq_messages"))
+-                    or not last_orders <= row["db_orders"] <= persisted):
++                    or not last_orders <= row["db_orders"] <= total_persisted):
+                 return f"{phase}[{i}] invalid DB/MQ counts"
+             last_orders = row["db_orders"]
+             for service in ("db", "mq"):
+@@ -1559,11 +1702,11 @@
+                     or row.get("t_sec") != row["db_stamp"]["t_us"] / 1e6):
+                 return f"{phase}[{i}] inconsistent DB clock labels"
+             if phase == "drain":
+-                settled = _settled(row, client["accepted_total"])
++                settled = _settled(row, baseline_orders + client["accepted_total"])
+                 if settled != (i == len(rows) - 1):
+                     return "missing or inconsistent first drain confirmation"
+-    if (timing.get("settled") is not True or last_orders != persisted
+-            or timing.get("persisted_at_drain_end") != last_orders
++    if (timing.get("settled") is not True or last_orders != total_persisted
++            or timing.get("persisted_at_drain_end") != persisted
+             or timing.get("drain_end_epoch_ms") != drains[-1]["mq_stamp"]["wall_ms"]
+             or timing["drain_sec"] != (previous_us - end_us) / 1e6):
+         return "drain timing does not match first complete DB/MQ confirmation"
+@@ -1577,7 +1720,7 @@
+ 
+ 
+ def _parse_inject_samples(samples: list[dict], inject_sec: float, fleet_window_series: list[dict],
+-                          accepted_ns: list[int] | None = None) -> tuple[dict, list[str]]:
++                          accepted_ns: list[int] | None = None, *, baseline_orders: int = 0) -> tuple[dict, list[str]]:
+     """Use the parent stamp after each read as a conservative upper bound."""
+     end_us = round(inject_sec * 1e6)
+     mq_samples = [s for s in samples if 0 <= s["mq_stamp"]["t_us"] < end_us]
+@@ -1590,7 +1733,9 @@
+         if (len(times) < minimum or times[0] > tolerance or times[-1] < inject_sec - tolerance
+                 or any(not 0 < b - a <= 3.5 for a, b in zip(times, times[1:]))):
+             return {}, [f"insufficient in-window {label} coverage or non-monotonic stamps"]
+-    db_orders = [s["db_orders"] for s in samples]
++    if any(s["db_orders"] < baseline_orders for s in samples):
++        return {}, [f"inject_samples db_orders dropped below baseline_orders={baseline_orders}"]
++    db_orders = [s["db_orders"] - baseline_orders for s in samples]
+     mq_readies = [s["mq_ready"] for s in mq_samples]
+     mq_unackeds = [s["mq_unacked"] for s in mq_samples]
+     backlogs = [a + b for a, b in zip(mq_readies, mq_unackeds)]
+@@ -1656,20 +1801,25 @@
+     }, []
+ 
+ 
+-def _check_before_ok_file(before_ok_path: Path, manifest: dict[str, Any]) -> str | None:
++def _read_before_ok_file(before_ok_path: Path, manifest: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None]:
+     if not before_ok_path.is_file():
+-        return "missing before.ok gate"
++        return None, "missing before.ok gate"
+     try:
+         rec = json.loads(before_ok_path.read_text(encoding="utf-8"))
+     except json.JSONDecodeError:
+-        return "before.ok is not valid JSON gate record"
++        return None, "before.ok is not valid JSON gate record"
+     if (
+         rec.get("verdict") != "PASS"
+         or rec.get("project") != manifest["project"]
+         or rec.get("config_fingerprint") != manifest["config_fingerprint"]
+     ):
+-        return "before.ok project/config_fingerprint mismatch"
+-    return None
++        return None, "before.ok project/config_fingerprint mismatch"
++    return rec, None
++
++
++def _check_before_ok_file(before_ok_path: Path, manifest: dict[str, Any]) -> str | None:
++    _, err = _read_before_ok_file(before_ok_path, manifest)
++    return err
+ 
+ 
+ def verify_step_from_raw(step_dir: Path, manifest_path: Path, calib_verdict_path: Path) -> dict[str, Any]:
+@@ -1689,7 +1839,7 @@
+             missing_reasons.append("calibration config_fingerprint does not match manifest.json")
+ 
+     # 2. Hard prerequisite: before.ok matching project + config_fingerprint
+-    before_err = _check_before_ok_file(step_dir / "before.ok", manifest)
++    before_ok_rec, before_err = _read_before_ok_file(step_dir / "before.ok", manifest)
+     if before_err:
+         missing_reasons.append(before_err)
+ 
+@@ -1757,12 +1907,86 @@
+                 f"calibration target_qps={calib.get('target_qps')} < step target_qps={client['target_qps']}"
+             )
+ 
+-    # Parse raw DB/Redis/MQ/metrics early so inject_samples can validate against final persisted_orders
++    # Parse raw DB/Redis/MQ/metrics early so inject_samples can validate against formal-step delta persisted_orders
+     before_db = parse_db_tsv((step_dir / "before-db.tsv").read_text(encoding="utf-8"))
++    before_redis = parse_redis_tsv((step_dir / "before-redis.tsv").read_text(encoding="utf-8"))
++    before_mq = parse_mq_json(json.loads((step_dir / "before-mq.json").read_text(encoding="utf-8")))
+     after_db = parse_db_tsv((step_dir / "after-db.tsv").read_text(encoding="utf-8"))
+     after_redis = parse_redis_tsv((step_dir / "after-redis.tsv").read_text(encoding="utf-8"))
+     after_mq = parse_mq_json(json.loads((step_dir / "after-mq.json").read_text(encoding="utf-8")))
+-    persisted_orders = len(after_db["orders"])
++
++    warm_baseline = bool((before_ok_rec or {}).get("warm_baseline", False))
++    baseline_orders = len(before_db["orders"])
++    baseline_info: dict[str, Any] = {
++        "baseline_orders": 0,
++        "order_map": {},
++        "orders_per_bucket": {b: 0 for b in range(BUCKET_COUNT)},
++        "order_users": set(),
++        "bucket_sum": sum(before_db["buckets"].values()),
++    }
++    baseline_consistency_errors: list[str] = []
++    if baseline_orders > 0 and not warm_baseline:
++        missing_reasons.append(
++            f"before-db.tsv has {baseline_orders} baseline orders without warm_baseline=True in before.ok"
++        )
++    if before_ok_rec is not None and "baseline_orders" in before_ok_rec:
++        if before_ok_rec["baseline_orders"] != baseline_orders:
++            missing_reasons.append(
++                f"before.ok baseline_orders={before_ok_rec['baseline_orders']} != before-db orders={baseline_orders}"
++            )
++    if (
++        before_ok_rec is not None
++        and "user_base_offset" in before_ok_rec
++        and not client["missing_fields"]
++        and "user_base_offset" in client
++        and before_ok_rec["user_base_offset"] != client["user_base_offset"]
++    ):
++        missing_reasons.append(
++            f"before.ok user_base_offset={before_ok_rec['user_base_offset']} != client user_base_offset={client['user_base_offset']}"
++        )
++    if warm_baseline or baseline_orders > 0:
++        baseline_info, warm_errs = _validate_warm_baseline(
++            before_db,
++            before_redis,
++            before_mq,
++            user_base_offset=(before_ok_rec or {}).get("user_base_offset"),
++        )
++        baseline_consistency_errors.extend(warm_errs)
++        if before_db["markers"] != [manifest["project"]]:
++            baseline_consistency_errors.append(f"before-db marker mismatch: {before_db['markers']}")
++    if baseline_consistency_errors:
++        out = {
++            "verdict": "FAIL_CONSISTENCY",
++            "should_stop_ladder": True,
++            "bottleneck_clue": "BASELINE_CONTAMINATED",
++            "bottleneck_note": "diagnostic_clue_only_not_causal_proof",
++            "threshold_policy": "candidate_experimental_criteria_not_owner_approved_sla",
++            "baseline": {
++                "warm_baseline": warm_baseline,
++                "baseline_orders": baseline_orders,
++                "user_base_offset": (before_ok_rec or {}).get("user_base_offset", DEFAULT_USER_BASE_OFFSET),
++            },
++            "reasons": baseline_consistency_errors,
++        }
++        (step_dir / "step_verdict.json").write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
++        return out
++    if len(after_db["orders"]) < baseline_orders:
++        out = {
++            "verdict": "FAIL_CONSISTENCY",
++            "should_stop_ladder": True,
++            "bottleneck_clue": "BASELINE_MUTATED",
++            "bottleneck_note": "diagnostic_clue_only_not_causal_proof",
++            "threshold_policy": "candidate_experimental_criteria_not_owner_approved_sla",
++            "baseline": {
++                "warm_baseline": warm_baseline,
++                "baseline_orders": baseline_orders,
++                "user_base_offset": (before_ok_rec or {}).get("user_base_offset", DEFAULT_USER_BASE_OFFSET),
++            },
++            "reasons": [f"after-db orders ({len(after_db['orders'])}) < before-db baseline_orders ({baseline_orders})"],
++        }
++        (step_dir / "step_verdict.json").write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
++        return out
++    persisted_orders = len(after_db["orders"]) - baseline_orders
+ 
+     # Parse timing.json and enforce window alignment with client
+     timing = json.loads((step_dir / "timing.json").read_text(encoding="utf-8"))
+@@ -1799,14 +2023,20 @@
+                 [json.loads(s) for s in (step_dir / name).read_text(encoding="utf-8").splitlines() if s.strip()]
+                 for name in ("inject_samples.jsonl", "drain_samples.jsonl")
+             ]
+-            issue = _check_timeline(timing, client, samples, drains, persisted_orders)
++            issue = _check_timeline(
++                timing, client, samples, drains, persisted_orders, baseline_orders=baseline_orders
++            )
+             if issue:
+                 missing_reasons.append(issue)
+         except (ValueError, TypeError, AttributeError, KeyError) as exc:
+             missing_reasons.append(f"invalid raw timeline: {exc}")
+     if not missing_reasons:
+         telemetry, sample_missing = _parse_inject_samples(
+-            samples, client["inject_window_sec"], client["fleet_window_series"], client.get("accepted_ns")
++            samples,
++            client["inject_window_sec"],
++            client["fleet_window_series"],
++            client.get("accepted_ns"),
++            baseline_orders=baseline_orders,
+         )
+         missing_reasons.extend(sample_missing)
+         if not sample_missing and int(timing["orders_at_inject_end"]) != telemetry["orders_at_inject_end"]:
+@@ -1875,41 +2105,69 @@
+     if after_db["markers"] != [manifest["project"]]:
+         consistency_reasons.append(f"after-db marker mismatch: {after_db['markers']}")
+ 
++    before_order_map: dict[str, tuple[int, int, int, int]] = baseline_info["order_map"]
++    before_order_users: set[int] = baseline_info["order_users"]
+     db_orders = after_db["orders"]
++    after_order_tuples: dict[str, tuple[int, int, int, int]] = {}
+     db_order_map: dict[str, int] = {}
++    delta_order_map: dict[str, int] = {}
+     seen_user_voucher: set[tuple[int, int]] = set()
++    dup_order_ids = 0
+     dup_user_voucher = 0
+     bad_bucket_orders = 0
+-    orders_per_bucket = {b: 0 for b in range(BUCKET_COUNT)}
++    delta_orders_per_bucket = {b: 0 for b in range(BUCKET_COUNT)}
+ 
+     for o in db_orders:
+-        db_order_map[o["id"]] = o["user_id"]
++        oid = o["id"]
++        if oid in db_order_map:
++            dup_order_ids += 1
++        db_order_map[oid] = o["user_id"]
+         uv = (o["user_id"], o["voucher_id"])
+         if uv in seen_user_voucher:
+             dup_user_voucher += 1
+         seen_user_voucher.add(uv)
+         b = o["stock_bucket_id"]
+-        if o["voucher_id"] != 1 or b is None or b not in orders_per_bucket:
++        if o["voucher_id"] != 1 or b is None or b not in delta_orders_per_bucket:
+             bad_bucket_orders += 1
+         else:
+-            orders_per_bucket[b] += 1
++            after_order_tuples[oid] = (o["user_id"], o["voucher_id"], b, o["status"])
++            if oid not in before_order_map:
++                delta_order_map[oid] = o["user_id"]
++                delta_orders_per_bucket[b] += 1
+ 
++    if dup_order_ids:
++        consistency_reasons.append(f"duplicate order_id in after-db: {dup_order_ids}")
+     if dup_user_voucher:
+         consistency_reasons.append(f"duplicate (user_id, voucher_id) in DB: {dup_user_voucher}")
+     if bad_bucket_orders:
+         consistency_reasons.append(f"orders with invalid voucher_id or stock_bucket_id: {bad_bucket_orders}")
+-    if set(confirmed_pairs.keys()) != set(db_order_map.keys()):
+-        missing_in_db = len(set(confirmed_pairs.keys()) - set(db_order_map.keys()))
+-        extra_in_db = len(set(db_order_map.keys()) - set(confirmed_pairs.keys()))
++
++    # Warm baseline immutability + strict disjointness from formal step orders/users
++    if before_order_map:
++        mutated_or_deleted = sum(
++            1 for oid, tup in before_order_map.items() if after_order_tuples.get(oid) != tup
++        )
++        if mutated_or_deleted:
++            consistency_reasons.append(f"warm baseline orders mutated or deleted in after-db: {mutated_or_deleted}")
++        overlap_oids = set(before_order_map.keys()) & set(confirmed_pairs.keys())
++        if overlap_oids:
++            consistency_reasons.append(f"confirmed order_ids overlap warm baseline: {len(overlap_oids)}")
++        overlap_uids = before_order_users & set(confirmed_pairs.values())
++        if overlap_uids:
++            consistency_reasons.append(f"confirmed user_ids overlap warm baseline: {len(overlap_uids)}")
++
++    if set(confirmed_pairs.keys()) != set(delta_order_map.keys()):
++        missing_in_db = len(set(confirmed_pairs.keys()) - set(delta_order_map.keys()))
++        extra_in_db = len(set(delta_order_map.keys()) - set(confirmed_pairs.keys()))
+         consistency_reasons.append(
+-            f"confirmed_order_ids != db_order_ids (missing_in_db={missing_in_db}, extra_in_db={extra_in_db})"
++            f"confirmed_order_ids != db_delta_order_ids (missing_in_db={missing_in_db}, extra_in_db={extra_in_db})"
+         )
+     else:
+-        user_mismatches = sum(1 for oid, uid in confirmed_pairs.items() if db_order_map.get(oid) != uid)
++        user_mismatches = sum(1 for oid, uid in confirmed_pairs.items() if delta_order_map.get(oid) != uid)
+         if user_mismatches:
+             consistency_reasons.append(f"order_id->user_id mismatches between client and DB: {user_mismatches}")
+ 
+-    # Per-bucket exact conservation
++    # Per-bucket exact delta conservation (and globally conserved since before-db is conserved)
+     bucket_mismatches: list[str] = []
+     neg_buckets = 0
+     for b in range(BUCKET_COUNT):
+@@ -1920,21 +2178,27 @@
+             continue
+         if after_s < 0:
+             neg_buckets += 1
+-        if before_s != after_s + orders_per_bucket[b]:
++        if before_s != after_s + delta_orders_per_bucket[b]:
+             bucket_mismatches.append(
+-                f"bucket {b}: before={before_s} != after={after_s}+orders={orders_per_bucket[b]}"
++                f"bucket {b}: before={before_s} != after={after_s}+delta_orders={delta_orders_per_bucket[b]}"
+             )
+     if neg_buckets:
+         consistency_reasons.append(f"negative_buckets={neg_buckets}")
+     if bucket_mismatches:
+         consistency_reasons.append("per_bucket_conservation_failed: " + "; ".join(bucket_mismatches[:5]))
+ 
+-    expected_stock = INITIAL_STOCK - persisted_orders
++    expected_stock = INITIAL_STOCK - (baseline_orders + persisted_orders)
+     after_bucket_sum = sum(after_db["buckets"].values())
+     if after_bucket_sum != expected_stock:
+         consistency_reasons.append(f"db_bucket_stock_sum={after_bucket_sum} != expected={expected_stock}")
+     if after_redis["stock"] != expected_stock:
+         consistency_reasons.append(f"redis_stock={after_redis['stock']} != expected={expected_stock}")
++    if before_redis["users"] and not before_redis["users"].issubset(after_redis["users"]):
++        consistency_reasons.append("warm baseline redis_users missing in after-redis")
++    if after_redis["users"] - before_redis["users"] != set(delta_order_map.values()):
++        consistency_reasons.append(
++            f"redis_users_delta ({len(after_redis['users'] - before_redis['users'])}) != db_delta_users ({len(set(delta_order_map.values()))})"
++        )
+     if after_redis["users"] != set(db_order_map.values()):
+         consistency_reasons.append(
+             f"redis_users ({len(after_redis['users'])}) != db_order_users ({len(set(db_order_map.values()))})"
+@@ -2151,6 +2415,13 @@
+             "client_cpu_pct_max": client["client_cpu_pct_max"],
+             "client_event_loop_p99_ms_max": client["client_event_loop_p99_ms_max"],
+         },
++        "baseline": {
++            "warm_baseline": warm_baseline,
++            "baseline_orders": baseline_orders,
++            "user_base_offset": client.get(
++                "user_base_offset", (before_ok_rec or {}).get("user_base_offset", DEFAULT_USER_BASE_OFFSET)
++            ),
++        },
+         "reconciliation": {
+             "confirmed_ids_exact_match": True if not consistency_reasons else False,
+             "per_bucket_conservation": True if not bucket_mismatches and not neg_buckets else False,
+@@ -2323,6 +2594,9 @@
+     sleeper: Callable[[float], None] | None = None,
+     mono_clock: Callable[[], float] | None = None,
+     windows_qpc: bool = False,
++    allow_warm_baseline: bool = False,
++    user_base_offset: int = DEFAULT_USER_BASE_OFFSET,
++    quiescence_wait_sec: float = 5.0,
+ ) -> dict[str, Any]:
+     """Execute one normal-tier open-loop step with real-time shared window sampling and fail-closed gates."""
+     runner = cmd_runner or _default_cmd_runner
+@@ -2340,7 +2614,7 @@
+     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+     calib = json.loads(calib_verdict_path.read_text(encoding="utf-8"))
+     if windows_qpc:
+-        qpc.require_config("seckill", rate, duration_sec, procs, lanes)
++        qpc.require_config("seckill", rate, duration_sec, procs, lanes, user_base_offset=user_base_offset)
+         if not _matching_qpc_calibration(
+             calib, calib_verdict_path, manifest_path, expected_procs=procs, expected_lanes=lanes
+         ):
+@@ -2358,28 +2632,102 @@
+     dc = ["docker", "compose", "-f", "compose.json", "-p", project]
+     step_dir.mkdir(parents=True, exist_ok=False)
+ 
+-    # 1. Capture before snapshots & live environment.json
+-    before_db_txt = _run_checked(dc + ["--profile", "audit", "run", "--rm", "--no-deps", "db-audit"], run_dir, runner)
+-    before_redis_txt = _run_checked(dc + ["--profile", "audit", "run", "--rm", "--no-deps", "redis-audit"], run_dir, runner)
+-    before_mq_txt = _run_checked(dc + ["--profile", "audit", "run", "--rm", "--no-deps", "mq-audit"], run_dir, runner)
+-    before_met_txt = _run_checked(dc + ["--profile", "audit", "run", "--rm", "--no-deps", "metrics-audit"], run_dir, runner)
+-
+-    (step_dir / "before-db.tsv").write_text(before_db_txt, encoding="utf-8")
+-    (step_dir / "before-redis.tsv").write_text(before_redis_txt, encoding="utf-8")
+-    (step_dir / "before-mq.json").write_text(before_mq_txt, encoding="utf-8")
+-    (step_dir / "before-metrics.tsv").write_text(before_met_txt, encoding="utf-8")
++    # 1. Capture before snapshots & live environment.json (double-snapshot quiescence check in warm-baseline mode)
++    def _capture_before_snapshots() -> tuple[str, str, str, str]:
++        db_t = _run_checked(dc + ["--profile", "audit", "run", "--rm", "--no-deps", "db-audit"], run_dir, runner)
++        rd_t = _run_checked(dc + ["--profile", "audit", "run", "--rm", "--no-deps", "redis-audit"], run_dir, runner)
++        mq_t = _run_checked(dc + ["--profile", "audit", "run", "--rm", "--no-deps", "mq-audit"], run_dir, runner)
++        mt_t = _run_checked(dc + ["--profile", "audit", "run", "--rm", "--no-deps", "metrics-audit"], run_dir, runner)
++        return db_t, rd_t, mq_t, mt_t
++
++    mono_fn = mono_clock or time.perf_counter
++    before_db_txt, before_redis_txt, before_mq_txt, before_met_txt = _capture_before_snapshots()
++    if allow_warm_baseline:
++        snap1_epoch_ms = round(now_fn() * 1000)
++        snap1_mono = mono_fn()
++        (step_dir / "before-quiesce1-db.tsv").write_text(before_db_txt, encoding="utf-8")
++        (step_dir / "before-quiesce1-redis.tsv").write_text(before_redis_txt, encoding="utf-8")
++        (step_dir / "before-quiesce1-mq.json").write_text(before_mq_txt, encoding="utf-8")
++        (step_dir / "before-quiesce1-metrics.tsv").write_text(before_met_txt, encoding="utf-8")
++        db1 = parse_db_tsv(before_db_txt)
++        rd1 = parse_redis_tsv(before_redis_txt)
++        mq1 = parse_mq_json(json.loads(before_mq_txt))
++        if quiescence_wait_sec > 0:
++            sleep_fn(quiescence_wait_sec)
++        before_db_txt, before_redis_txt, before_mq_txt, before_met_txt = _capture_before_snapshots()
++        snap2_epoch_ms = round(now_fn() * 1000)
++        snap2_mono = mono_fn()
++        db2 = parse_db_tsv(before_db_txt)
++        rd2 = parse_redis_tsv(before_redis_txt)
++        mq2 = parse_mq_json(json.loads(before_mq_txt))
++        quiescent = (
++            db1["orders"] == db2["orders"]
++            and db1["buckets"] == db2["buckets"]
++            and db1["pending"] == db2["pending"]
++            and db1["consume"] == db2["consume"]
++            and rd1["stock"] == rd2["stock"]
++            and rd1["users"] == rd2["users"]
++            and rd1["refund"] == rd2["refund"]
++            and mq1["settled"]
++            and mq2["settled"]
++        )
++        (step_dir / "before-db.tsv").write_text(before_db_txt, encoding="utf-8")
++        (step_dir / "before-redis.tsv").write_text(before_redis_txt, encoding="utf-8")
++        (step_dir / "before-mq.json").write_text(before_mq_txt, encoding="utf-8")
++        (step_dir / "before-metrics.tsv").write_text(before_met_txt, encoding="utf-8")
++        quiesce_rec = {
++            "quiescence_wait_sec": quiescence_wait_sec,
++            "snap1_epoch_ms": snap1_epoch_ms,
++            "snap2_epoch_ms": snap2_epoch_ms,
++            "elapsed_mono_sec": round(snap2_mono - snap1_mono, 4),
++            "quiescent": quiescent,
++            "snap1_sha256": {
++                "db": sha256_file(step_dir / "before-quiesce1-db.tsv"),
++                "redis": sha256_file(step_dir / "before-quiesce1-redis.tsv"),
++                "mq": sha256_file(step_dir / "before-quiesce1-mq.json"),
++            },
++            "snap2_sha256": {
++                "db": sha256_file(step_dir / "before-db.tsv"),
++                "redis": sha256_file(step_dir / "before-redis.tsv"),
++                "mq": sha256_file(step_dir / "before-mq.json"),
++            },
++        }
++        (step_dir / "before-quiesce.json").write_text(json.dumps(quiesce_rec, indent=2) + "\n", encoding="utf-8")
++        if not quiescent:
++            return {
++                "verdict": "FAIL_BEFORE_GATE",
++                "project": manifest["project"],
++                "config_fingerprint": manifest["config_fingerprint"],
++                "warm_baseline": True,
++                "baseline_orders": len(db2["orders"]),
++                "user_base_offset": user_base_offset,
++                "reasons": ["warm baseline not quiescent across double-snapshot window"],
++            }
++    else:
++        (step_dir / "before-db.tsv").write_text(before_db_txt, encoding="utf-8")
++        (step_dir / "before-redis.tsv").write_text(before_redis_txt, encoding="utf-8")
++        (step_dir / "before-mq.json").write_text(before_mq_txt, encoding="utf-8")
++        (step_dir / "before-metrics.tsv").write_text(before_met_txt, encoding="utf-8")
+ 
+     env_obj = _collect_live_environment(run_dir, manifest, before_met_txt, runner)
+     (step_dir / "environment.json").write_text(json.dumps(env_obj, indent=2) + "\n", encoding="utf-8")
+ 
+     # 2. Enforce before-gate BEFORE starting loadgen
+-    bg = run_before_gate(step_dir, manifest_path)
++    planned_per_worker = (rate // procs) * duration_sec if procs > 0 else None
++    bg = run_before_gate(
++        step_dir,
++        manifest_path,
++        allow_warm_baseline=allow_warm_baseline,
++        user_base_offset=user_base_offset,
++        expected_per_worker_slots=planned_per_worker,
++        procs=procs,
++    )
+     if bg["verdict"] != "PASS":
+         return bg
++    baseline_orders = int(bg["baseline_orders"])
+ 
+     # Python 3.11 on Windows can expose 15.625ms ticks via monotonic().
+-    # perf_counter uses the monotonic high-resolution performance counter.
+-    mono_fn = mono_clock or time.perf_counter
++    # perf_counter uses the monotonic high-resolution performance counter (bound above).
+ 
+     # 3. Start persistent db-stream & mq-stream containers ONCE before window_start (zero per-tick container spawn)
+     db_stream_cmd = dc + ["--profile", "audit", "run", "--rm", "-T", "--no-deps", "-i", "db-stream"]
+@@ -2488,6 +2836,7 @@
+             f"--duration-sec={duration_sec}",
+             f"--procs={procs}",
+             f"--lanes={lanes}",
++            f"--user-base-offset={user_base_offset}",
+             f"--out-dir={step_container_out}",
+             "--manifest=/work/manifest.json",
+             f"--before-ok={step_container_out}/before.ok",
+@@ -2497,6 +2846,7 @@
+             session = qpc.Session(
+                 loadgen_cmd, run_dir, step_dir, "seckill", manifest["config_fingerprint"],
+                 rate=rate, duration=duration_sec, procs=procs, lanes=lanes,
++                user_base_offset=user_base_offset,
+             )
+             mono_start_s = session.origin / 1e9
+             anchor = session.anchor
+@@ -2549,12 +2899,13 @@
+         if len(client_reports) != procs:
+             raise RuntimeError("incomplete worker reports")
+         accepted_target = sum(r["accepted_total"] for r in client_reports)
++        accepted_target_total = baseline_orders + accepted_target
+         drain_samples = []
+         deadline = mono_start_s + duration_sec + max_drain_wait_sec
+         while True:
+             row = _sample_db_and_mq()
+             drain_samples.append(row)
+-            settled = _settled(row, accepted_target)
++            settled = _settled(row, accepted_target_total)
+             if settled or mono_fn() + 0.25 > deadline:
+                 break
+             sleep_fn(0.25)
+@@ -2600,8 +2951,9 @@
+         "drain_end_epoch_ms": confirmation["wall_ms"] if settled else None,
+         "drain_sec": (confirmation["t_us"] - end_us) / 1e6 if settled else None,
+         "verify_wait_sec": (verified["t_us"] - end_us) / 1e6,
+-        "orders_at_inject_end": in_window[-1]["db_orders"] if in_window else None,
+-        "persisted_at_drain_end": drain_samples[-1]["db_orders"],
++        "baseline_orders": baseline_orders,
++        "orders_at_inject_end": (in_window[-1]["db_orders"] - baseline_orders) if in_window else None,
++        "persisted_at_drain_end": drain_samples[-1]["db_orders"] - baseline_orders,
+         "settled": settled,
+     }
+     (step_dir / "timing.json").write_text(json.dumps(timing_obj, indent=2) + "\n", encoding="utf-8")
+@@ -2712,10 +3064,18 @@
+     p_rs.add_argument("--calib", required=True)
+     p_rs.add_argument("--max-drain-wait-sec", type=float, default=60.0)
+     p_rs.add_argument("--start-lead-ms", type=int, default=2500)
++    p_rs.add_argument("--allow-warm-baseline", action="store_true",
++                      help="Allow a conserved, quiescent warm baseline with disjoint --user-base-offset")
++    p_rs.add_argument("--user-base-offset", type=int, default=DEFAULT_USER_BASE_OFFSET,
++                      help="Base userId offset per worker (default 50000000; set e.g. 60000000 for warm formal step)")
++    p_rs.add_argument("--quiescence-wait-sec", type=float, default=5.0,
++                      help="Wait seconds between double read-only snapshots in warm-baseline mode")
+ 
+     p_bg = sub.add_parser("before-gate", help="Verify environment.json and raw before-* snapshots")
+     p_bg.add_argument("step_dir")
+     p_bg.add_argument("--manifest", required=True)
++    p_bg.add_argument("--allow-warm-baseline", action="store_true")
++    p_bg.add_argument("--user-base-offset", type=int, default=DEFAULT_USER_BASE_OFFSET)
+ 
+     p_cg = sub.add_parser("calib-gate", help="Verify raw null_server calibration outputs bound to manifest")
+     p_cg.add_argument("calib_dir")
+@@ -2788,12 +3148,20 @@
+             calib_verdict_path=Path(args.calib).resolve(),
+             max_drain_wait_sec=args.max_drain_wait_sec,
+             start_lead_ms=args.start_lead_ms,
++            allow_warm_baseline=args.allow_warm_baseline,
++            user_base_offset=args.user_base_offset,
++            quiescence_wait_sec=args.quiescence_wait_sec,
+         )
+         print(json.dumps(res, indent=2))
+         return 0 if res["verdict"] in ("SAFE", "VALID_ABOVE_CANDIDATE_SLA") else 1
+ 
+     if args.cmd == "before-gate":
+-        res = run_before_gate(Path(args.step_dir), Path(args.manifest))
++        res = run_before_gate(
++            Path(args.step_dir),
++            Path(args.manifest),
++            allow_warm_baseline=args.allow_warm_baseline,
++            user_base_offset=args.user_base_offset,
++        )
+         print(json.dumps(res, indent=2))
+         return 0 if res["verdict"] == "PASS" else 1
+ 
+diff --git a/bench/openloop_client.js b/bench/openloop_client.js
+--- a/bench/openloop_client.js
++++ b/bench/openloop_client.js
+@@ -227,6 +227,9 @@
+   if (!Number.isInteger(lanes) || lanes <= 0) throw new Error('lanes must be positive integer');
+   if (!Number.isFinite(durationSec) || durationSec <= 0) throw new Error('durationSec must be positive');
+   if (!Number.isFinite(rate) || rate <= 0) throw new Error('rate must be positive');
++  if (!Number.isSafeInteger(userBaseOffset) || userBaseOffset <= 0 || userBaseOffset >= 1_000_000_000) {
++    throw new Error('userBaseOffset must be an integer in [1, 999999999]');
++  }
+ 
+   // Disjoint 1e9-wide userId range per process (divisible by 16 for uniform buckets)
+   const userBase = userBaseOffset + procId * 1_000_000_000;
+@@ -596,6 +599,7 @@
+     target_host: host,
+     target_port: port,
+     proc_id: procId,
++    user_base_offset: userBaseOffset,
+     lanes,
+     target_qps: rate,
+     duration_sec: durationSec,
+@@ -696,6 +700,7 @@
+   }
+   return {
+     schema_version: 'windows-qpc-v1', proc_id: procId, mode, lanes,
++    user_base_offset: opts.userBaseOffset ?? 50_000_000,
+     target_host: host, target_port: port, guest_pairs: pairs,
+     accepted_total: confirmed.length, max_in_flight: peak,
+     client_cpu_pct: (used.user + used.system) / 1e4 / Math.min(elapsed, durationSec),
+@@ -739,6 +744,12 @@
+   const rate = parseFloat(argVal(argv, '--rate', '0'));
+   const procs = parseInt(argVal(argv, '--procs', '1'), 10);
+   const procId = parseInt(process.env.LOAD_PROC_ID || argVal(argv, '--proc-id', '0'), 10);
++  const userBaseOffsetRaw = argVal(argv, '--user-base-offset', '50000000');
++  if (!/^\d+$/.test(userBaseOffsetRaw)) throw new Error('userBaseOffset must be positive integer');
++  const userBaseOffset = Number(userBaseOffsetRaw);
++  if (!Number.isSafeInteger(userBaseOffset) || userBaseOffset <= 0 || userBaseOffset >= 1_000_000_000) {
++    throw new Error('userBaseOffset must be an integer in [1, 999999999]');
++  }
+   const outDir = argVal(argv, '--out-dir', '');
+   const outJson = argVal(argv, '--out-json', '');
+   const idsOut = argVal(argv, '--ids-out', '');
+@@ -769,6 +780,10 @@
+       calibVerdictPath,
+       rate,
+     });
++    const beforeGateRec = JSON.parse(fs.readFileSync(beforeOkPath, 'utf8'));
++    if (beforeGateRec.user_base_offset !== undefined && beforeGateRec.user_base_offset !== userBaseOffset) {
++      throw Error(`before.ok user_base_offset=${beforeGateRec.user_base_offset} != requested ${userBaseOffset}`);
++    }
+     const calibration = JSON.parse(fs.readFileSync(calibVerdictPath, 'utf8'));
+     if (qpc !== (calibration.clock_basis === 'windows-qpc-v1')) throw Error('clock basis mismatch');
+     if (qpc && (calibration.procs !== procs || calibration.lanes !== lanes)) {
+@@ -802,6 +817,7 @@
+         `--rate=${perRate}`,
+         `--procs=1`,
+         `--proc-id=${idx}`,
++        `--user-base-offset=${userBaseOffset}`,
+         `--worker-child=1`,
+         `--start-epoch-ms=${commonStartEpochMs}`,
+         `--start-mono-ns=${commonStartNs}`,
+@@ -848,6 +864,7 @@
+     durationSec,
+     rate,
+     procId,
++    userBaseOffset,
+     startEpochMs: commonStartEpochMs,
+     startMonoNs: commonStartNs ? BigInt(commonStartNs) : null,
+     idsOut: effectiveIdsOut,
+diff --git a/bench/openloop_qpc.py b/bench/openloop_qpc.py
+--- a/bench/openloop_qpc.py
++++ b/bench/openloop_qpc.py
+@@ -20,39 +20,48 @@
+ MIN_LANES = 128
+ MAX_LANES = 2048
+ FIXED_PROCS = 4
++DEFAULT_USER_BASE_OFFSET = 50_000_000
++WORKER_UID_STRIDE = 1_000_000_000
+ 
+ 
+-def _validate_params(rate, duration, procs, lanes, *, min_lanes=MIN_LANES):
++def _validate_params(rate, duration, procs, lanes, *, min_lanes=MIN_LANES,
++                     user_base_offset=DEFAULT_USER_BASE_OFFSET):
+     if (type(procs) is not int or procs != FIXED_PROCS
+             or type(rate) is not int or rate <= 0 or rate % procs != 0
+             or type(duration) is not int or duration <= 0
+-            or type(lanes) is not int or not min_lanes <= lanes <= MAX_LANES):
++            or type(lanes) is not int or not min_lanes <= lanes <= MAX_LANES
++            or type(user_base_offset) is not int
++            or not 1 <= user_base_offset < WORKER_UID_STRIDE
++            or user_base_offset + (rate // procs) * duration > WORKER_UID_STRIDE):
+         raise ValueError(
+             f"QPC requires procs={FIXED_PROCS}, positive integer rate divisible by {FIXED_PROCS}, "
+-            f"positive integer duration_sec, and lanes in [{min_lanes}, {MAX_LANES}]"
++            f"positive integer duration_sec, lanes in [{min_lanes}, {MAX_LANES}], "
++            f"and disjoint user_base_offset fitting within {WORKER_UID_STRIDE}"
+         )
+ 
+ 
+-def require_config(mode, rate, duration, procs, lanes):
++def require_config(mode, rate, duration, procs, lanes, *, user_base_offset=DEFAULT_USER_BASE_OFFSET):
+     if sys.platform != "win32" or "QueryPerformanceCounter" not in time.get_clock_info("perf_counter").implementation:
+         raise RuntimeError("Windows QPC required")
+     if mode not in ("null-calib", "seckill"):
+         raise ValueError(f"unsupported QPC mode: {mode!r}")
+-    _validate_params(rate, duration, procs, lanes)
++    _validate_params(rate, duration, procs, lanes, user_base_offset=user_base_offset)
+ 
+ 
+ class Session:
+     """Absolute open-loop schedule. Neither acknowledgements nor audit I/O pace the sender."""
+ 
+-    def __init__(self, command, root, output, mode, fingerprint, *, rate=2000, duration=None, procs=4, lanes=128):
++    def __init__(self, command, root, output, mode, fingerprint, *, rate=2000, duration=None, procs=4, lanes=128,
++                 user_base_offset=DEFAULT_USER_BASE_OFFSET):
+         self.output = output
+         self.mode = mode
+         self.fingerprint = fingerprint
+         self.duration = duration if duration is not None else (15 if mode == "null-calib" else 30)
+-        _validate_params(rate, self.duration, procs, lanes)
++        _validate_params(rate, self.duration, procs, lanes, user_base_offset=user_base_offset)
+         self.rate = rate
+         self.procs = procs
+         self.lanes = lanes
++        self.user_base_offset = user_base_offset
+         self.per_worker_rate = rate // procs
+         self.count = self.per_worker_rate * self.duration
+         self.end_ns = self.duration * SECOND
+@@ -122,6 +131,7 @@
+     def save(self):
+         trace = dict(mode=self.mode, fingerprint=self.fingerprint, anchor=self.anchor,
+                      rate=self.rate, duration_sec=self.duration, procs=self.procs, lanes=self.lanes,
++                     user_base_offset=self.user_base_offset,
+                      controller_cpu_pct=self.cpu_pct,
+                      issued=self.issued, events=[[ns - self.origin, wall, *json.loads(line)]
+                                                  for ns, wall, line in self.events])
+@@ -136,7 +146,8 @@
+     rate = data.get("rate", 2000)
+     procs = data.get("procs", FIXED_PROCS)
+     lanes = data.get("lanes", 128)
+-    _validate_params(rate, duration, procs, lanes, min_lanes=1)
++    user_base_offset = data.get("user_base_offset", DEFAULT_USER_BASE_OFFSET)
++    _validate_params(rate, duration, procs, lanes, min_lanes=1, user_base_offset=user_base_offset)
+     per_worker_rate = rate // procs
+     count = duration * per_worker_rate
+     end = duration * SECOND
+@@ -176,7 +187,7 @@
+         if (type(p) is not int or not 0 <= p < procs or type(i) is not int or not 0 <= i < count
+                 or ns < issued[i][0] or (p, i) in completed):
+             raise ValueError("bad worker, slot, chronology or duplicate completion")
+-        uid = 50_000_000 + p * 1_000_000_000 + i
++        uid = user_base_offset + p * WORKER_UID_STRIDE + i
+         due = (i * SECOND) // per_worker_rate
+         if kind == "w":
+             if value != uid or (p, i) in writes:
+@@ -229,6 +240,7 @@
+         lines = (folder / f"confirmed_p{p}.txt").read_text(encoding="utf-8").splitlines()
+         if (report["schema_version"] != BASIS or report["mode"] != mode or report["proc_id"] != p
+                 or (report["target_host"], report["target_port"]) != target or report["lanes"] != lanes
++                or ("user_base_offset" in report and report["user_base_offset"] != user_base_offset)
+                 or report["accepted_total"] != len(lines) or len(lines) != len(confirmed[p])
+                 or set(lines) != confirmed[p]):
+             raise ValueError("QPC worker or order receipt mismatch")
+@@ -262,6 +274,7 @@
+                 elapsed_with_tail_sec=prev[0] / SECOND, inject_window_sec=duration,
+                 worker_start_skew_ms=(max(starts)-min(starts))/1e6, fleet_window_series=buckets,
+                 procs=procs, lanes=lanes, total_lanes=procs * lanes, max_in_flight=sum(peak),
++                user_base_offset=user_base_offset,
+                 user_overlaps=[], target_qps=rate, planned_slots=count * procs, unissued_slots=0,
+                 written_total=len(writes), written_in_window=totals["written_cum"],
+                 accepted_in_window=totals["accepted_cum"], completed_total=len(completed),
+diff --git a/bench/test_openloop_qpc.py b/bench/test_openloop_qpc.py
+--- a/bench/test_openloop_qpc.py
++++ b/bench/test_openloop_qpc.py
+@@ -199,3 +199,396 @@
+         self.assertEqual(summary["candidate_stable_tier_qps"], 2000)
+         self.assertEqual(summary["stop_verdict"], "SATURATED")
+         self.assertEqual(gate.MAX_LANE_UTILIZATION, 0.85)
++
++
++def _make_db_tsv(project, orders, pending=0, consume=0, bucket_override=None):
++    buckets = {b: gate.STOCK_PER_BUCKET for b in range(gate.BUCKET_COUNT)}
++    for _, _, vid, b in orders:
++        if vid == 1 and b in buckets:
++            buckets[b] -= 1
++    if bucket_override:
++        buckets.update(bucket_override)
++    lines = [f"marker\t{project}"]
++    for b in range(gate.BUCKET_COUNT):
++        lines.append(f"bucket\t{b}\t{buckets[b]}")
++    for oid, uid, vid, b in orders:
++        lines.append(f"order\t{oid}\t{uid}\t{vid}\t{b}\t1")
++    lines.append(f"pending\t{pending}")
++    lines.append(f"consume\t{consume}")
++    return "\n".join(lines) + "\n"
++
++
++def _make_redis_tsv(stock, users, refund=0):
++    lines = [
++        f"stock\t{stock}",
++        "aof\tyes",
++        "maxmemory\t268435456",
++        "policy\tnoeviction",
++        f"refund\t{refund}",
++        "users",
++    ]
++    for u in sorted(users):
++        lines.append(str(u))
++    return "\n".join(lines) + "\n"
++
++
++def _make_mq_json(ready=0, unacked=0):
++    out = {}
++    for q in gate.REQUIRED_QUEUES:
++        is_main = q == "order.create.queue"
++        r = ready if is_main else 0
++        u = unacked if is_main else 0
++        out[q] = {"messages": r + u, "messages_ready": r, "messages_unacknowledged": u, "consumers": 4 if is_main else 0}
++    return json.dumps(out)
++
++
++def _make_metrics_tsv(questions=100, tx=50):
++    return "\n".join([
++        "server\t8.0.46\t1\t+08:00\t+08:00\tREPEATABLE-READ\tREPEATABLE-READ",
++        "instrument\ttransaction\tYES\tYES",
++        "consumer\tglobal_instrumentation\tYES",
++        "consumer\tthread_instrumentation\tYES",
++        "consumer\tevents_transactions_current\tYES",
++        f"questions\t1\t{questions}",
++        f"transactions\t1\t{tx}",
++        "app_session\t42\ttransaction_isolation\tREPEATABLE-READ",
++    ]) + "\n"
++
++
++def _make_env_json(manifest):
++    return {
++        "project": manifest["project"],
++        "business_sha": manifest["business_sha"],
++        "jar_sha256": manifest["jar_sha256"],
++        "config_fingerprint": manifest["config_fingerprint"],
++        "fresh_isolated": True,
++        "single_app": True,
++        "no_published_ports": True,
++        "schema_compatibility_verified": True,
++        "timezone": "Asia/Shanghai",
++        "effective_isolation": "REPEATABLE-READ",
++        "isolation_evidence": "isolated-test",
++        "identity_evidence": "jar-match",
++        "schema_evidence": "rr",
++        "hardware_fingerprint": "test-hw",
++        "image_ids": dict(gate.PINNED_IMAGES),
++    }
++
++
++def _build_warm_qpc_step(root: Path, *, baseline_n=160, formal_rate=200, duration=2,
++                         procs=4, lanes=512, formal_offset=60_000_000):
++    manifest = {
++        "project": "ve-cap-openloop-warm01",
++        "arm": "p0_b250",
++        "business_sha": gate.PINNED_BUSINESS_SHA,
++        "jar_sha256": gate.PINNED_JAR_SHA256,
++        "config_fingerprint": "fp-warm-01",
++        "batch_size": 250,
++        "consumers": 4,
++        "pinned_images": dict(gate.PINNED_IMAGES),
++    }
++    manifest_path = root / "manifest.json"
++    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
++
++    # 1. Matching raw QPC calibration (4x512, rate=200)
++    calib_dir = root / "calib"
++    calib_dir.mkdir()
++    zero = 1_770_000_000_000
++    per_w = formal_rate // procs
++    count = per_w * duration
++    anchor = dict(origin_ns="9000000000", t_us=-250000, wall_ms=zero - 250, qpc_ns=8750000000)
++    calib_trace = dict(anchor=anchor, issued=[], events=[], controller_cpu_pct=2,
++                       mode="null-calib", fingerprint="fp-warm-01",
++                       rate=formal_rate, duration_sec=duration, procs=procs, lanes=lanes)
++    for p in range(procs):
++        rep = dict(schema_version=qpc.BASIS, proc_id=p, mode="null-calib", lanes=lanes,
++                   user_base_offset=50_000_000,
++                   target_host=gate.PINNED_NULL_HOST, target_port=gate.PINNED_NULL_PORT,
++                   accepted_total=count, max_in_flight=4, client_cpu_pct=5, client_event_loop_p99_ms=1.0,
++                   guest_pairs=[[i, i * 1000, zero + i * 1000] for i in range(duration)])
++        (calib_dir / f"client_p{p}.json").write_text(json.dumps(rep), encoding="utf-8")
++        (calib_dir / f"confirmed_p{p}.txt").write_text("".join(
++            f"{p * count + i + 1}\t{50_000_000 + p * 1_000_000_000 + i}\n" for i in range(count)
++        ), encoding="utf-8")
++    for i in range(count):
++        due = (i * qpc.SECOND) // per_w
++        wall = zero + due // 1_000_000
++        calib_trace["issued"].append([due, wall])
++        for p in range(procs):
++            uid = 50_000_000 + p * 1_000_000_000 + i
++            calib_trace["events"].append([due + 200_000, wall, p, i, "w", uid])
++            calib_trace["events"].append([due + 400_000, wall, p, i, "success", [200, str(p * count + i + 1)]])
++    calib_trace["events"].sort()
++    (calib_dir / "qpc.json").write_text(json.dumps(calib_trace), encoding="utf-8")
++    calib_verdict = gate.run_calib_gate(calib_dir, manifest_path)
++    assert calib_verdict["verdict"] == "PASS", calib_verdict
++
++    # 2. Warm baseline (baseline_n orders in 50_000_000 + p*1e9 + i)
++    warm_orders = []
++    for k in range(baseline_n):
++        p = k % procs
++        i = k // procs
++        oid = str(100_000 + k)
++        uid = 50_000_000 + p * 1_000_000_000 + i
++        warm_orders.append((oid, uid, 1, uid % gate.BUCKET_COUNT))
++
++    # 3. Formal step (formal_rate * duration orders in formal_offset + p*1e9 + i)
++    step_dir = root / "step_warm"
++    step_dir.mkdir()
++    formal_orders = []
++    step_trace = dict(anchor=anchor, issued=[], events=[], controller_cpu_pct=3,
++                      mode="seckill", fingerprint="fp-warm-01",
++                      rate=formal_rate, duration_sec=duration, procs=procs, lanes=lanes,
++                      user_base_offset=formal_offset)
++    for p in range(procs):
++        lines = []
++        for i in range(count):
++            oid = str(900_000 + p * count + i)
++            uid = formal_offset + p * 1_000_000_000 + i
++            formal_orders.append((oid, uid, 1, uid % gate.BUCKET_COUNT))
++            lines.append(f"{oid}\t{uid}\n")
++        rep = dict(schema_version=qpc.BASIS, proc_id=p, mode="seckill", lanes=lanes,
++                   user_base_offset=formal_offset,
++                   target_host=gate.PINNED_TARGET_HOST, target_port=gate.PINNED_TARGET_PORT,
++                   accepted_total=count, max_in_flight=8, client_cpu_pct=10, client_event_loop_p99_ms=1.2,
++                   guest_pairs=[[i, i * 1000, zero + i * 1000] for i in range(duration)])
++        (step_dir / f"client_p{p}.json").write_text(json.dumps(rep), encoding="utf-8")
++        (step_dir / f"confirmed_p{p}.txt").write_text("".join(lines), encoding="utf-8")
++        (step_dir / f"uncertain_p{p}.txt").write_text("", encoding="utf-8")
++        (step_dir / f"failed_p{p}.txt").write_text("", encoding="utf-8")
++    for i in range(count):
++        due = (i * qpc.SECOND) // per_w
++        wall = zero + due // 1_000_000
++        step_trace["issued"].append([due, wall])
++        for p in range(procs):
++            oid = str(900_000 + p * count + i)
++            uid = formal_offset + p * 1_000_000_000 + i
++            step_trace["events"].append([due + 200_000, wall, p, i, "w", uid])
++            step_trace["events"].append([due + 500_000, wall, p, i, "success", [200, oid]])
++    step_trace["events"].sort()
++    (step_dir / "qpc.json").write_text(json.dumps(step_trace), encoding="utf-8")
++
++    # Raw snapshots
++    all_orders = warm_orders + formal_orders
++    warm_users = {u for _, u, _, _ in warm_orders}
++    all_users = {u for _, u, _, _ in all_orders}
++    (step_dir / "environment.json").write_text(json.dumps(_make_env_json(manifest)), encoding="utf-8")
++    (step_dir / "before-db.tsv").write_text(_make_db_tsv(manifest["project"], warm_orders), encoding="utf-8")
++    (step_dir / "before-redis.tsv").write_text(
++        _make_redis_tsv(gate.INITIAL_STOCK - len(warm_orders), warm_users), encoding="utf-8"
++    )
++    (step_dir / "before-mq.json").write_text(_make_mq_json(0, 0), encoding="utf-8")
++    (step_dir / "before-metrics.tsv").write_text(_make_metrics_tsv(1000, 100), encoding="utf-8")
++
++    (step_dir / "after-db.tsv").write_text(_make_db_tsv(manifest["project"], all_orders), encoding="utf-8")
++    (step_dir / "after-redis.tsv").write_text(
++        _make_redis_tsv(gate.INITIAL_STOCK - len(all_orders), all_users), encoding="utf-8"
++    )
++    (step_dir / "after-mq.json").write_text(_make_mq_json(0, 0), encoding="utf-8")
++    (step_dir / "after-metrics.tsv").write_text(_make_metrics_tsv(1200, 120), encoding="utf-8")
++
++    def stamp(ms):
++        return dict(wall_ms=zero + ms, t_us=ms * 1000, qpc_ns=9000000000 + ms * 1000000, origin_ns="9000000000")
++
++    def sample(ms, raw_orders):
++        row = dict(db_orders=raw_orders, mq_ready=0, mq_unacked=0, mq_messages=0,
++                   db_stamp=stamp(ms), mq_stamp=stamp(ms + 10), ts_epoch_ms=zero + ms, t_sec=ms / 1000)
++        for svc, when in (("db", ms), ("mq", ms + 10)):
++            for edge, off in (("start", when - 5), ("end", when)):
++                row[f"{svc}_read_{edge}_us"] = off * 1000
++                row[f"{svc}_read_{edge}_epoch_ms"] = zero + off
++        return row
++
++    formal_total = len(formal_orders)
++    inject_end_delta = formal_total - 4
++    inject_rows = [
++        sample(20, baseline_n),
++        sample(1000, baseline_n + formal_total // 2),
++        sample(1950, baseline_n + inject_end_delta),
++    ]
++    drain_rows = [sample(2100, baseline_n + formal_total)]
++    (step_dir / "inject_samples.jsonl").write_text("\n".join(json.dumps(r) for r in inject_rows) + "\n", encoding="utf-8")
++    (step_dir / "drain_samples.jsonl").write_text("\n".join(json.dumps(r) for r in drain_rows) + "\n", encoding="utf-8")
++
++    timing = {
++        "clock_basis": qpc.BASIS,
++        "window_start_epoch_ms": zero,
++        "window_end_epoch_ms": zero + duration * 1000,
++        "inject_sec": float(duration),
++        "anchor": stamp(-250),
++        "joined": stamp(2040),
++        "verified": stamp(2300),
++        "drain_end_epoch_ms": zero + 2110,
++        "drain_sec": 0.11,
++        "verify_wait_sec": 0.3,
++        "baseline_orders": baseline_n,
++        "orders_at_inject_end": inject_end_delta,
++        "persisted_at_drain_end": formal_total,
++        "settled": True,
++    }
++    (step_dir / "timing.json").write_text(json.dumps(timing), encoding="utf-8")
++    return manifest_path, calib_dir / "calib_verdict.json", step_dir, warm_orders, formal_orders
++
++
++class WarmBaselineTests(unittest.TestCase):
++    def test_warm_baseline_excludes_warmup_orders_from_formal_window_and_reconciles_delta(self):
++        with tempfile.TemporaryDirectory() as td:
++            manifest_path, calib_path, step_dir, warm_orders, formal_orders = _build_warm_qpc_step(Path(td))
++            # Default before-gate (without --allow-warm-baseline) MUST reject non-zero baseline
++            bg_default = gate.run_before_gate(step_dir, manifest_path)
++            self.assertEqual(bg_default["verdict"], "FAIL_BEFORE_GATE")
++
++            # Warm-baseline before-gate with default 50_000_000 offset MUST reject (UID reuse risk)
++            bg_same_off = gate.run_before_gate(
++                step_dir, manifest_path, allow_warm_baseline=True, user_base_offset=50_000_000
++            )
++            self.assertEqual(bg_same_off["verdict"], "FAIL_BEFORE_GATE")
++
++            # Warm-baseline before-gate with disjoint 60_000_000 offset PASSES
++            bg_warm = gate.run_before_gate(
++                step_dir, manifest_path, allow_warm_baseline=True, user_base_offset=60_000_000,
++                expected_per_worker_slots=100, procs=4,
++            )
++            self.assertEqual(bg_warm["verdict"], "PASS", bg_warm)
++            self.assertTrue(bg_warm["warm_baseline"])
++            self.assertEqual(bg_warm["baseline_orders"], 160)
++
++            res = gate.verify_step_from_raw(step_dir, manifest_path, calib_path)
++            self.assertEqual(res["verdict"], "SAFE", res)
++            self.assertEqual(res["baseline"], {
++                "warm_baseline": True, "baseline_orders": 160, "user_base_offset": 60_000_000
++            })
++            # Formal window counts MUST strictly exclude the 160 warmup orders
++            self.assertEqual(res["rates"]["persisted_orders"], 400)
++            self.assertEqual(res["rates"]["orders_at_inject_end"], 396)
++            self.assertEqual(res["rates"]["inject_persisted_tps"], 198.0)
++            self.assertEqual(res["backlog"]["accept_minus_persist_max"], 4)
++            # Original thresholds untouched
++            self.assertEqual(gate.MAX_LANE_UTILIZATION, 0.85)
++            self.assertEqual(gate.SAFE_MAX_E2E_P99_MS, 50.0)
++            self.assertEqual(gate.CLIFF_MAX_E2E_P99_MS, 200.0)
++            self.assertEqual(gate.MAX_CLOCK_DRIFT_MS, 500)
++            self.assertEqual(gate.NULL_MIN_SEND_RATE_RATIO, 0.99)
++
++    def test_contaminated_missing_order_or_mutated_warm_baseline_fails_closed(self):
++        # 1. Missing 1 warmup order in before-db (buckets still decremented -> conservation broken)
++        with tempfile.TemporaryDirectory() as td:
++            manifest_path, calib_path, step_dir, warm_orders, _ = _build_warm_qpc_step(Path(td))
++            bg = gate.run_before_gate(
++                step_dir, manifest_path, allow_warm_baseline=True, user_base_offset=60_000_000
++            )
++            self.assertEqual(bg["verdict"], "PASS")
++            # Drop 1 warmup order from before-db.tsv while keeping bucket decremented
++            broken_db = _make_db_tsv(
++                "ve-cap-openloop-warm01", warm_orders[:-1],
++                bucket_override={warm_orders[-1][3]: gate.STOCK_PER_BUCKET - sum(1 for o in warm_orders if o[3] == warm_orders[-1][3])},
++            )
++            (step_dir / "before-db.tsv").write_text(broken_db, encoding="utf-8")
++            self.assertEqual(
++                gate.run_before_gate(step_dir, manifest_path, allow_warm_baseline=True, user_base_offset=60_000_000)["verdict"],
++                "FAIL_BEFORE_GATE",
++            )
++            res = gate.verify_step_from_raw(step_dir, manifest_path, calib_path)
++            self.assertEqual(res["verdict"], "FAIL_CONSISTENCY", res)
++            self.assertTrue(res["should_stop_ladder"])
++
++        # 2. Warmup order status or user_id mutated in after-db.tsv -> FAIL_CONSISTENCY
++        with tempfile.TemporaryDirectory() as td:
++            manifest_path, calib_path, step_dir, warm_orders, formal_orders = _build_warm_qpc_step(Path(td))
++            gate.run_before_gate(step_dir, manifest_path, allow_warm_baseline=True, user_base_offset=60_000_000)
++            # Flip ONLY status (1 -> 2) on first warmup order in after-db.tsv
++            after_txt = (step_dir / "after-db.tsv").read_text(encoding="utf-8")
++            w0 = warm_orders[0]
++            old_line = f"order\t{w0[0]}\t{w0[1]}\t{w0[2]}\t{w0[3]}\t1"
++            new_line = f"order\t{w0[0]}\t{w0[1]}\t{w0[2]}\t{w0[3]}\t2"
++            self.assertIn(old_line, after_txt)
++            (step_dir / "after-db.tsv").write_text(after_txt.replace(old_line, new_line, 1), encoding="utf-8")
++            res = gate.verify_step_from_raw(step_dir, manifest_path, calib_path)
++            self.assertEqual(res["verdict"], "FAIL_CONSISTENCY", res)
++            self.assertTrue(any("mutated or deleted" in r for r in res["reasons"]), res["reasons"])
++
++        # 3. Non-zero before-db without warm_baseline=True in before.ok -> INCONCLUSIVE_MISSING_EVIDENCE
++        with tempfile.TemporaryDirectory() as td:
++            manifest_path, calib_path, step_dir, _, _ = _build_warm_qpc_step(Path(td))
++            (step_dir / "before.ok").write_text(json.dumps({
++                "verdict": "PASS", "project": "ve-cap-openloop-warm01",
++                "config_fingerprint": "fp-warm-01", "warm_baseline": False,
++            }), encoding="utf-8")
++            res = gate.verify_step_from_raw(step_dir, manifest_path, calib_path)
++            self.assertEqual(res["verdict"], "INCONCLUSIVE_MISSING_EVIDENCE", res)
++            self.assertTrue(res["should_stop_ladder"])
++
++        # 4. inject_samples db_orders dropping below baseline_orders -> fails closed
++        with tempfile.TemporaryDirectory() as td:
++            manifest_path, calib_path, step_dir, _, _ = _build_warm_qpc_step(Path(td))
++            gate.run_before_gate(step_dir, manifest_path, allow_warm_baseline=True, user_base_offset=60_000_000)
++            rows = [json.loads(ln) for ln in (step_dir / "inject_samples.jsonl").read_text(encoding="utf-8").splitlines() if ln.strip()]
++            rows[0]["db_orders"] = 159  # below baseline_orders=160
++            (step_dir / "inject_samples.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
++            res = gate.verify_step_from_raw(step_dir, manifest_path, calib_path)
++            self.assertEqual(res["verdict"], "INCONCLUSIVE_MISSING_EVIDENCE", res)
++
++    def test_non_quiescent_warm_baseline_aborts_before_loadgen_in_run_step_local(self):
++        with tempfile.TemporaryDirectory() as td:
++            root = Path(td)
++            manifest = {
++                "project": "ve-cap-openloop-warm02",
++                "arm": "p0_b250",
++                "business_sha": gate.PINNED_BUSINESS_SHA,
++                "jar_sha256": gate.PINNED_JAR_SHA256,
++                "config_fingerprint": "fp-warm-02",
++                "batch_size": 250,
++                "consumers": 4,
++                "pinned_images": dict(gate.PINNED_IMAGES),
++            }
++            (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
++            calib_path = root / "calib_verdict.json"
++            calib_path.write_text(json.dumps({
++                "verdict": "PASS", "config_fingerprint": "fp-warm-02",
++                "target_qps": 2000, "clock_basis": "shared_loadgen_hrtime",
++            }), encoding="utf-8")
++            warm1 = [("100001", 50_000_000, 1, 0)]
++            warm2 = [("100001", 50_000_000, 1, 0), ("100002", 50_000_001, 1, 1)]
++            db_calls = [0]
++
++            class _CP:
++                def __init__(self, stdout):
++                    self.returncode = 0
++                    self.stdout = stdout
++                    self.stderr = ""
++
++            def fake_runner(cmd, cwd):
++                if "db-audit" in cmd:
++                    db_calls[0] += 1
++                    orders = warm1 if db_calls[0] == 1 else warm2
++                    return _CP(_make_db_tsv(manifest["project"], orders))
++                if "redis-audit" in cmd:
++                    orders = warm1 if db_calls[0] == 1 else warm2
++                    return _CP(_make_redis_tsv(gate.INITIAL_STOCK - len(orders), {o[1] for o in orders}))
++                if "mq-audit" in cmd:
++                    return _CP(_make_mq_json(0, 0))
++                if "metrics-audit" in cmd:
++                    return _CP(_make_metrics_tsv(100, 10))
++                raise AssertionError(f"unexpected command after non-quiescent abort: {cmd}")
++
++            res = gate.run_step_local(
++                run_dir=root,
++                step_dir=root / "out" / "step_nonq",
++                rate=2000,
++                duration_sec=30,
++                procs=4,
++                lanes=512,
++                calib_verdict_path=calib_path,
++                cmd_runner=fake_runner,
++                sleeper=lambda _: None,
++                allow_warm_baseline=True,
++                user_base_offset=60_000_000,
++                quiescence_wait_sec=5.0,
++            )
++            self.assertEqual(res["verdict"], "FAIL_BEFORE_GATE", res)
++            self.assertTrue(any("not quiescent" in r for r in res["reasons"]), res["reasons"])
++            self.assertEqual(db_calls[0], 2)
++            self.assertTrue((root / "out" / "step_nonq" / "before-quiesce1-db.tsv").is_file())
++            qrec = json.loads((root / "out" / "step_nonq" / "before-quiesce.json").read_text(encoding="utf-8"))
++            self.assertFalse(qrec["quiescent"])
++            self.assertNotEqual(qrec["snap1_sha256"]["db"], qrec["snap2_sha256"]["db"])
+diff --git a/bench/test_openloop_client.js b/bench/test_openloop_client.js
+--- a/bench/test_openloop_client.js
++++ b/bench/test_openloop_client.js
+@@ -425,9 +425,45 @@
+   }
+ }
+ 
++async function testQpcDisjointUserBaseOffset() {
++  const srv = createNullServer();
++  await new Promise(resolve => srv.listen(0, '127.0.0.1', resolve));
++  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qpc-offset-'));
++  const events = [];
++  const send = process.send;
++  const listeners = process.listeners('message');
++  try {
++    process.send = msg => {
++      if (msg === 'ready') {
++        process.emit('message', 0);
++        process.emit('message', 'stop');
++      } else events.push(msg);
++    };
++    const report = await client.runLoad({
++      qpc: true, mode: 'null-calib', host: '127.0.0.1', port: srv.address().port,
++      lanes: 512, procs: 4, durationSec: 0.002, rate: 2000, procId: 2,
++      userBaseOffset: 60_000_000, skipWarmup: true,
++      idsOut: path.join(dir, 'ids'), uncertainOut: path.join(dir, 'unknown'), failedOut: path.join(dir, 'fail'),
++    });
++    const expectedUid = 60_000_000 + 2 * 1_000_000_000;
++    assert.strictEqual(report.user_base_offset, 60_000_000);
++    assert.deepStrictEqual(events, [[0, 'w', expectedUid], [0, 'success', [200, '1']]]);
++    assert.strictEqual(fs.readFileSync(path.join(dir, 'ids'), 'utf8'), `1\t${expectedUid}\n`);
++  } finally {
++    for (const handler of process.listeners('message')) {
++      if (!listeners.includes(handler)) process.off('message', handler);
++    }
++    if (send) process.send = send;
++    else delete process.send;
++    srv.close();
++    fs.rmSync(dir, { recursive: true, force: true });
++  }
++}
++
+ (async () => {
+   await testQpcSocketReceipts();
+   await testQpcParameterizedRateAndLanes();
++  await testQpcDisjointUserBaseOffset();
+   await testWallStepsWithScriptedRequest();
+   testClockStreamAndWindowEdges();
+   await testTargetGuard();
+@@ -436,7 +472,7 @@
+   await testInProcessNullServerSmoke();
+   await testUncertainAndFailedRecording();
+   await testMonotonicWindowAndClockDriftTelemetry();
+-  console.log('test_openloop_client.js: ALL 10 TESTS PASSED');
++  console.log('test_openloop_client.js: ALL 11 TESTS PASSED');
+ })().catch((err) => {
+   console.error(err);
+   process.exit(1);
