@@ -531,7 +531,50 @@ class OpenLoopCapacityGateTests(unittest.TestCase):
                         (step_dir / f"failed_p{p}.txt").write_text("", encoding="utf-8")
                     return 0
 
+            stream_starts: list[str] = []
+
+            class FakeStreamStdin:
+                def __init__(self, on_write):
+                    self._on_write = on_write
+                def write(self, data: str) -> int:
+                    self._on_write(data)
+                    return len(data)
+                def flush(self) -> None:
+                    pass
+                def close(self) -> None:
+                    pass
+
+            class FakeStreamStdout:
+                def __init__(self, reader):
+                    self._reader = reader
+                def readline(self) -> str:
+                    return self._reader()
+
+            class FakeStreamProc:
+                def __init__(self, kind: str):
+                    self.kind = kind
+                    self._last = ""
+                    self.stdin = FakeStreamStdin(self._on_write)
+                    self.stdout = FakeStreamStdout(self._readline)
+                def _on_write(self, data: str) -> None:
+                    self._last = data
+                def _readline(self) -> str:
+                    now[0] += 0.005  # 5ms persistent read latency
+                    if self.kind == "db-stream":
+                        if not load_started[0]:
+                            return "0\n"
+                        frac = min(1.0, max(0.0, (now[0] * 1000.0 - win_start_ms_holder[0]) / 2000.0))
+                        return f"{int(round(total_orders * frac))}\n"
+                    return json.dumps(_make_mq_json(0, 0)) + "\n"
+                def wait(self, timeout=None) -> int:
+                    return 0
+                def terminate(self) -> None:
+                    pass
+
             def fake_popen(cmd: list[str], cwd: str):
+                if cmd[-1] in ("db-stream", "mq-stream"):
+                    stream_starts.append(cmd[-1])
+                    return FakeStreamProc(cmd[-1])
                 seen_loadgen_cmds.append(cmd)
                 load_started[0] = True
                 for arg in cmd:
@@ -562,6 +605,10 @@ class OpenLoopCapacityGateTests(unittest.TestCase):
             self.assertTrue((step_dir / "inject_samples.jsonl").is_file())
             self.assertTrue((step_dir / "timing.json").is_file())
             self.assertTrue((step_dir / "step_verdict.json").is_file())
+            self.assertEqual(stream_starts, ["db-stream", "mq-stream"])
+            self.assertLessEqual(res["backlog"]["boundary_db_read_offset_ms"], 0)
+            self.assertLessEqual(res["backlog"]["max_db_read_latency_ms"], 1000)
+            self.assertLessEqual(res["backlog"]["max_mq_read_latency_ms"], 1000)
 
 
     def test_clock_drift_fails_closed_in_calib_and_step(self) -> None:
@@ -602,6 +649,100 @@ class OpenLoopCapacityGateTests(unittest.TestCase):
             self.assertEqual(res2["verdict"], "INCONCLUSIVE_MISSING_EVIDENCE")
             self.assertTrue(any("clock_drift_ms=1733ms" in r for r in res2["reasons"]), res2["reasons"])
 
+
+    def test_post_window_db_read_never_contaminates_inject_end(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            run_dir, manifest = self._setup_prepared_run(Path(td))
+            win_end = BASE_WINDOW_MS + 10_000
+
+            # Case A: Replicate EE317 7f9946b8 boundary overshoot:
+            # Last in-window read was at t=7.5s (-2500ms > 1500ms allowed), next sample's DB read ended at +2230ms.
+            # Gate MUST fail closed (never count the +2230ms post-window sample).
+            overshoot_samples = [
+                {
+                    "ts_epoch_ms": BASE_WINDOW_MS + int(i * 2500),
+                    "t_sec": round(i * 2.5, 3),
+                    "db_read_start_epoch_ms": BASE_WINDOW_MS + int(i * 2500) - 20,
+                    "db_read_end_epoch_ms": BASE_WINDOW_MS + int(i * 2500),
+                    "db_orders": int(i * 80),
+                    "mq_ready": 0,
+                    "mq_unacked": 10,
+                }
+                for i in range(4)  # 0.0s, 2.5s, 5.0s, 7.5s
+            ] + [
+                {
+                    "ts_epoch_ms": win_end + 1000,
+                    "t_sec": 11.0,
+                    "db_read_start_epoch_ms": win_end + 1000,
+                    "db_read_end_epoch_ms": win_end + 2230,
+                    "db_orders": 320,
+                    "mq_ready": 0,
+                    "mq_unacked": 0,
+                }
+            ]
+            # Pad to >=6 samples without adding anything in [7.5s, 10.0s]
+            overshoot_samples.insert(1, {
+                "ts_epoch_ms": BASE_WINDOW_MS + 1000,
+                "t_sec": 1.0,
+                "db_read_start_epoch_ms": BASE_WINDOW_MS + 990,
+                "db_read_end_epoch_ms": BASE_WINDOW_MS + 1000,
+                "db_orders": 32,
+                "mq_ready": 0,
+                "mq_unacked": 10,
+            })
+            step_a, calib_a = self._populate_clean_step(
+                run_dir, manifest, step_name="s_overshoot", samples_override=overshoot_samples
+            )
+            res_a = gate.verify_step_from_raw(step_a, run_dir / "manifest.json", calib_a)
+            self.assertEqual(res_a["verdict"], "INCONCLUSIVE_MISSING_EVIDENCE", res_a)
+
+            # Case B: In-window sample at -200ms (db_orders=300) + stray post-window sample at +500ms (db_orders=320).
+            # Gate MUST strictly pick db_orders=300 (never 320) and record boundary_db_read_offset_ms=-200.
+            mixed_samples = _make_full_window_samples(10.0, 320, persist_ratio_end=300 / 320.0)
+            for s in mixed_samples:
+                s["db_read_start_epoch_ms"] = s["ts_epoch_ms"] - 10
+                s["db_read_end_epoch_ms"] = s["ts_epoch_ms"]
+            # Move final in-window sample to -200ms
+            mixed_samples[-1]["ts_epoch_ms"] = win_end - 200
+            mixed_samples[-1]["t_sec"] = 9.8
+            mixed_samples[-1]["db_read_start_epoch_ms"] = win_end - 210
+            mixed_samples[-1]["db_read_end_epoch_ms"] = win_end - 200
+            mixed_samples[-1]["db_orders"] = 300
+            # Append a post-window sample with 320
+            mixed_samples.append({
+                "ts_epoch_ms": win_end + 500,
+                "t_sec": 10.5,
+                "db_read_start_epoch_ms": win_end + 490,
+                "db_read_end_epoch_ms": win_end + 500,
+                "db_orders": 320,
+                "mq_ready": 0,
+                "mq_unacked": 0,
+            })
+            step_b, calib_b = self._populate_clean_step(
+                run_dir, manifest, step_name="s_strict_in_win", samples_override=mixed_samples
+            )
+            # Align timing.json orders_at_inject_end to 300 (strictly in-window)
+            timing_p = step_b / "timing.json"
+            t_obj = json.loads(timing_p.read_text(encoding="utf-8"))
+            t_obj["orders_at_inject_end"] = 300
+            timing_p.write_text(json.dumps(t_obj, indent=2) + "\n", encoding="utf-8")
+            res_b = gate.verify_step_from_raw(step_b, run_dir / "manifest.json", calib_b)
+            self.assertEqual(res_b["verdict"], "VALID_ABOVE_CANDIDATE_SLA", res_b)
+            self.assertEqual(res_b["rates"]["orders_at_inject_end"], 300)
+            self.assertEqual(res_b["backlog"]["boundary_db_read_offset_ms"], -200)
+
+            # Case C: Sample read latency > 1000ms must fail closed
+            slow_samples = _make_full_window_samples(10.0, 320)
+            for s in slow_samples:
+                s["db_read_start_epoch_ms"] = s["ts_epoch_ms"] - 10
+                s["db_read_end_epoch_ms"] = s["ts_epoch_ms"]
+            slow_samples[-1]["db_read_start_epoch_ms"] = slow_samples[-1]["ts_epoch_ms"] - 1500
+            step_c, calib_c = self._populate_clean_step(
+                run_dir, manifest, step_name="s_slow_read", samples_override=slow_samples
+            )
+            res_c = gate.verify_step_from_raw(step_c, run_dir / "manifest.json", calib_c)
+            self.assertEqual(res_c["verdict"], "INCONCLUSIVE_MISSING_EVIDENCE", res_c)
+            self.assertTrue(any("db_read_latency_ms=1500ms" in r for r in res_c["reasons"]), res_c["reasons"])
 
 if __name__ == "__main__":
     unittest.main()
