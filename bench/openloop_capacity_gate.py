@@ -99,9 +99,11 @@ CLIFF_MAX_BACKLOG_SLOPE = 500.0
 MAX_WORKER_START_SKEW_MS = 500
 MAX_WINDOW_BOUNDARY_SKEW_MS = 50
 MAX_CLOCK_DRIFT_MS = 500
+MAX_SAMPLE_READ_LATENCY_MS = 1000
+MAX_BOUNDARY_UNDER_WINDOW_MS = 1500
 
 MQ_AUDIT_SCRIPT = '''#!/usr/bin/env python3
-import base64, json, os, urllib.parse, urllib.request
+import base64, http.client, json, os, sys, urllib.parse
 
 QUEUES = [
     "order.create.queue",
@@ -115,22 +117,46 @@ QUEUES = [
 vhost = urllib.parse.quote("capopen", safe="")
 pw = os.environ["CAP_MQ_PASSWORD"]
 auth = base64.b64encode(f"capopen:{pw}".encode("utf-8")).decode("ascii")
-opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-out = {}
-for q in QUEUES:
-    url = f"http://rabbitmq:15672/api/queues/{vhost}/{urllib.parse.quote(q, safe='')}"
-    req = urllib.request.Request(url, headers={"Authorization": f"Basic {auth}"})
-    with opener.open(req, timeout=10) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-    out[q] = {
-        "messages": int(data.get("messages", 0)),
-        "messages_ready": int(data.get("messages_ready", 0)),
-        "messages_unacknowledged": int(data.get("messages_unacknowledged", 0)),
-        "consumers": int(data.get("consumers", 0)),
-    }
-print(json.dumps(out, indent=2, sort_keys=True))
-'''
+HEADERS = {"Authorization": f"Basic {auth}", "Connection": "keep-alive"}
+PATHS = [(q, f"/api/queues/{vhost}/{urllib.parse.quote(q, safe='')}") for q in QUEUES]
 
+
+def query_all(conn):
+    out = {}
+    for q, path in PATHS:
+        for attempt in range(2):
+            try:
+                conn.request("GET", path, headers=HEADERS)
+                resp = conn.getresponse()
+                body = resp.read().decode("utf-8")
+                if resp.status != 200:
+                    raise RuntimeError(f"RabbitMQ HTTP {resp.status} for {q}: {body[:200]}")
+                data = json.loads(body)
+                break
+            except Exception:
+                conn.close()
+                if attempt == 1:
+                    raise
+                conn.connect()
+        out[q] = {
+            "messages": int(data.get("messages", 0)),
+            "messages_ready": int(data.get("messages_ready", 0)),
+            "messages_unacknowledged": int(data.get("messages_unacknowledged", 0)),
+            "consumers": int(data.get("consumers", 0)),
+        }
+    return out
+
+
+conn = http.client.HTTPConnection("rabbitmq", 15672, timeout=10)
+if "--stream" in sys.argv[1:]:
+    for line in sys.stdin:
+        if not line.strip():
+            continue
+        print(json.dumps(query_all(conn), sort_keys=True), flush=True)
+else:
+    print(json.dumps(query_all(conn), indent=2, sort_keys=True))
+conn.close()
+'''
 
 def _is_nonneg_int(val: Any) -> bool:
     return isinstance(val, int) and not isinstance(val, bool) and val >= 0
@@ -492,10 +518,32 @@ def build_isolated_compose_spec(
                     ),
                 ],
             ),
+            "db-stream": svc(
+                "mysql:8.0",
+                profiles=audit_profile,
+                entrypoint=[
+                    "mysql",
+                    "--host=mysql",
+                    "--user=capaudit",
+                    "--database=voucher_cap_openloop",
+                    "--batch",
+                    "--raw",
+                    "--skip-column-names",
+                    "--unbuffered",
+                ],
+                environment=audit_env,
+            ),
             "mq-audit": svc(
                 "python:3.12-slim",
                 profiles=audit_profile,
                 entrypoint=["python", "/work/mq_audit.py"],
+                environment={"CAP_MQ_PASSWORD": "${CAP_MQ_PASSWORD:?synthetic only}"},
+                volumes=["./mq_audit.py:/work/mq_audit.py:ro"],
+            ),
+            "mq-stream": svc(
+                "python:3.12-slim",
+                profiles=audit_profile,
+                entrypoint=["python", "-u", "/work/mq_audit.py", "--stream"],
                 environment={"CAP_MQ_PASSWORD": "${CAP_MQ_PASSWORD:?synthetic only}"},
                 volumes=["./mq_audit.py:/work/mq_audit.py:ro"],
             ),
@@ -1357,6 +1405,9 @@ def _parse_inject_samples(
 
     xs: list[float] = []
     ts_list: list[int] = []
+    db_end_list: list[int] = []
+    db_latencies: list[int] = []
+    mq_latencies: list[int] = []
     backlogs: list[float] = []
     db_orders: list[int] = []
     mq_readies: list[int] = []
@@ -1390,7 +1441,63 @@ def _parse_inject_samples(
             missing.append(f"inject_samples[{i}] db_orders={row['db_orders']} > final persisted_orders={persisted_orders}")
             continue
 
+        # Validate explicit DB/MQ read completion timestamps & latencies when present
+        eff_db_end_ms = ts_ms
+        db_lat_recorded = False
+        if "db_read_end_epoch_ms" in row:
+            if not _is_pos_int(row["db_read_end_epoch_ms"]):
+                missing.append(f"inject_samples[{i}] invalid db_read_end_epoch_ms")
+                continue
+            eff_db_end_ms = int(row["db_read_end_epoch_ms"])
+            if "db_read_start_epoch_ms" in row:
+                if not _is_pos_int(row["db_read_start_epoch_ms"]) or eff_db_end_ms < int(row["db_read_start_epoch_ms"]):
+                    missing.append(f"inject_samples[{i}] invalid db_read_start_epoch_ms/db_read_end_epoch_ms")
+                    continue
+                db_lat = eff_db_end_ms - int(row["db_read_start_epoch_ms"])
+                if db_lat > MAX_SAMPLE_READ_LATENCY_MS:
+                    missing.append(
+                        f"inject_samples[{i}] db_read_latency_ms={db_lat}ms exceeds {MAX_SAMPLE_READ_LATENCY_MS}ms"
+                    )
+                    continue
+                db_latencies.append(db_lat)
+                db_lat_recorded = True
+        if "db_read_latency_ms" in row:
+            if not _is_nonneg_int(row["db_read_latency_ms"]):
+                missing.append(f"inject_samples[{i}] invalid db_read_latency_ms")
+                continue
+            if int(row["db_read_latency_ms"]) > MAX_SAMPLE_READ_LATENCY_MS:
+                missing.append(
+                    f"inject_samples[{i}] db_read_latency_ms={row['db_read_latency_ms']}ms exceeds {MAX_SAMPLE_READ_LATENCY_MS}ms"
+                )
+                continue
+            if not db_lat_recorded:
+                db_latencies.append(int(row["db_read_latency_ms"]))
+        if "mq_read_start_epoch_ms" in row and "mq_read_end_epoch_ms" in row:
+            if not (_is_pos_int(row["mq_read_start_epoch_ms"]) and _is_pos_int(row["mq_read_end_epoch_ms"])) or int(
+                row["mq_read_end_epoch_ms"]
+            ) < int(row["mq_read_start_epoch_ms"]):
+                missing.append(f"inject_samples[{i}] invalid mq_read_start_epoch_ms/mq_read_end_epoch_ms")
+                continue
+            mq_lat = int(row["mq_read_end_epoch_ms"]) - int(row["mq_read_start_epoch_ms"])
+            if mq_lat > MAX_SAMPLE_READ_LATENCY_MS:
+                missing.append(
+                    f"inject_samples[{i}] mq_read_latency_ms={mq_lat}ms exceeds {MAX_SAMPLE_READ_LATENCY_MS}ms"
+                )
+                continue
+            mq_latencies.append(mq_lat)
+        elif "mq_read_latency_ms" in row:
+            if not _is_nonneg_int(row["mq_read_latency_ms"]):
+                missing.append(f"inject_samples[{i}] invalid mq_read_latency_ms")
+                continue
+            if int(row["mq_read_latency_ms"]) > MAX_SAMPLE_READ_LATENCY_MS:
+                missing.append(
+                    f"inject_samples[{i}] mq_read_latency_ms={row['mq_read_latency_ms']}ms exceeds {MAX_SAMPLE_READ_LATENCY_MS}ms"
+                )
+                continue
+            mq_latencies.append(int(row["mq_read_latency_ms"]))
+
         ts_list.append(ts_ms)
+        db_end_list.append(eff_db_end_ms)
         xs.append(t_sec)
         db_orders.append(int(row["db_orders"]))
         mq_readies.append(int(row["mq_ready"]))
@@ -1445,8 +1552,19 @@ def _parse_inject_samples(
         if dt > 0:
             persisted_per_sec.append(round((db_orders[i] - db_orders[i - 1]) / dt, 2))
 
-    # Boundary persisted count from the sample closest to window_end_epoch_ms
-    end_idx = min(range(len(ts_list)), key=lambda idx: abs(ts_list[idx] - window_end_epoch_ms))
+    # Strictly in-window boundary persisted count: NEVER count a DB read that completed after window_end_epoch_ms
+    in_window_indices = [idx for idx, end_ms in enumerate(db_end_list) if end_ms <= window_end_epoch_ms]
+    if not in_window_indices:
+        return {}, [
+            "no inject_samples row completed DB read within injection window (db_read_end_epoch_ms <= window_end_epoch_ms)"
+        ]
+    end_idx = max(in_window_indices, key=lambda idx: db_end_list[idx])
+    boundary_db_read_offset_ms = db_end_list[end_idx] - window_end_epoch_ms  # always <= 0
+    if window_end_epoch_ms - db_end_list[end_idx] > MAX_BOUNDARY_UNDER_WINDOW_MS:
+        return {}, [
+            f"last in-window DB read ended {window_end_epoch_ms - db_end_list[end_idx]}ms before window_end "
+            f"(exceeds {MAX_BOUNDARY_UNDER_WINDOW_MS}ms); post-window DB reads cannot be counted into orders_at_inject_end"
+        ]
     orders_at_inject_end = db_orders[end_idx]
 
     return {
@@ -1454,6 +1572,9 @@ def _parse_inject_samples(
         "window_first_t_sec": round(xs[0], 3),
         "window_last_t_sec": round(xs[-1], 3),
         "orders_at_inject_end": orders_at_inject_end,
+        "boundary_db_read_offset_ms": boundary_db_read_offset_ms,
+        "max_db_read_latency_ms": max(db_latencies) if db_latencies else None,
+        "max_mq_read_latency_ms": max(mq_latencies) if mq_latencies else None,
         "mq_ready_max": max(mq_readies),
         "mq_unacked_max": max(mq_unackeds),
         "mq_backlog_max": int(max(backlogs)),
@@ -1930,6 +2051,9 @@ def verify_step_from_raw(step_dir: Path, manifest_path: Path, calib_verdict_path
             "accept_minus_persist_max": telemetry["accept_minus_persist_max"],
             "accept_minus_persist_slope_per_sec": amp_slope,
             "inject_persisted_tps_series": telemetry["inject_persisted_tps_series"],
+            "boundary_db_read_offset_ms": telemetry["boundary_db_read_offset_ms"],
+            "max_db_read_latency_ms": telemetry["max_db_read_latency_ms"],
+            "max_mq_read_latency_ms": telemetry["max_mq_read_latency_ms"],
         },
         "db_efficiency": {
             "questions_delta": questions_delta,
@@ -2111,6 +2235,7 @@ def run_step_local(
     popen_factory: Callable[..., Any] | None = None,
     clock: Callable[[], float] | None = None,
     sleeper: Callable[[float], None] | None = None,
+    mono_clock: Callable[[], float] | None = None,
 ) -> dict[str, Any]:
     """Execute one normal-tier open-loop step with real-time shared window sampling and fail-closed gates."""
     runner = cmd_runner or _default_cmd_runner
@@ -2158,117 +2283,196 @@ def run_step_local(
     if bg["verdict"] != "PASS":
         return bg
 
-    # 3. Launch loadgen with shared wall-clock window & hard prerequisite flags
-    window_start_epoch_ms = int(round(now_fn() * 1000)) + int(start_lead_ms)
-    window_end_epoch_ms = window_start_epoch_ms + int(round(duration_sec * 1000))
+    mono_fn = mono_clock or (clock if clock is not None else time.monotonic)
 
-    step_container_out = _to_container_out_path(run_dir, step_dir)
-    try:
-        calib_container_path = _to_container_out_path(run_dir, calib_verdict_path)
-    except ValueError:
-        local_calib_copy = step_dir / "calib_ref_verdict.json"
-        shutil.copy2(calib_verdict_path, local_calib_copy)
-        calib_container_path = _to_container_out_path(run_dir, local_calib_copy)
+    # 3. Start persistent db-stream & mq-stream containers ONCE before window_start (zero per-tick container spawn)
+    db_stream_cmd = dc + ["--profile", "audit", "run", "--rm", "-T", "--no-deps", "-i", "db-stream"]
+    mq_stream_cmd = dc + ["--profile", "audit", "run", "--rm", "-T", "--no-deps", "-i", "mq-stream"]
 
-    loadgen_cmd = dc + [
-        "--profile",
-        "load",
-        "run",
-        "--rm",
-        "--no-deps",
-        "loadgen",
-        "--mode=seckill",
-        f"--rate={rate}",
-        f"--duration-sec={duration_sec}",
-        f"--procs={procs}",
-        f"--lanes={lanes}",
-        f"--start-epoch-ms={window_start_epoch_ms}",
-        f"--out-dir={step_container_out}",
-        "--manifest=/work/manifest.json",
-        f"--before-ok={step_container_out}/before.ok",
-        f"--calib-verdict={calib_container_path}",
-    ]
-    load_proc = popen_fn(loadgen_cmd, cwd=str(run_dir))
+    def _open_stream(cmd: list[str]):
+        if popen_factory is not None:
+            return popen_factory(cmd, cwd=str(run_dir))
+        return subprocess.Popen(
+            cmd,
+            cwd=str(run_dir),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+            bufsize=1,
+        )
 
-    def _sample_db_and_mq() -> tuple[int, int, int, int]:
-        ts_ms = int(round(now_fn() * 1000))
-        cnt_raw = _run_checked(dc + ["--profile", "audit", "run", "--rm", "--no-deps", "db-count"], run_dir, runner).strip()
-        mq_raw = _run_checked(dc + ["--profile", "audit", "run", "--rm", "--no-deps", "mq-audit"], run_dir, runner)
-        mq_parsed = parse_mq_json(json.loads(mq_raw))
-        return ts_ms, int(cnt_raw.splitlines()[-1].strip()), mq_parsed["ready_sum"], mq_parsed["unacked_sum"]
+    def _close_stream(proc: Any) -> None:
+        if proc is None:
+            return
+        try:
+            if getattr(proc, "stdin", None) is not None:
+                proc.stdin.close()
+        except Exception:
+            pass
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
 
-    # 4. Wait for window start, then capture 1s aligned samples across the FULL injection window
-    wait_start = (window_start_epoch_ms / 1000.0) - now_fn()
-    if wait_start > 0:
-        sleep_fn(wait_start)
+    db_stream_proc = _open_stream(db_stream_cmd)
+    mq_stream_proc = _open_stream(mq_stream_cmd)
 
-    inject_samples: list[dict[str, Any]] = []
-    next_tick_s = window_start_epoch_ms / 1000.0 + 0.5
-    while True:
-        ts_ms, db_cnt, mq_ready, mq_unacked = _sample_db_and_mq()
-        inject_samples.append({
-            "ts_epoch_ms": ts_ms,
-            "t_sec": round((ts_ms - window_start_epoch_ms) / 1000.0, 3),
+    def _sample_db_and_mq(mono_start_s: float | None = None) -> dict[str, Any]:
+        db_start_ms = int(round(now_fn() * 1000))
+        db_stream_proc.stdin.write("SELECT COUNT(*) FROM tb_voucher_order;\n")
+        db_stream_proc.stdin.flush()
+        cnt_line = db_stream_proc.stdout.readline()
+        if not cnt_line:
+            raise RuntimeError("db-stream closed unexpectedly while sampling")
+        db_end_ms = int(round(now_fn() * 1000))
+        db_cnt = int(cnt_line.strip())
+
+        mq_start_ms = int(round(now_fn() * 1000))
+        mq_stream_proc.stdin.write("ping\n")
+        mq_stream_proc.stdin.flush()
+        mq_line = mq_stream_proc.stdout.readline()
+        if not mq_line:
+            raise RuntimeError("mq-stream closed unexpectedly while sampling")
+        mq_end_ms = int(round(now_fn() * 1000))
+        mq_parsed = parse_mq_json(json.loads(mq_line))
+
+        mono_t = round(max(0.0, mono_fn() - mono_start_s), 3) if mono_start_s is not None else 0.0
+        return {
+            "ts_epoch_ms": db_end_ms,
+            "db_read_start_epoch_ms": db_start_ms,
+            "db_read_end_epoch_ms": db_end_ms,
+            "db_read_latency_ms": max(0, db_end_ms - db_start_ms),
+            "mq_read_start_epoch_ms": mq_start_ms,
+            "mq_read_end_epoch_ms": mq_end_ms,
+            "mq_read_latency_ms": max(0, mq_end_ms - mq_start_ms),
+            "mono_t_sec": mono_t,
             "db_orders": db_cnt,
-            "mq_ready": mq_ready,
-            "mq_unacked": mq_unacked,
-        })
-        if ts_ms >= window_end_epoch_ms:
-            break
-        next_tick_s = max(next_tick_s + 1.0, (ts_ms / 1000.0) + 0.2)
-        target_s = min(next_tick_s, window_end_epoch_ms / 1000.0)
-        sleep_delta = target_s - now_fn()
-        if sleep_delta > 0:
-            sleep_fn(sleep_delta)
+            "mq_ready": mq_parsed["ready_sum"],
+            "mq_unacked": mq_parsed["unacked_sum"],
+        }
 
-    (step_dir / "inject_samples.jsonl").write_text(
-        "\n".join(json.dumps(s) for s in inject_samples) + "\n",
-        encoding="utf-8",
-    )
+    try:
+        # Warm both persistent streams before computing window_start_epoch_ms so startup latency never enters window
+        _sample_db_and_mq(None)
 
-    rc = load_proc.wait()
-    if rc != 0:
-        raise RuntimeError(f"loadgen exited with non-zero code {rc}")
+        window_start_epoch_ms = int(round(now_fn() * 1000)) + int(start_lead_ms)
+        window_end_epoch_ms = window_start_epoch_ms + int(round(duration_sec * 1000))
+        mono_start_s = mono_fn() + max(0.0, (window_start_epoch_ms / 1000.0) - now_fn())
 
-    # Read accepted_total from raw client_p*.json to determine drain target
-    client_reports = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(step_dir.glob("client_p*.json"))]
-    accepted_target = sum(int(r.get("accepted_total", 0)) for r in client_reports)
+        step_container_out = _to_container_out_path(run_dir, step_dir)
+        try:
+            calib_container_path = _to_container_out_path(run_dir, calib_verdict_path)
+        except ValueError:
+            local_calib_copy = step_dir / "calib_ref_verdict.json"
+            shutil.copy2(calib_verdict_path, local_calib_copy)
+            calib_container_path = _to_container_out_path(run_dir, local_calib_copy)
 
-    # 5. Poll db-count + mq-audit at 0.5s until settled (bounded)
-    drain_samples: list[dict[str, Any]] = []
-    drain_deadline_s = (window_end_epoch_ms / 1000.0) + max_drain_wait_sec
-    settled = False
-    drain_end_epoch_ms = inject_samples[-1]["ts_epoch_ms"]
-    persisted_at_drain_end = inject_samples[-1]["db_orders"]
+        loadgen_cmd = dc + [
+            "--profile",
+            "load",
+            "run",
+            "--rm",
+            "--no-deps",
+            "loadgen",
+            "--mode=seckill",
+            f"--rate={rate}",
+            f"--duration-sec={duration_sec}",
+            f"--procs={procs}",
+            f"--lanes={lanes}",
+            f"--start-epoch-ms={window_start_epoch_ms}",
+            f"--out-dir={step_container_out}",
+            "--manifest=/work/manifest.json",
+            f"--before-ok={step_container_out}/before.ok",
+            f"--calib-verdict={calib_container_path}",
+        ]
+        load_proc = popen_fn(loadgen_cmd, cwd=str(run_dir))
 
-    if persisted_at_drain_end >= accepted_target and (inject_samples[-1]["mq_ready"] + inject_samples[-1]["mq_unacked"]) == 0:
-        settled = True
-    else:
-        while now_fn() <= drain_deadline_s:
-            sleep_fn(0.5)
-            ts_ms, db_cnt, mq_ready, mq_unacked = _sample_db_and_mq()
-            drain_samples.append({
-                "ts_epoch_ms": ts_ms,
-                "t_after_inject_sec": round(max(0.0, (ts_ms - window_end_epoch_ms) / 1000.0), 3),
-                "db_orders": db_cnt,
-                "mq_ready": mq_ready,
-                "mq_unacked": mq_unacked,
-            })
-            drain_end_epoch_ms = ts_ms
-            persisted_at_drain_end = db_cnt
-            if db_cnt >= accepted_target and mq_ready == 0 and mq_unacked == 0:
-                settled = True
+        # 4. Drive 1s ticks + final strictly in-window boundary read (duration_sec - 0.15s) using monotonic clock
+        tick_offsets: list[float] = []
+        t_off = 0.0
+        boundary_off = max(0.2, float(duration_sec) - min(0.15, float(duration_sec) * 0.02))
+        while t_off <= boundary_off - 0.5:
+            tick_offsets.append(t_off)
+            t_off += 1.0
+        if not tick_offsets or boundary_off - tick_offsets[-1] >= 0.1:
+            tick_offsets.append(boundary_off)
+
+        inject_samples: list[dict[str, Any]] = []
+        for off in tick_offsets:
+            target_mono = mono_start_s + off
+            sleep_delta = target_mono - mono_fn()
+            if sleep_delta > 0:
+                sleep_fn(sleep_delta)
+            # Never initiate an inject sample if we have already crossed window_end_epoch_ms
+            if int(round(now_fn() * 1000)) > window_end_epoch_ms - 30 and inject_samples:
                 break
+            sample = _sample_db_and_mq(mono_start_s)
+            sample["t_sec"] = round((sample["ts_epoch_ms"] - window_start_epoch_ms) / 1000.0, 3)
+            inject_samples.append(sample)
 
-    if drain_samples:
-        (step_dir / "drain_samples.jsonl").write_text(
-            "\n".join(json.dumps(s) for s in drain_samples) + "\n",
+        (step_dir / "inject_samples.jsonl").write_text(
+            "\n".join(json.dumps(s) for s in inject_samples) + "\n",
             encoding="utf-8",
         )
 
-    end_idx = min(range(len(inject_samples)), key=lambda i: abs(inject_samples[i]["ts_epoch_ms"] - window_end_epoch_ms))
-    orders_at_inject_end = inject_samples[end_idx]["db_orders"]
+        rc = load_proc.wait()
+        if rc != 0:
+            raise RuntimeError(f"loadgen exited with non-zero code {rc}")
+
+        # Read accepted_total from raw client_p*.json to determine drain target
+        client_reports = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(step_dir.glob("client_p*.json"))]
+        accepted_target = sum(int(r.get("accepted_total", 0)) for r in client_reports)
+
+        # 5. Poll persistent db-stream + mq-stream at 0.25s until settled (bounded, zero per-tick container spawn)
+        drain_samples: list[dict[str, Any]] = []
+        drain_deadline_mono = mono_start_s + float(duration_sec) + float(max_drain_wait_sec)
+        settled = False
+        drain_end_epoch_ms = inject_samples[-1]["db_read_end_epoch_ms"]
+        persisted_at_drain_end = inject_samples[-1]["db_orders"]
+
+        if persisted_at_drain_end >= accepted_target and (inject_samples[-1]["mq_ready"] + inject_samples[-1]["mq_unacked"]) == 0:
+            settled = True
+        else:
+            while mono_fn() <= drain_deadline_mono:
+                sleep_fn(0.25)
+                s = _sample_db_and_mq(mono_start_s)
+                s["t_after_inject_sec"] = round(max(0.0, (s["ts_epoch_ms"] - window_end_epoch_ms) / 1000.0), 3)
+                drain_samples.append(s)
+                drain_end_epoch_ms = s["db_read_end_epoch_ms"]
+                persisted_at_drain_end = s["db_orders"]
+                if s["db_orders"] >= accepted_target and s["mq_ready"] == 0 and s["mq_unacked"] == 0:
+                    settled = True
+                    break
+
+        if drain_samples:
+            (step_dir / "drain_samples.jsonl").write_text(
+                "\n".join(json.dumps(s) for s in drain_samples) + "\n",
+                encoding="utf-8",
+            )
+    finally:
+        _close_stream(db_stream_proc)
+        _close_stream(mq_stream_proc)
+
+    in_win_samples = [s for s in inject_samples if s["db_read_end_epoch_ms"] <= window_end_epoch_ms]
+    end_sample = max(in_win_samples, key=lambda s: s["db_read_end_epoch_ms"]) if in_win_samples else inject_samples[-1]
+    orders_at_inject_end = end_sample["db_orders"]
     drain_sec = round(max(0.0, (drain_end_epoch_ms - window_end_epoch_ms) / 1000.0), 3)
+
+    # 6. Capture after snapshots (separate from drain_sec so verify_wait_sec reflects full post-inject verification wait)
+    after_met_txt = _run_checked(dc + ["--profile", "audit", "run", "--rm", "--no-deps", "metrics-audit"], run_dir, runner)
+    after_db_txt = _run_checked(dc + ["--profile", "audit", "run", "--rm", "--no-deps", "db-audit"], run_dir, runner)
+    after_redis_txt = _run_checked(dc + ["--profile", "audit", "run", "--rm", "--no-deps", "redis-audit"], run_dir, runner)
+    after_mq_txt = _run_checked(dc + ["--profile", "audit", "run", "--rm", "--no-deps", "mq-audit"], run_dir, runner)
+    verify_done_epoch_ms = int(round(now_fn() * 1000))
+    verify_wait_sec = round(max(drain_sec, (verify_done_epoch_ms - window_end_epoch_ms) / 1000.0), 3)
+
+    (step_dir / "after-metrics.tsv").write_text(after_met_txt, encoding="utf-8")
+    (step_dir / "after-db.tsv").write_text(after_db_txt, encoding="utf-8")
+    (step_dir / "after-redis.tsv").write_text(after_redis_txt, encoding="utf-8")
+    (step_dir / "after-mq.json").write_text(after_mq_txt, encoding="utf-8")
 
     timing_obj = {
         "window_start_epoch_ms": window_start_epoch_ms,
@@ -2276,23 +2480,12 @@ def run_step_local(
         "inject_sec": round((window_end_epoch_ms - window_start_epoch_ms) / 1000.0, 3),
         "drain_end_epoch_ms": drain_end_epoch_ms,
         "drain_sec": drain_sec,
-        "verify_wait_sec": drain_sec,
+        "verify_wait_sec": verify_wait_sec,
         "orders_at_inject_end": orders_at_inject_end,
         "persisted_at_drain_end": persisted_at_drain_end,
         "settled": settled,
     }
     (step_dir / "timing.json").write_text(json.dumps(timing_obj, indent=2) + "\n", encoding="utf-8")
-
-    # 6. Capture after snapshots
-    after_met_txt = _run_checked(dc + ["--profile", "audit", "run", "--rm", "--no-deps", "metrics-audit"], run_dir, runner)
-    after_db_txt = _run_checked(dc + ["--profile", "audit", "run", "--rm", "--no-deps", "db-audit"], run_dir, runner)
-    after_redis_txt = _run_checked(dc + ["--profile", "audit", "run", "--rm", "--no-deps", "redis-audit"], run_dir, runner)
-    after_mq_txt = _run_checked(dc + ["--profile", "audit", "run", "--rm", "--no-deps", "mq-audit"], run_dir, runner)
-
-    (step_dir / "after-metrics.tsv").write_text(after_met_txt, encoding="utf-8")
-    (step_dir / "after-db.tsv").write_text(after_db_txt, encoding="utf-8")
-    (step_dir / "after-redis.tsv").write_text(after_redis_txt, encoding="utf-8")
-    (step_dir / "after-mq.json").write_text(after_mq_txt, encoding="utf-8")
 
     # 7. Run fail-closed raw-evidence gate
     return verify_step_from_raw(step_dir, manifest_path, calib_verdict_path)
