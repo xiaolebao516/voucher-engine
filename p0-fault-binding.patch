@@ -568,8 +568,8 @@
      probe_script = (
          "import urllib.request, sys\n"
          "try:\n"
--        "    data = urllib.request.urlopen('http://ve-p0v2-app:8081/api/voucher/1', timeout=2).read().decode('utf-8','replace')\n"
-+        "    data = urllib.request.urlopen('http://ve-p0vfault-app:8081/api/voucher/1', timeout=2).read().decode('utf-8','replace')\n"
+-        "    data = urllib.request.urlopen('http://ve-p0v2-app:8081/actuator/prometheus', timeout=2).read().decode('utf-8','replace')\n"
++        "    data = urllib.request.urlopen('http://ve-p0vfault-app:8081/actuator/prometheus', timeout=2).read().decode('utf-8','replace')\n"
          "    print(data)\n"
          "except Exception as e:\n"
          "    sys.stderr.write(str(e))\n"
