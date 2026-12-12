@@ -1,0 +1,640 @@
+--- a/bench/openloop_capacity_gate.py
++++ b/bench/openloop_capacity_gate.py
+@@ -67,6 +67,24 @@
+     "order.dlq.queue",
+     "order.timeout.dlq",
+ )
++DELAY_QUEUE = "order.delay.queue"
++NON_DELAY_QUEUES = tuple(q for q in REQUIRED_QUEUES if q != DELAY_QUEUE)
++
++RECONCILE_PROFILE_P0 = "p0"
++RECONCILE_PROFILE_LEGACY_86DBF35E = "legacy-main-86dbf35e"
++SUPPORTED_RECONCILE_PROFILES = (
++    RECONCILE_PROFILE_P0,
++    RECONCILE_PROFILE_LEGACY_86DBF35E,
++)
++
++
++def _normalize_reconcile_profile(val: str | None) -> str:
++    prof = RECONCILE_PROFILE_P0 if val is None else str(val).strip()
++    if prof not in SUPPORTED_RECONCILE_PROFILES:
++        raise ValueError(
++            f"unsupported reconcile_profile {val!r}; expected one of {SUPPORTED_RECONCILE_PROFILES}"
++        )
++    return prof
+ 
+ INITIAL_STOCK = 1_000_000
+ BUCKET_COUNT = 16
+@@ -266,11 +284,17 @@
+     batch_size: int = 250,
+     consumers: int = 4,
+     prefetch: int = 500,
++    reconcile_profile: str = RECONCILE_PROFILE_P0,
+ ) -> dict[str, Any]:
+     """Generate a sanitized, runnable isolated Compose specification (no secrets, no host ports)."""
+     validate_project_name(project)
++    prof = _normalize_reconcile_profile(reconcile_profile)
+     if batch_size < 1 or consumers < 1 or prefetch < 1:
+         raise ValueError("batch_size, consumers, and prefetch must be >= 1")
++    if prof == RECONCILE_PROFILE_LEGACY_86DBF35E and batch_size != 1:
++        raise ValueError(
++            f"reconcile_profile={prof} is a single-message legacy consumer and requires batch_size=1, got {batch_size}"
++        )
+ 
+     net = ["isolated"]
+     audit_profile = ["audit"]
+@@ -287,7 +311,7 @@
+         }
+ 
+     # Exact read-only reconciliation SQL matching spec/F1_NORMAL_LOCAL_HANDOFF.md
+-    recon_sql = ";".join([
++    recon_queries = [
+         "SET TRANSACTION READ ONLY",
+         "START TRANSACTION WITH CONSISTENT SNAPSHOT",
+         "SELECT 'marker',run_id FROM cap_openloop_marker",
+@@ -295,8 +319,17 @@
+         "SELECT 'order',id,user_id,voucher_id,stock_bucket_id,status FROM tb_voucher_order ORDER BY id",
+         "SELECT 'pending',COUNT(*) FROM tb_local_message",
+         "SELECT 'consume',COUNT(*) FROM tb_mq_consume_log",
+-        "COMMIT",
+-    ])
++    ]
++    if prof == RECONCILE_PROFILE_LEGACY_86DBF35E:
++        recon_queries.extend([
++            "SELECT 'local_msg_total',COUNT(*) FROM tb_local_message",
++            "SELECT 'local_msg_pending',COUNT(*) FROM tb_local_message WHERE status=0",
++            "SELECT 'local_msg_sent',COUNT(*) FROM tb_local_message WHERE status=1",
++            "SELECT 'local_msg_failed',COUNT(*) FROM tb_local_message WHERE status=2",
++            "SELECT 'local_msg_other',COUNT(*) FROM tb_local_message WHERE status NOT IN (0,1,2) OR status IS NULL",
++        ])
++    recon_queries.append("COMMIT")
++    recon_sql = ";".join(recon_queries)
+ 
+     metric_sql = ";".join([
+         "SELECT 'server',VERSION(),@@global.performance_schema,@@global.time_zone,@@session.time_zone,@@global.transaction_isolation,@@session.transaction_isolation",
+@@ -403,9 +436,17 @@
+                     "SPRING_RABBITMQ_VIRTUAL_HOST": "capopen",
+                     "SECKILL_RATE_LIMIT_ENABLED": "false",
+                     "SECKILL_ORDER_CONSUMER_CONCURRENCY": str(consumers),
+-                    "SECKILL_ORDER_CONSUMER_BATCH_SIZE": str(batch_size),
+-                    "SECKILL_ORDER_CONSUMER_PREFETCH": str(prefetch),
+-                    "SECKILL_ORDER_CONSUMER_RECEIVE_TIMEOUT_MS": "10",
++                    **(
++                        {
++                            "SPRING_RABBITMQ_LISTENER_SIMPLE_PREFETCH": str(prefetch),
++                        }
++                        if prof == RECONCILE_PROFILE_LEGACY_86DBF35E
++                        else {
++                            "SECKILL_ORDER_CONSUMER_BATCH_SIZE": str(batch_size),
++                            "SECKILL_ORDER_CONSUMER_PREFETCH": str(prefetch),
++                            "SECKILL_ORDER_CONSUMER_RECEIVE_TIMEOUT_MS": "10",
++                        }
++                    ),
+                     "SERVER_PORT": str(PINNED_TARGET_PORT),
+                 },
+             ),
+@@ -590,9 +631,15 @@
+     consumers: int = 4,
+     prefetch: int = 500,
+     loadgen_image: str = "node:20-alpine",
++    reconcile_profile: str = RECONCILE_PROFILE_P0,
+ ) -> dict[str, Any]:
+     """Package a fresh, non-reusable runnable isolated run directory offline (no Docker calls)."""
+     validate_project_name(project)
++    prof = _normalize_reconcile_profile(reconcile_profile)
++    if prof == RECONCILE_PROFILE_LEGACY_86DBF35E and batch_size != 1:
++        raise ValueError(
++            f"reconcile_profile={prof} is a single-message legacy consumer and requires batch_size=1, got {batch_size}"
++        )
+     if not re.fullmatch(r"[0-9a-f]{40}", business_sha):
+         raise ValueError(f"business_sha must be 40-char lowercase hex, got {business_sha!r}")
+     if not re.fullmatch(r"[A-Za-z0-9._-]+", arm):
+@@ -663,30 +710,31 @@
+         batch_size=batch_size,
+         consumers=consumers,
+         prefetch=prefetch,
++        reconcile_profile=prof,
+     )
+     compose_text = json.dumps(compose_spec, indent=2) + "\n"
+     (run_dir / "compose.json").write_text(compose_text, encoding="utf-8")
+ 
++    fp_payload = {
++        "arm": arm,
++        "business_sha": business_sha,
++        "jar_sha256": jar_sha,
++        "batch_size": batch_size,
++        "consumers": consumers,
++        "prefetch": prefetch,
++        "rate_limit_enabled": False,
++        "initial_stock": INITIAL_STOCK,
++        "bucket_count": BUCKET_COUNT,
++        "loadgen_image": loadgen_image,
++        "client_sha256": client_sha,
++        "null_server_sha256": null_sha,
++        "gate_sha256": gate_sha,
++        "qpc_sha256": qpc_sha,
++    }
++    if prof != RECONCILE_PROFILE_P0:
++        fp_payload["reconcile_profile"] = prof
+     cfg_fingerprint = hashlib.sha256(
+-        json.dumps(
+-            {
+-                "arm": arm,
+-                "business_sha": business_sha,
+-                "jar_sha256": jar_sha,
+-                "batch_size": batch_size,
+-                "consumers": consumers,
+-                "prefetch": prefetch,
+-                "rate_limit_enabled": False,
+-                "initial_stock": INITIAL_STOCK,
+-                "bucket_count": BUCKET_COUNT,
+-                "loadgen_image": loadgen_image,
+-                "client_sha256": client_sha,
+-                "null_server_sha256": null_sha,
+-                "gate_sha256": gate_sha,
+-                "qpc_sha256": qpc_sha,
+-            },
+-            sort_keys=True,
+-        ).encode("utf-8")
++        json.dumps(fp_payload, sort_keys=True).encode("utf-8")
+     ).hexdigest()
+ 
+     commands = _build_operator_commands(project, run_dir.name)
+@@ -706,6 +754,7 @@
+         "target_port": PINNED_TARGET_PORT,
+         "null_host": PINNED_NULL_HOST,
+         "null_port": PINNED_NULL_PORT,
++        "reconcile_profile": prof,
+         "rate_limit_enabled": False,
+         "batch_size": batch_size,
+         "consumers": consumers,
+@@ -730,6 +779,11 @@
+     orders: list[dict[str, Any]] = []
+     pending: int | None = None
+     consume: int | None = None
++    local_msg_total: int | None = None
++    local_msg_pending: int | None = None
++    local_msg_sent: int | None = None
++    local_msg_failed: int | None = None
++    local_msg_other: int | None = None
+ 
+     for raw in text.splitlines():
+         line = raw.strip()
+@@ -755,6 +809,16 @@
+             pending = int(parts[1])
+         elif tag == "consume" and len(parts) >= 2:
+             consume = int(parts[1])
++        elif tag == "local_msg_total" and len(parts) >= 2:
++            local_msg_total = int(parts[1])
++        elif tag == "local_msg_pending" and len(parts) >= 2:
++            local_msg_pending = int(parts[1])
++        elif tag == "local_msg_sent" and len(parts) >= 2:
++            local_msg_sent = int(parts[1])
++        elif tag == "local_msg_failed" and len(parts) >= 2:
++            local_msg_failed = int(parts[1])
++        elif tag == "local_msg_other" and len(parts) >= 2:
++            local_msg_other = int(parts[1])
+ 
+     return {
+         "markers": markers,
+@@ -762,6 +826,11 @@
+         "orders": orders,
+         "pending": pending,
+         "consume": consume,
++        "local_msg_total": local_msg_total,
++        "local_msg_pending": local_msg_pending,
++        "local_msg_sent": local_msg_sent,
++        "local_msg_failed": local_msg_failed,
++        "local_msg_other": local_msg_other,
+     }
+ 
+ 
+@@ -815,21 +884,83 @@
+     ready_sum = 0
+     unacked_sum = 0
+     msg_sum = 0
++    non_delay_ready = 0
++    non_delay_unacked = 0
++    non_delay_msgs = 0
++    delay_ready = 0
++    delay_unacked = 0
++    delay_msgs = 0
+     for q in REQUIRED_QUEUES:
+         if q in data:
+             qobj = data[q]
+-            ready_sum += int(qobj.get("messages_ready", 0))
+-            unacked_sum += int(qobj.get("messages_unacknowledged", 0))
+-            msg_sum += int(qobj.get("messages", 0))
++            r = int(qobj.get("messages_ready", 0))
++            u = int(qobj.get("messages_unacknowledged", 0))
++            m = int(qobj.get("messages", 0))
++            ready_sum += r
++            unacked_sum += u
++            msg_sum += m
++            if q == DELAY_QUEUE:
++                delay_ready, delay_unacked, delay_msgs = r, u, m
++            else:
++                non_delay_ready += r
++                non_delay_unacked += u
++                non_delay_msgs += m
+     return {
+         "missing_queues": missing,
+         "ready_sum": ready_sum,
+         "unacked_sum": unacked_sum,
+         "messages_sum": msg_sum,
+         "settled": (not missing) and ready_sum == 0 and unacked_sum == 0 and msg_sum == 0,
++        "non_delay_ready_sum": non_delay_ready,
++        "non_delay_unacked_sum": non_delay_unacked,
++        "non_delay_messages_sum": non_delay_msgs,
++        "non_delay_settled": (not missing) and non_delay_ready == 0 and non_delay_unacked == 0 and non_delay_msgs == 0,
++        "delay_ready": delay_ready,
++        "delay_unacked": delay_unacked,
++        "delay_messages": delay_msgs,
+     }
+ 
+ 
++def _check_legacy_86dbf35e_db_and_mq(
++    db: dict[str, Any],
++    mq: dict[str, Any],
++    expected_total: int,
++    label: str,
++) -> list[str]:
++    reasons: list[str] = []
++    if db.get("consume") != expected_total:
++        reasons.append(
++            f"{label} legacy consume_log count={db.get('consume')} != expected={expected_total}"
++        )
++    req_lm = ("local_msg_total", "local_msg_pending", "local_msg_sent", "local_msg_failed", "local_msg_other")
++    if any(db.get(k) is None for k in req_lm):
++        reasons.append(f"{label} legacy local_message status breakdown missing in db-audit")
++    else:
++        if db["local_msg_total"] != expected_total or db["local_msg_sent"] != expected_total:
++            reasons.append(
++                f"{label} legacy local_message total={db['local_msg_total']}, sent={db['local_msg_sent']} != expected={expected_total}"
++            )
++        if db["local_msg_pending"] != 0 or db["local_msg_failed"] != 0 or db["local_msg_other"] != 0:
++            reasons.append(
++                f"{label} legacy local_message non-sent rows: pending={db['local_msg_pending']}, "
++                f"failed={db['local_msg_failed']}, other={db['local_msg_other']}"
++            )
++    if mq.get("missing_queues"):
++        reasons.append(f"{label} missing RabbitMQ queues: {mq['missing_queues']}")
++    elif not mq["non_delay_settled"]:
++        reasons.append(
++            f"{label} legacy five non-delay queues not settled: "
++            f"ready={mq['non_delay_ready_sum']}, unacked={mq['non_delay_unacked_sum']}, messages={mq['non_delay_messages_sum']}"
++        )
++    if not mq.get("missing_queues"):
++        if mq["delay_unacked"] != 0 or mq["delay_messages"] != expected_total:
++            reasons.append(
++                f"{label} legacy order.delay.queue mismatch: "
++                f"messages={mq['delay_messages']}, unacked={mq['delay_unacked']}, expected={expected_total}"
++            )
++    return reasons
++
++
+ def parse_metrics_tsv(text: str) -> dict[str, Any]:
+     server: list[str] | None = None
+     instruments: dict[str, str] = {}
+@@ -1241,6 +1372,7 @@
+     user_base_offset: int | None = None,
+     expected_per_worker_slots: int | None = None,
+     procs: int = 4,
++    reconcile_profile: str = RECONCILE_PROFILE_P0,
+ ) -> tuple[dict[str, Any], list[str]]:
+     """Strictly verify that a non-zero (or zero) warm baseline is conserved, residue-free, and UID-disjoint."""
+     reasons: list[str] = []
+@@ -1292,8 +1424,14 @@
+         reasons.append(
+             f"warm-baseline total conservation broken: buckets={bucket_sum} + orders={baseline_orders} != {INITIAL_STOCK}"
+         )
+-    if db["pending"] != 0 or db["consume"] != 0:
+-        reasons.append(f"warm-baseline before-db residue: pending={db['pending']}, consume={db['consume']}")
++    prof = _normalize_reconcile_profile(reconcile_profile)
++    if prof == RECONCILE_PROFILE_LEGACY_86DBF35E:
++        reasons.extend(_check_legacy_86dbf35e_db_and_mq(db, mq, baseline_orders, "warm-baseline before"))
++    else:
++        if db["pending"] != 0 or db["consume"] != 0:
++            reasons.append(f"warm-baseline before-db residue: pending={db['pending']}, consume={db['consume']}")
++        if not mq["settled"]:
++            reasons.append(f"warm-baseline before-mq not empty: ready={mq['ready_sum']}, unacked={mq['unacked_sum']}")
+ 
+     if rd["stock"] != bucket_sum:
+         reasons.append(f"warm-baseline before-redis stock={rd['stock']} != db_bucket_sum={bucket_sum}")
+@@ -1304,8 +1442,6 @@
+         )
+     if rd["refund"] != 0:
+         reasons.append(f"warm-baseline before-redis refund={rd['refund']} != 0")
+-    if not mq["settled"]:
+-        reasons.append(f"warm-baseline before-mq not empty: ready={mq['ready_sum']}, unacked={mq['unacked_sum']}")
+ 
+     if user_base_offset is not None:
+         if type(user_base_offset) is not int or not 1 <= user_base_offset < WORKER_UID_STRIDE:
+@@ -1405,6 +1541,7 @@
+ 
+     mq = parse_mq_json(json.loads((step_dir / "before-mq.json").read_text(encoding="utf-8")))
+ 
++    reconcile_profile = _normalize_reconcile_profile(manifest.get("reconcile_profile"))
+     if allow_warm_baseline:
+         _, warm_reasons = _validate_warm_baseline(
+             db,
+@@ -1413,6 +1550,7 @@
+             user_base_offset=user_base_offset,
+             expected_per_worker_slots=expected_per_worker_slots,
+             procs=procs,
++            reconcile_profile=reconcile_profile,
+         )
+         reasons.extend(warm_reasons)
+     else:
+@@ -1420,14 +1558,17 @@
+             reasons.append("before-db buckets do not equal 16x62500")
+         if db["orders"]:
+             reasons.append(f"before-db already has {len(db['orders'])} orders")
+-        if db["pending"] != 0 or db["consume"] != 0:
+-            reasons.append(f"before-db residue: pending={db['pending']}, consume={db['consume']}")
++        if reconcile_profile == RECONCILE_PROFILE_LEGACY_86DBF35E:
++            reasons.extend(_check_legacy_86dbf35e_db_and_mq(db, mq, 0, "before"))
++        else:
++            if db["pending"] != 0 or db["consume"] != 0:
++                reasons.append(f"before-db residue: pending={db['pending']}, consume={db['consume']}")
++            if not mq["settled"]:
++                reasons.append(f"before-mq not empty: ready={mq['ready_sum']}, unacked={mq['unacked_sum']}")
+         if rd["stock"] != INITIAL_STOCK:
+             reasons.append(f"before-redis stock={rd['stock']} != {INITIAL_STOCK}")
+         if rd["refund"] != 0 or rd["users"]:
+             reasons.append(f"before-redis residue: refund={rd['refund']}, users={len(rd['users'])}")
+-        if not mq["settled"]:
+-            reasons.append(f"before-mq not empty: ready={mq['ready_sum']}, unacked={mq['unacked_sum']}")
+ 
+     met = parse_metrics_tsv((step_dir / "before-metrics.tsv").read_text(encoding="utf-8"))
+     if met["instruments"].get("transaction") != "YES":
+@@ -1612,7 +1753,14 @@
+ 
+ 
+ def _check_timeline(
+-    timing: dict, client: dict, samples: list, drains: list, persisted: int, *, baseline_orders: int = 0
++    timing: dict,
++    client: dict,
++    samples: list,
++    drains: list,
++    persisted: int,
++    *,
++    baseline_orders: int = 0,
++    reconcile_profile: str = RECONCILE_PROFILE_P0,
+ ) -> str | None:
+     """Replay causal read bounds and the first complete post-tail confirmation."""
+     start = client["window_start_epoch_ms"]
+@@ -1675,7 +1823,10 @@
+             if not check_stamp(timing.get("joined")) or previous_us < max(end_us, client["actual_finish_offset_us"]):
+                 return "missing window close or worker tail confirmation"
+         for i, row in enumerate(rows):
+-            if (not all(_is_nonneg_int(row.get(k)) for k in ("db_orders", "mq_ready", "mq_unacked", "mq_messages"))
++            req_mq_keys = ("db_orders", "mq_ready", "mq_unacked", "mq_messages")
++            if reconcile_profile == RECONCILE_PROFILE_LEGACY_86DBF35E:
++                req_mq_keys = req_mq_keys + ("delay_queue_ready", "delay_queue_unacked", "delay_queue_messages")
++            if (not all(_is_nonneg_int(row.get(k)) for k in req_mq_keys)
+                     or not last_orders <= row["db_orders"] <= total_persisted):
+                 return f"{phase}[{i}] invalid DB/MQ counts"
+             last_orders = row["db_orders"]
+@@ -1702,7 +1853,7 @@
+                     or row.get("t_sec") != row["db_stamp"]["t_us"] / 1e6):
+                 return f"{phase}[{i}] inconsistent DB clock labels"
+             if phase == "drain":
+-                settled = _settled(row, baseline_orders + client["accepted_total"])
++                settled = _settled(row, baseline_orders + client["accepted_total"], reconcile_profile=reconcile_profile)
+                 if settled != (i == len(rows) - 1):
+                     return "missing or inconsistent first drain confirmation"
+     if (timing.get("settled") is not True or last_orders != total_persisted
+@@ -1715,8 +1866,11 @@
+     return None
+ 
+ 
+-def _settled(row: dict, target: int) -> bool:
+-    return row["db_orders"] >= target and row["mq_ready"] == row["mq_unacked"] == row["mq_messages"] == 0
++def _settled(row: dict, target: int, *, reconcile_profile: str = RECONCILE_PROFILE_P0) -> bool:
++    base_ok = row["db_orders"] >= target and row["mq_ready"] == row["mq_unacked"] == row["mq_messages"] == 0
++    if reconcile_profile == RECONCILE_PROFILE_LEGACY_86DBF35E:
++        return base_ok and row.get("delay_queue_unacked") == 0 and row.get("delay_queue_messages") == target
++    return base_ok
+ 
+ 
+ def _parse_inject_samples(samples: list[dict], inject_sec: float, fleet_window_series: list[dict],
+@@ -1944,12 +2098,14 @@
+         missing_reasons.append(
+             f"before.ok user_base_offset={before_ok_rec['user_base_offset']} != client user_base_offset={client['user_base_offset']}"
+         )
++    reconcile_profile = _normalize_reconcile_profile(manifest.get("reconcile_profile"))
+     if warm_baseline or baseline_orders > 0:
+         baseline_info, warm_errs = _validate_warm_baseline(
+             before_db,
+             before_redis,
+             before_mq,
+             user_base_offset=(before_ok_rec or {}).get("user_base_offset"),
++            reconcile_profile=reconcile_profile,
+         )
+         baseline_consistency_errors.extend(warm_errs)
+         if before_db["markers"] != [manifest["project"]]:
+@@ -2024,7 +2180,13 @@
+                 for name in ("inject_samples.jsonl", "drain_samples.jsonl")
+             ]
+             issue = _check_timeline(
+-                timing, client, samples, drains, persisted_orders, baseline_orders=baseline_orders
++                timing,
++                client,
++                samples,
++                drains,
++                persisted_orders,
++                baseline_orders=baseline_orders,
++                reconcile_profile=reconcile_profile,
+             )
+             if issue:
+                 missing_reasons.append(issue)
+@@ -2203,14 +2365,37 @@
+         consistency_reasons.append(
+             f"redis_users ({len(after_redis['users'])}) != db_order_users ({len(set(db_order_map.values()))})"
+         )
+-    if after_db["pending"] != 0 or after_db["consume"] != 0 or after_redis["refund"] != 0:
+-        consistency_reasons.append(
+-            f"residue detected: pending={after_db['pending']}, consume={after_db['consume']}, refund={after_redis['refund']}"
+-        )
+-    if not after_mq["settled"]:
+-        consistency_reasons.append(
+-            f"six queues not settled: ready={after_mq['ready_sum']}, unacked={after_mq['unacked_sum']}"
+-        )
++    total_persisted_expected = baseline_orders + persisted_orders
++    if reconcile_profile == RECONCILE_PROFILE_LEGACY_86DBF35E:
++        if after_redis["refund"] != 0:
++            consistency_reasons.append(f"residue detected: refund={after_redis['refund']}")
++        consistency_reasons.extend(
++            _check_legacy_86dbf35e_db_and_mq(after_db, after_mq, total_persisted_expected, "after")
++        )
++        if before_db.get("consume") is not None and after_db.get("consume") is not None:
++            if after_db["consume"] - before_db["consume"] != persisted_orders:
++                consistency_reasons.append(
++                    f"legacy consume_log delta ({after_db['consume'] - before_db['consume']}) != persisted_orders ({persisted_orders})"
++                )
++        if before_db.get("local_msg_sent") is not None and after_db.get("local_msg_sent") is not None:
++            if after_db["local_msg_sent"] - before_db["local_msg_sent"] != persisted_orders:
++                consistency_reasons.append(
++                    f"legacy local_message sent delta ({after_db['local_msg_sent'] - before_db['local_msg_sent']}) != persisted_orders ({persisted_orders})"
++                )
++        if not before_mq.get("missing_queues") and not after_mq.get("missing_queues"):
++            if after_mq["delay_messages"] - before_mq["delay_messages"] != persisted_orders:
++                consistency_reasons.append(
++                    f"legacy order.delay.queue delta ({after_mq['delay_messages'] - before_mq['delay_messages']}) != persisted_orders ({persisted_orders})"
++                )
++    else:
++        if after_db["pending"] != 0 or after_db["consume"] != 0 or after_redis["refund"] != 0:
++            consistency_reasons.append(
++                f"residue detected: pending={after_db['pending']}, consume={after_db['consume']}, refund={after_redis['refund']}"
++            )
++        if not after_mq["settled"]:
++            consistency_reasons.append(
++                f"six queues not settled: ready={after_mq['ready_sum']}, unacked={after_mq['unacked_sum']}"
++            )
+ 
+     # 5. Four-stage rates computed strictly on the SAME common injection window
+     target_qps = float(client["target_qps"])
+@@ -2325,6 +2510,7 @@
+         "bottleneck_clue": _attribute_bottleneck_clue(telemetry, verdict),
+         "bottleneck_note": "diagnostic_clue_only_not_causal_proof",
+         "reasons": reasons,
++        "reconcile_profile": reconcile_profile,
+         "arm": manifest["arm"],
+         "project": manifest["project"],
+         "business_sha": manifest["business_sha"],
+@@ -2429,6 +2615,27 @@
+             "all_six_queues_settled": after_mq["settled"],
+         },
+     }
++    if reconcile_profile == RECONCILE_PROFILE_LEGACY_86DBF35E:
++        out["backlog"]["drain_basis"] = (
++            "first_confirmed_db_and_five_non_delay_queues_plus_delay_queue_1to1_upper_bound"
++        )
++        out["backlog"]["order_chain_drain_sec"] = drain_sec
++        out["backlog"]["delay_queue_scheduled_messages"] = after_mq["delay_messages"]
++        out["reconciliation"].update({
++            "non_delay_five_queues_settled": after_mq["non_delay_settled"],
++            "delay_queue_1to1_match": (
++                after_mq["delay_unacked"] == 0
++                and after_mq["delay_messages"] == total_persisted_expected
++            ),
++            "consume_log_1to1_match": after_db.get("consume") == total_persisted_expected,
++            "local_message_sent_1to1_match": (
++                after_db.get("local_msg_total") == total_persisted_expected
++                and after_db.get("local_msg_sent") == total_persisted_expected
++                and after_db.get("local_msg_pending") == 0
++                and after_db.get("local_msg_failed") == 0
++                and after_db.get("local_msg_other") == 0
++            ),
++        })
+     if client.get("clock_basis") == qpc.BASIS:
+         out["clock_basis"] = qpc.BASIS
+         out["calibration_ref"]["qpc_trace_sha256"] = calib["qpc_trace_sha256"]
+@@ -2660,6 +2867,22 @@
+         db2 = parse_db_tsv(before_db_txt)
+         rd2 = parse_redis_tsv(before_redis_txt)
+         mq2 = parse_mq_json(json.loads(before_mq_txt))
++        reconcile_profile = _normalize_reconcile_profile(manifest.get("reconcile_profile"))
++        if reconcile_profile == RECONCILE_PROFILE_LEGACY_86DBF35E:
++            mq_quiescent = (
++                mq1["non_delay_settled"]
++                and mq2["non_delay_settled"]
++                and mq1["delay_unacked"] == 0
++                and mq2["delay_unacked"] == 0
++                and mq1["delay_messages"] == mq2["delay_messages"] == len(db2["orders"])
++                and db1["local_msg_total"] == db2["local_msg_total"]
++                and db1["local_msg_sent"] == db2["local_msg_sent"]
++                and db1["local_msg_pending"] == db2["local_msg_pending"] == 0
++                and db1["local_msg_failed"] == db2["local_msg_failed"] == 0
++                and db1["local_msg_other"] == db2["local_msg_other"] == 0
++            )
++        else:
++            mq_quiescent = mq1["settled"] and mq2["settled"]
+         quiescent = (
+             db1["orders"] == db2["orders"]
+             and db1["buckets"] == db2["buckets"]
+@@ -2668,8 +2891,7 @@
+             and rd1["stock"] == rd2["stock"]
+             and rd1["users"] == rd2["users"]
+             and rd1["refund"] == rd2["refund"]
+-            and mq1["settled"]
+-            and mq2["settled"]
++            and mq_quiescent
+         )
+         (step_dir / "before-db.tsv").write_text(before_db_txt, encoding="utf-8")
+         (step_dir / "before-redis.tsv").write_text(before_redis_txt, encoding="utf-8")
+@@ -2809,7 +3031,17 @@
+                 mq = parse_mq_json(json.loads(line))
+                 if mq["missing_queues"]:
+                     raise RuntimeError("incomplete six-queue sample")
+-                row.update(mq_ready=mq["ready_sum"], mq_unacked=mq["unacked_sum"], mq_messages=mq["messages_sum"])
++                if _normalize_reconcile_profile(manifest.get("reconcile_profile")) == RECONCILE_PROFILE_LEGACY_86DBF35E:
++                    row.update(
++                        mq_ready=mq["non_delay_ready_sum"],
++                        mq_unacked=mq["non_delay_unacked_sum"],
++                        mq_messages=mq["non_delay_messages_sum"],
++                        delay_queue_ready=mq["delay_ready"],
++                        delay_queue_unacked=mq["delay_unacked"],
++                        delay_queue_messages=mq["delay_messages"],
++                    )
++                else:
++                    row.update(mq_ready=mq["ready_sum"], mq_unacked=mq["unacked_sum"], mq_messages=mq["messages_sum"])
+         if load_proc is not None or session is not None:
+             row.update(ts_epoch_ms=row["db_read_end_epoch_ms"], t_sec=row["db_stamp"]["t_us"] / 1e6)
+         return row
+@@ -2905,7 +3137,11 @@
+         while True:
+             row = _sample_db_and_mq()
+             drain_samples.append(row)
+-            settled = _settled(row, accepted_target_total)
++            settled = _settled(
++                row,
++                accepted_target_total,
++                reconcile_profile=_normalize_reconcile_profile(manifest.get("reconcile_profile")),
++            )
+             if settled or mono_fn() + 0.25 > deadline:
+                 break
+             sleep_fn(0.25)
+@@ -2967,6 +3203,9 @@
+     clock_bases = {r.get("clock_basis", "shared_loadgen_hrtime") for r in step_results}
+     if len(clock_bases) > 1:
+         raise ValueError("cannot mix QPC and guest-clock steps in one ladder summary")
++    reconcile_profiles = {r.get("reconcile_profile", RECONCILE_PROFILE_P0) for r in step_results}
++    if len(reconcile_profiles) > 1:
++        raise ValueError(f"cannot mix reconcile profiles in one ladder summary: {sorted(reconcile_profiles)}")
+     safe_steps = [r for r in step_results if r.get("verdict") == "SAFE"]
+     valid_steps = [
+         r for r in step_results if r.get("verdict") in ("SAFE", "VALID_ABOVE_CANDIDATE_SLA", "SATURATED")
+@@ -3028,6 +3267,7 @@
+     p_cs.add_argument("--batch-size", type=int, default=250)
+     p_cs.add_argument("--consumers", type=int, default=4)
+     p_cs.add_argument("--prefetch", type=int, default=500)
++    p_cs.add_argument("--reconcile-profile", choices=SUPPORTED_RECONCILE_PROFILES, default=RECONCILE_PROFILE_P0)
+ 
+     p_prep = sub.add_parser("prepare", help="Package a fresh, non-reusable isolated run directory offline")
+     p_prep.add_argument("run_dir")
+@@ -3041,6 +3281,7 @@
+     p_prep.add_argument("--consumers", type=int, default=4)
+     p_prep.add_argument("--prefetch", type=int, default=500)
+     p_prep.add_argument("--loadgen-image", default="node:20-alpine")
++    p_prep.add_argument("--reconcile-profile", choices=SUPPORTED_RECONCILE_PROFILES, default=RECONCILE_PROFILE_P0)
+ 
+     p_rc = sub.add_parser("run-calib", help="Run isolated null-server calibration + calib-gate locally")
+     p_rc.add_argument("--windows-qpc", action="store_true",
+@@ -3100,6 +3341,7 @@
+                     batch_size=args.batch_size,
+                     consumers=args.consumers,
+                     prefetch=args.prefetch,
++                    reconcile_profile=args.reconcile_profile,
+                 ),
+                 indent=2,
+             )
+@@ -3119,6 +3361,7 @@
+             consumers=args.consumers,
+             prefetch=args.prefetch,
+             loadgen_image=args.loadgen_image,
++            reconcile_profile=args.reconcile_profile,
+         )
+         print(json.dumps(m, indent=2))
+         return 0
