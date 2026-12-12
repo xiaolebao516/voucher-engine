@@ -36,21 +36,26 @@
  *  "single_app":true,"no_published_ports":true,"effective_isolation":"REPEATABLE-READ",
  *  "isolation_evidence":"<local read-only evidence reference>",
  *  "identity_evidence":"<local read-only evidence reference>",
+ *  "timezone":"Asia/Shanghai","schema_compatibility_verified":true,
+ *  "schema_evidence":"<one-time synthetic schema compatibility evidence>",
  *  "hardware_fingerprint":"<stable sanitized hardware/settings fingerprint>"}
  * The program checks fields, not the authenticity of that evidence. Global or
  * a new management session alone is NOT effective app isolation evidence.
  *
  * out/timing.json after load: {"drain_sec":0,"verify_wait_sec":...,
  * "sql_per_order":..., "transactions_per_order":...,"metrics_evidence":"..."}
- * Values must come from existing normal measurement and read-only evidence.
+ * Required only for performance, not for first correctness rounds. Use the exact
+ * read-only collection and timing contract in spec/F1_NORMAL_LOCAL_HANDOFF.md.
+ * Metrics are app-account Questions and instrumented transaction events per order,
+ * including app background work, not exact consumer-only counts.
  * For performance preparation, f1-normal-inputs/acceptance.json must be
  * owner-approved before any timed run, contain correctness_old and
  * correctness_candidate run names, and tps_loss_pct/p95_increase_pct/
  * p99_increase_pct. No default thresholds. Both correctness runs are rechecked.
  *
  * Limits: only single app / four consumers, RR, ordinary unique-user order-only
- * flow; no claims about other isolation, multi-instance, exceptional paths or
- * F2-F4. Uncertain/failed requests are not eligible clean comparison rounds.
+ * flow. This is fast-path coverage only, not evidence of exercised F1 claim
+ * branches or normal fallback, other isolation, multi-instance, or F2-F4. Uncertain/failed requests are not eligible clean comparison rounds.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -132,7 +137,7 @@ function checkNormal(run,before,after,client,confirmed,uncertain){
 
 function config(project,stage){
   const net=["isolated"], profile=["audit"];
-  const attach=(image,extra={})=>({image,pull_policy:"never",restart:"no",networks:net,...extra});
+  const attach=(image,extra={})=>({image,pull_policy:"never",restart:"no",networks:net,...extra,environment:{TZ:"Asia/Shanghai",...(extra.environment||{})}});
   const dbEnv={MYSQL_DATABASE:"voucher_f1normal",MYSQL_USER:"f1app",MYSQL_PASSWORD:"${F1_DB_PASSWORD:?synthetic only}",MYSQL_ROOT_PASSWORD:"${F1_ROOT_PASSWORD:?synthetic only}"};
   const mqEnv={RABBITMQ_DEFAULT_USER:"f1normal",RABBITMQ_DEFAULT_PASS:"${F1_MQ_PASSWORD:?synthetic only}",RABBITMQ_DEFAULT_VHOST:"f1normal"};
   const auditEnv={MYSQL_PWD:"${F1_AUDIT_PASSWORD:?synthetic only}"};
@@ -143,14 +148,25 @@ function config(project,stage){
     "SELECT 'order',id,user_id,voucher_id,stock_bucket_id,status FROM tb_voucher_order ORDER BY id",
     "SELECT 'pending',COUNT(*) FROM tb_local_message",
     "SELECT 'consume',COUNT(*) FROM tb_mq_consume_log","COMMIT"].join(";");
+  // Fixed read-only app-account observations. Separate from reconciliation queries.
+  const metricSql=[
+    "SELECT 'server',VERSION(),@@global.performance_schema,@@global.time_zone,@@session.time_zone,@@global.transaction_isolation,@@session.transaction_isolation",
+    "SELECT 'instrument',NAME,ENABLED,TIMED FROM performance_schema.setup_instruments WHERE NAME='transaction'",
+    "SELECT 'consumer',NAME,ENABLED FROM performance_schema.setup_consumers WHERE NAME IN ('global_instrumentation','thread_instrumentation','events_transactions_current') ORDER BY NAME",
+    "SELECT 'questions',COUNT(*),COALESCE(SUM(CAST(VARIABLE_VALUE AS UNSIGNED)),0) FROM performance_schema.status_by_account WHERE USER='f1app' AND VARIABLE_NAME='Questions'",
+    "SELECT 'transactions',COUNT(*),COALESCE(SUM(COUNT_STAR),0) FROM performance_schema.events_transactions_summary_by_account_by_event_name WHERE USER='f1app' AND EVENT_NAME='transaction'",
+    "SELECT 'app_session',t.PROCESSLIST_ID,v.VARIABLE_NAME,v.VARIABLE_VALUE FROM performance_schema.threads t JOIN performance_schema.variables_by_thread v ON v.THREAD_ID=t.THREAD_ID WHERE t.PROCESSLIST_USER='f1app' AND v.VARIABLE_NAME IN ('transaction_isolation','time_zone') ORDER BY t.PROCESSLIST_ID,v.VARIABLE_NAME",
+    "SELECT 'app_transaction',t.PROCESSLIST_ID,e.EVENT_ID,e.STATE,e.ISOLATION_LEVEL,e.AUTOCOMMIT FROM performance_schema.threads t JOIN performance_schema.events_transactions_current e ON e.THREAD_ID=t.THREAD_ID WHERE t.PROCESSLIST_USER='f1app' ORDER BY t.PROCESSLIST_ID"
+  ].join(";");
   const services={
-    mysql:attach("mysql:8.0",{environment:dbEnv,command:["--transaction-isolation=REPEATABLE-READ","--innodb-flush-log-at-trx-commit=1","--sync-binlog=1","--innodb-buffer-pool-size=268435456"],volumes:["dbdata:/var/lib/mysql","./schema.sql:/docker-entrypoint-initdb.d/01-f1.sql:ro"],healthcheck:{test:["CMD","mysqladmin","ping","-h","127.0.0.1"],interval:"2s",timeout:"3s",retries:90}}),
+    mysql:attach("mysql:8.0",{environment:dbEnv,command:["--transaction-isolation=REPEATABLE-READ","--innodb-flush-log-at-trx-commit=1","--sync-binlog=1","--innodb-buffer-pool-size=268435456","--default-time-zone=+08:00","--performance-schema=ON","--performance-schema-instrument=transaction=ON","--performance-schema-consumer-events-transactions-current=ON"],volumes:["dbdata:/var/lib/mysql","./schema.sql:/docker-entrypoint-initdb.d/01-f1.sql:ro"],healthcheck:{test:["CMD","mysqladmin","ping","-h","127.0.0.1"],interval:"2s",timeout:"3s",retries:90}}),
     redis:attach("redis:7-alpine",{command:["redis-server","--appendonly","yes","--maxmemory","256mb","--maxmemory-policy","noeviction"],volumes:["redisdata:/data"],healthcheck:{test:["CMD","redis-cli","ping"],interval:"2s",timeout:"3s",retries:60}}),
     rabbitmq:attach("rabbitmq:3.13-management-alpine",{environment:mqEnv,volumes:["mqdata:/var/lib/rabbitmq"],healthcheck:{test:["CMD","rabbitmq-diagnostics","-q","ping"],interval:"3s",timeout:"5s",retries:60}}),
-    app:attach("eclipse-temurin:17-jre",{networks:{isolated:{aliases:["f1-normal-app"]}},depends_on:{mysql:{condition:"service_healthy"},redis:{condition:"service_healthy"},rabbitmq:{condition:"service_healthy"}},entrypoint:["java","-jar","/app/app.jar"],volumes:["./app.jar:/app/app.jar:ro"],environment:{SPRING_DATASOURCE_URL:"jdbc:mysql://mysql:3306/voucher_f1normal?useSSL=false&allowPublicKeyRetrieval=true&rewriteBatchedStatements=true",SPRING_DATASOURCE_USERNAME:"f1app",SPRING_DATASOURCE_PASSWORD:"${F1_DB_PASSWORD:?synthetic only}",SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE:"10",SPRING_DATASOURCE_HIKARI_TRANSACTION_ISOLATION:"TRANSACTION_REPEATABLE_READ",SPRING_DATA_REDIS_HOST:"redis",SPRING_DATA_REDIS_PORT:"6379",SPRING_RABBITMQ_HOST:"rabbitmq",SPRING_RABBITMQ_PORT:"5672",SPRING_RABBITMQ_USERNAME:"f1normal",SPRING_RABBITMQ_PASSWORD:"${F1_MQ_PASSWORD:?synthetic only}",SPRING_RABBITMQ_VIRTUAL_HOST:"f1normal",SECKILL_RATE_LIMIT_ENABLED:"false",SECKILL_ORDER_CONSUMER_CONCURRENCY:"4",SECKILL_ORDER_CONSUMER_BATCH_SIZE:"250",SECKILL_ORDER_CONSUMER_PREFETCH:"500",SECKILL_ORDER_CONSUMER_RECEIVE_TIMEOUT_MS:"10",SERVER_PORT:"8081"}}),
+    app:attach("eclipse-temurin:17-jre",{networks:{isolated:{aliases:["f1-normal-app"]}},depends_on:{mysql:{condition:"service_healthy"},redis:{condition:"service_healthy"},rabbitmq:{condition:"service_healthy"}},entrypoint:["java","-jar","/app/app.jar"],volumes:["./app.jar:/app/app.jar:ro"],environment:{SPRING_DATASOURCE_URL:"jdbc:mysql://mysql:3306/voucher_f1normal?useSSL=false&allowPublicKeyRetrieval=true&rewriteBatchedStatements=true&serverTimezone=Asia/Shanghai",JAVA_TOOL_OPTIONS:"-Duser.timezone=Asia/Shanghai",SPRING_DATASOURCE_USERNAME:"f1app",SPRING_DATASOURCE_PASSWORD:"${F1_DB_PASSWORD:?synthetic only}",SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE:"10",SPRING_DATASOURCE_HIKARI_TRANSACTION_ISOLATION:"TRANSACTION_REPEATABLE_READ",SPRING_DATA_REDIS_HOST:"redis",SPRING_DATA_REDIS_PORT:"6379",SPRING_RABBITMQ_HOST:"rabbitmq",SPRING_RABBITMQ_PORT:"5672",SPRING_RABBITMQ_USERNAME:"f1normal",SPRING_RABBITMQ_PASSWORD:"${F1_MQ_PASSWORD:?synthetic only}",SPRING_RABBITMQ_VIRTUAL_HOST:"f1normal",SECKILL_RATE_LIMIT_ENABLED:"false",SECKILL_ORDER_CONSUMER_CONCURRENCY:"4",SECKILL_ORDER_CONSUMER_BATCH_SIZE:"250",SECKILL_ORDER_CONSUMER_PREFETCH:"500",SECKILL_ORDER_CONSUMER_RECEIVE_TIMEOUT_MS:"10",SERVER_PORT:"8081"}}),
     warmup:attach("python:3.12-slim",{profiles:["setup"],entrypoint:["python","-c","import pathlib, urllib.request; assert not pathlib.Path('/out/before.ok').exists(); opener=urllib.request.build_opener(urllib.request.ProxyHandler({})); req=urllib.request.Request('http://f1-normal-app:8081/api/voucher/1/warmup',method='POST'); response=opener.open(req,timeout=10); assert response.status==200; response.close()"],volumes:["./out:/out:ro"]}),
     probe:attach("python:3.12-slim",{profiles:["normal"],depends_on:{app:{condition:"service_started"}},entrypoint:["python","/work/probe.py"],environment:{TARGET_HOST:"f1-normal-app",TARGET_PORT:"8081",LOAD_PROC_ID:"0",F1_RUN_PROJECT:project},volumes:["./probe.py:/work/probe.py:ro","./load_ids.py:/work/load_ids.py:ro","./out:/out"]}),
     "db-audit":attach("mysql:8.0",{profiles:profile,entrypoint:["mysql","--host=mysql","--user=f1audit","--database=voucher_f1normal","--batch","--raw","--skip-column-names","--execute",sql],environment:auditEnv}),
+    "metrics-audit":attach("mysql:8.0",{profiles:profile,entrypoint:["mysql","--host=mysql","--user=f1audit","--database=voucher_f1normal","--batch","--raw","--skip-column-names","--execute",metricSql],environment:auditEnv}),
     "redis-audit":attach("redis:7-alpine",{profiles:profile,entrypoint:["sh","-ec","printf 'stock\\t'; redis-cli -h redis --raw GET seckill:stock:1; printf 'aof\\t'; redis-cli -h redis --raw CONFIG GET appendonly | tail -n 1; printf 'maxmemory\\t'; redis-cli -h redis --raw CONFIG GET maxmemory | tail -n 1; printf 'policy\\t'; redis-cli -h redis --raw CONFIG GET maxmemory-policy | tail -n 1; printf 'refund\\t'; redis-cli -h redis --raw SCARD seckill:refund:1; printf 'users\\n'; redis-cli -h redis --raw SMEMBERS seckill:order:1"]}),
     "mq-audit":attach("python:3.12-slim",{profiles:profile,entrypoint:["python","/work/mq_audit.py"],environment:{F1_MQ_PASSWORD:"${F1_MQ_PASSWORD:?synthetic only}"},volumes:["./mq_audit.py:/work/mq_audit.py:ro"]})
   };
@@ -208,6 +224,7 @@ function openRun(n){
   const e=json(path.join(dir,"out","environment.json"));
   need(e.project===n&&e.business_sha===m.business_sha&&e.jar_sha256===m.jar_sha256&&e.fresh_isolated===true&&e.single_app===true&&e.no_published_ports===true,"identity/provenance gate not met");
   need(Object.keys(PINS.images).every(k=>String(e.image_ids?.[k]).replace(/^sha256:/,"")===PINS.images[k]),"local image identity mismatch");
+  need(e.timezone==="Asia/Shanghai"&&e.schema_compatibility_verified===true&&typeof e.schema_evidence==="string"&&e.schema_evidence.length>0,"timezone/schema preflight evidence missing");
   need(e.effective_isolation==="REPEATABLE-READ"&&typeof e.isolation_evidence==="string"&&e.isolation_evidence.length>0&&typeof e.identity_evidence==="string"&&e.identity_evidence.length>0&&typeof e.hardware_fingerprint==="string"&&e.hardware_fingerprint.length>0,"missing independently checked runtime evidence");
   return {dir,m,e};
 }
@@ -216,6 +233,7 @@ function verify(n){
   const {dir,m,e}=openRun(n),out=path.join(dir,"out");
   need(fs.readFileSync(path.join(out,"before.ok"),"utf8").trim()===n,"before gate missing");
   const result=checkNormal(m,snapshot(dir,"before",m),snapshot(dir,"after",m),json(path.join(out,"client.json")),lines(path.join(out,"confirmed.txt")),lines(path.join(out,"uncertain.txt")));
+  if(m.stage==="correctness")return {verdict:"PASS",scope:"ordinary unique-user fast-path correctness only; F1 claim branches not established",project:n,arm:m.arm,stage:m.stage,round:m.round,business_sha:m.business_sha,config_fingerprint:m.config_fingerprint,hardware_fingerprint:e.hardware_fingerprint,effective_isolation:e.effective_isolation,orders:result.orders,stock:result.stock};
   const timing=json(path.join(out,"timing.json"));
   need(Number.isFinite(timing.drain_sec)&&timing.drain_sec>=0&&Number.isFinite(timing.verify_wait_sec)&&timing.verify_wait_sec>=0,"missing drain/verification timing");
   if(m.stage==="performance")need(Number.isFinite(timing.sql_per_order)&&timing.sql_per_order>=0&&Number.isFinite(timing.transactions_per_order)&&timing.transactions_per_order>=0&&typeof timing.metrics_evidence==="string"&&timing.metrics_evidence.length>0,"missing performance counter evidence");
@@ -264,7 +282,8 @@ function prepare(arm,stage,round){
     "CREATE TABLE f1_normal_marker(run_id VARCHAR(100) PRIMARY KEY);\nINSERT INTO f1_normal_marker VALUES ('"+project+"');\n"+
     "UPDATE tb_voucher SET stock=0,stock_bucket_count=16,status=1,begin_time='2020-01-01 00:00:00',end_time='2099-12-31 23:59:59',expire_seconds=86400 WHERE id=1;\n"+
     "INSERT INTO tb_voucher_stock_bucket(voucher_id,bucket_id,stock) VALUES "+Array.from({length:16},(_,i)=>"(1,"+i+",62500)").join(",")+";\n"+
-    "CREATE USER 'f1audit'@'%' IDENTIFIED BY '"+audit+"'; GRANT SELECT ON voucher_f1normal.* TO 'f1audit'@'%';\n";
+    "CREATE USER 'f1audit'@'%' IDENTIFIED BY '"+audit+"'; GRANT SELECT ON voucher_f1normal.* TO 'f1audit'@'%';\n"+
+    ["setup_instruments","setup_consumers","status_by_account","events_transactions_summary_by_account_by_event_name","threads","variables_by_thread","events_transactions_current"].map(t=>"GRANT SELECT ON performance_schema."+t+" TO 'f1audit'@'%';\n").join("");
   const ct=client.toString("utf8");need(ct.includes('if HOST != "ve-p0v-app" or PORT != 8081:'),"client target guard not found");
   const bound=ct.replace('if HOST != "ve-p0v-app" or PORT != 8081:','if HOST != "f1-normal-app" or PORT != 8081:');
   const compose=JSON.stringify(config(project,stage),null,2)+"\n";
