@@ -1,0 +1,37 @@
+{
+  "batch_id": "20261212T062013Z-s4a-intrabatch-161596",
+  "scenario": "s4a-intrabatch",
+  "started": "2026-12-12T06:20:13Z",
+  "ended": "2026-12-12T06:23:42Z",
+  "exit_code": 4,
+  "verdict": "INVALID",
+  "guard": "ready==200 and consumers==0 before app start",
+  "immediate_create_queue": {
+    "ready": 0,
+    "unacked": 0,
+    "messages": 0,
+    "consumers": 0,
+    "publish": 200,
+    "deliver_get": null,
+    "ack": null
+  },
+  "recount_by": "2026-12-12T06:25:44Z",
+  "recount_create_queue": {
+    "ready": 200,
+    "unacked": 0,
+    "messages": 200,
+    "consumers": 0,
+    "publish": 200,
+    "deliver_get": null,
+    "ack": null,
+    "stat_keys": ["publish", "publish_details"]
+  },
+  "orders": 0,
+  "outbox_rows": 0,
+  "sentinel": "ve-p0v-fault-20261212",
+  "mysql_double_one": [1, 1],
+  "app_started_for_scenario": false,
+  "scene_hold_preserved": true,
+  "later_scenarios": "not_started",
+  "uncollected": ["latency", "persisted_tps", "drain", "row_locks", "jvm", "host_disk", "gc"]
+}
