@@ -28,12 +28,15 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.StringJoiner;
 import java.util.TreeMap;
 
 import static com.engine.voucher.config.RabbitMqConfig.ORDER_DLQ_ROUTING_KEY;
@@ -59,6 +62,8 @@ public class OrderCreateConsumer {
     private static final String RETRY_COUNT_HEADER = "x-retry-count";
     private static final String SECKILL_STOCK_PREFIX = "seckill:stock:";
     private static final String SECKILL_COMP_PREFIX = "seckill:comp:";
+    private static final int MAX_DIAG_CAUSES = 5;
+    private static final int MAX_DIAG_FRAMES = 8;
     private static final DefaultRedisScript<Long> COMPENSATE_STOCK_SCRIPT =
             LuaScripts.loadLong("lua/seckill_compensate_stock.lua");
 
@@ -79,6 +84,11 @@ public class OrderCreateConsumer {
     ) {}
 
     private record BatchOutcome(int committedCount, List<ParsedOrder> duplicateOrders) {}
+
+    private static final class BatchDiagContext {
+        String phase = "bucket_count";
+        int bucketCount = -1;
+    }
 
     private static final class BatchConflictException extends RuntimeException {}
 
@@ -137,13 +147,18 @@ public class OrderCreateConsumer {
         for (Map.Entry<Long, List<ParsedOrder>> entry : groupedByVoucher.entrySet()) {
             Long voucherId = entry.getKey();
             List<ParsedOrder> group = entry.getValue();
+            BatchDiagContext diag = new BatchDiagContext();
             try {
-                BatchOutcome outcome = processVoucherGroup(voucherId, group);
+                BatchOutcome outcome = processVoucherGroup(voucherId, group, diag);
                 totalCommitted += outcome.committedCount();
                 allDuplicateOrders.addAll(outcome.duplicateOrders());
             } catch (Exception batchEx) {
-                log.warn("批量落库回退至逐单处理，voucherId={}, size={}, reason={}",
-                        voucherId, group.size(), batchEx.getMessage());
+                log.warn("批量落库回退至逐单处理，voucherId={}, size={}, bucketCount={}, phase={}, exClass={}, causeChain={}, frames={}, rootFrames={}",
+                        voucherId, group.size(), diag.bucketCount, diag.phase,
+                        batchEx.getClass().getName(),
+                        formatCauseClasses(batchEx),
+                        formatStackFrames(batchEx),
+                        formatRootCauseFrames(batchEx));
                 for (ParsedOrder item : group) {
                     SingleOutcome single = processSingleFallback(item);
                     if (single == SingleOutcome.COMMITTED) {
@@ -167,19 +182,23 @@ public class OrderCreateConsumer {
         channel.basicAck(lastDeliveryTag, true);
     }
 
-    private BatchOutcome processVoucherGroup(Long voucherId, List<ParsedOrder> group) {
+    private BatchOutcome processVoucherGroup(Long voucherId, List<ParsedOrder> group, BatchDiagContext diag) {
         int bucketCount = stockBucketService.getBucketCount(voucherId);
+        diag.bucketCount = bucketCount;
         // Fast path：无冲突、首选桶充足（99%+ 正常流量路径）
         try {
+            diag.phase = "fast";
             return executeFastBatchTx(voucherId, bucketCount, group);
         } catch (BatchConflictException conflict) {
             // 批次内包含重复消息或重复下单：先区分 preExistingIds，再精确扣库存
-            return executeConflictAwareBatchTx(voucherId, bucketCount, group);
+            diag.phase = "conflict";
+            return executeConflictAwareBatchTx(voucherId, bucketCount, group, diag);
         } catch (StockBucketService.StockExhaustedException exhausted) {
             if (bucketCount == 0) {
                 throw exhausted;
             }
             // 分桶模式首选桶不足：单事务锁正库存桶一次性重分配（消除逐单回滚风暴）
+            diag.phase = "fallback";
             return executeBucketFallbackBatchTx(voucherId, bucketCount, group);
         }
     }
@@ -203,7 +222,7 @@ public class OrderCreateConsumer {
         });
     }
 
-    private BatchOutcome executeConflictAwareBatchTx(Long voucherId, int bucketCount, List<ParsedOrder> group) {
+    private BatchOutcome executeConflictAwareBatchTx(Long voucherId, int bucketCount, List<ParsedOrder> group, BatchDiagContext diag) {
         LocalDateTime now = LocalDateTime.now();
         try {
             return transactionTemplate.execute(status -> {
@@ -251,6 +270,7 @@ public class OrderCreateConsumer {
             if (bucketCount == 0) {
                 throw exhausted;
             }
+            diag.phase = "conflict_fallback";
             return executeBucketFallbackBatchTx(voucherId, bucketCount, group);
         }
     }
@@ -420,6 +440,52 @@ public class OrderCreateConsumer {
             log.error("[ALERT][REDIS_COMP_ERROR] 重复下单补偿Redis库存异常，需对账修复，orderId={}, voucherId={}",
                     dup.orderId(), dup.voucherId(), e);
         }
+    }
+
+    private static String formatCauseClasses(Throwable ex) {
+        StringJoiner joiner = new StringJoiner(" -> ");
+        Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        Throwable cur = ex;
+        int depth = 0;
+        while (cur != null && depth < MAX_DIAG_CAUSES && seen.add(cur)) {
+            joiner.add(cur.getClass().getName());
+            cur = cur.getCause();
+            depth++;
+        }
+        if (cur != null) {
+            joiner.add("...");
+        }
+        return joiner.toString();
+    }
+
+    private static String formatStackFrames(Throwable ex) {
+        StackTraceElement[] trace = ex.getStackTrace();
+        if (trace == null || trace.length == 0) {
+            return "[]";
+        }
+        StringJoiner joiner = new StringJoiner(" | ", "[", "]");
+        int limit = Math.min(trace.length, MAX_DIAG_FRAMES);
+        for (int i = 0; i < limit; i++) {
+            StackTraceElement f = trace[i];
+            joiner.add(f.getClassName() + "#" + f.getMethodName() + ":" + f.getLineNumber());
+        }
+        return joiner.toString();
+    }
+
+    private static String formatRootCauseFrames(Throwable ex) {
+        Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        Throwable cur = ex;
+        Throwable root = ex;
+        int depth = 0;
+        while (cur != null && depth < MAX_DIAG_CAUSES && seen.add(cur)) {
+            root = cur;
+            cur = cur.getCause();
+            depth++;
+        }
+        if (root == ex) {
+            return "same";
+        }
+        return formatStackFrames(root);
     }
 
     private VoucherOrder buildOrder(ParsedOrder item, Integer bucketId, LocalDateTime now) {
