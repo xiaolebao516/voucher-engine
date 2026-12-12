@@ -99,7 +99,9 @@ JAR 自带的本机地址和示例口令不是这次通过的配置。实际进�
 
 本环境文件哈希：harness `d4601d2b6f2a28cbc73afbe45abd54d5e0efa5c0c4210984b910197a493071ac`，故障脚本 `5032c1fdad5aac82dbee18685ff998b7eb78f2b6935a9fc5f7922480d5b02ecf`，`load_ids.py` `7130beb6ba6f70971bb32c72f7501da4d1ddf44fa3d2f4bf1552124ab78c6576`，compose `c249f881e7cf659b0eae7c9e942667f2155909e7fd502a48b937b2339bdfbd8a`，init `6e903e0dfd09de9bb9992531415ae8a3087a4691908d9825adfd555a626dcb24`，JAR 仍是 `6b4eb9230afb5c48919dd4128377391ff4b8c540e3cb890f07f0c74289515cb8`。
 
-S4a 于 `2026-12-12T07:24:16Z` 开始，`2026-12-12T07:31:11Z` 结束，退出码 0，`verdict=PASS`。启动前创建队列 ready 200、messages 200、unacked 0、consumers 0、publish 200。结束后 ready 0、deliver 200、ack 200、redeliver 0、consumers 4。订单 100，库库存 900，Redis 库存 900，批内重复日志 50，补偿日志 50，死信 0。S4b 已接着开始。S6c 留到 Redis 生效值对齐后再补。全文仍不标已验证。
+S4a 于 `2026-12-12T07:24:16Z` 开始，`2026-12-12T07:31:11Z` 结束，退出码 0，`verdict=PASS`。启动前创建队列 ready 200、messages 200、unacked 0、consumers 0、publish 200。结束后 ready 0、deliver 200、ack 200、redeliver 0、consumers 4。订单 100，库库存 900，Redis 库存 900，批内重复日志 50，补偿日志 50，死信 0。
+
+S4b 于 `2026-12-12T07:31:11Z` 开始，`2026-12-12T07:38:47Z` 结束，退出码 0，`verdict=PASS`。创建队列 publish、deliver、ack 都是 300，redeliver 0，ready 0，consumers 4。跨批重复日志 50，补偿日志 50，补偿核对通过，16 个桶库存不变，订单仍是 100，库库存 900，Redis 库存 900，死信 0。S5 于 `2026-12-12T07:38:47Z` 开始。S6c 留到 Redis 生效值对齐后再补。全文仍不标已验证。
 
 ## fault2 Redis 最小修正与 S6c 生效值前置门禁（待复核与 S6c 补跑）
 

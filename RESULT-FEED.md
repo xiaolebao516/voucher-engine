@@ -164,6 +164,10 @@ Only `test_fault2_binding` was rerun against `f9e30eba3da3b3474472fc544fe5ed1568
 
 `2026-12-12T07:24:16Z`–`2026-12-12T07:31:11Z`, exit 0. Before app start: ready 200, messages 200, unacked 0, consumers 0, publish 200. After: deliver 200, ack 200, redeliver 0, orders 100, db stock 900, redis stock 900, intra-batch dup log 50, compensation log 50, DLQ 0. S4b continued. S6c stays for the later parity run. Same entry: [`P0_REUSABLE_CONFIG.md`](https://github.com/xiaolebao516/voucher-engine/blob/report/p0-s2re-result-feed/P0_REUSABLE_CONFIG.md).
 
+## Fault2 S4b — PASS
+
+`2026-12-12T07:31:11Z`–`2026-12-12T07:38:47Z`, exit 0. Create queue publish/deliver/ack 300, redeliver 0, ready 0, consumers 4. Cross-batch dup log 50, compensation log 50, buckets unchanged, orders 100, db stock 900, redis stock 900, DLQ 0. S5 started `2026-12-12T07:38:47Z`. Same entry: [`P0_REUSABLE_CONFIG.md`](https://github.com/xiaolebao516/voucher-engine/blob/report/p0-s2re-result-feed/P0_REUSABLE_CONFIG.md).
+
 
 ## Fault2 Redis configuration alignment — independent static PASS
 
