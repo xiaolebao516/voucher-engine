@@ -21,6 +21,7 @@ def _snap(ready: int, *, unacked: int = 0, consumers: int = 0) -> dict:
             "ready": ready,
             "unacked": unacked,
             "consumers": consumers,
+            "messages": ready + unacked,
         }
     }
 
@@ -66,43 +67,65 @@ class S4aSeedWaitPatchTest(unittest.TestCase):
         self.assertEqual(fh.S4A_SEED_WAIT_SEC, 15.0)
         self.assertEqual(fh.S4A_SEED_POLL_INTERVAL_SEC, 0.5)
 
-        # 1. Delayed RabbitMQ management stats: ready 0 -> 0 -> 200 within bound
-        snaps = iter([_snap(0), _snap(0), _snap(200)])
-        clock = iter([0.0, 0.5, 1.0])
-        with patch.object(fh, "queue_snapshot", side_effect=lambda: next(snaps)), \
-                patch.object(fh.time, "monotonic", side_effect=lambda: next(clock)), \
+        # Delayed management counts reach the exact expected value before deadline.
+        snaps = [_snap(0), _snap(0), _snap(200)]
+        with patch.object(fh, "queue_snapshot", side_effect=snaps) as read, \
+                patch.object(fh.time, "monotonic", side_effect=[0.0, 0.1, 0.6, 0.7, 1.2, 1.3]), \
                 patch.object(fh.time, "sleep") as sleep_mock:
-            res = fh.wait_queue_seeded("order.create.queue", 200, timeout_sec=15.0, poll_interval=0.5)
-        self.assertEqual(res["order.create.queue"]["ready"], 200)
-        self.assertEqual(res["order.create.queue"]["consumers"], 0)
+            snap, seeded = fh.wait_queue_seeded("order.create.queue", 200)
+        self.assertTrue(seeded)
+        self.assertEqual(snap, _snap(200))
+        self.assertEqual(read.call_count, 3)
         self.assertEqual(sleep_mock.call_count, 2)
 
-        # 2. Immediate ready==200 returns without sleeping
         with patch.object(fh, "queue_snapshot", return_value=_snap(200)), \
                 patch.object(fh.time, "monotonic", return_value=0.0), \
                 patch.object(fh.time, "sleep") as sleep_mock:
-            res = fh.wait_queue_seeded("order.create.queue", 200)
-        self.assertEqual(res["order.create.queue"]["ready"], 200)
-        self.assertEqual(sleep_mock.call_count, 0)
+            self.assertEqual(fh.wait_queue_seeded("order.create.queue", 200), (_snap(200), True))
+        sleep_mock.assert_not_called()
 
-        # 3. Fail-closed immediately if consumers!=0, unacked!=0, or ready>expected
-        for bad in (_snap(0, consumers=1), _snap(100, unacked=1), _snap(201)):
+        inconsistent = _snap(200)
+        inconsistent["order.create.queue"]["messages"] = 199
+        for bad in (_snap(0, consumers=1), _snap(100, unacked=1), _snap(201), _snap(-1), inconsistent):
             with self.subTest(bad=bad), \
                     patch.object(fh, "queue_snapshot", return_value=bad), \
                     patch.object(fh.time, "monotonic", return_value=0.0), \
                     patch.object(fh.time, "sleep") as sleep_mock:
-                res = fh.wait_queue_seeded("order.create.queue", 200)
-            self.assertEqual(res, bad)
-            self.assertEqual(sleep_mock.call_count, 0)
+                self.assertEqual(fh.wait_queue_seeded("order.create.queue", 200), (bad, False))
+            sleep_mock.assert_not_called()
 
-        # 4. Bounded timeout returns stale ready < 200 so S4a still fails closed as INVALID
-        clock_timeout = iter([0.0, 5.0, 10.0, 15.0])
-        with patch.object(fh, "queue_snapshot", return_value=_snap(0)), \
-                patch.object(fh.time, "monotonic", side_effect=lambda: next(clock_timeout)), \
+        # A snapshot completing after the deadline cannot establish success,
+        # even if its count is correct.
+        with patch.object(fh, "queue_snapshot", return_value=_snap(200)) as read, \
+                patch.object(fh.time, "monotonic", side_effect=[0.0, 15.1]):
+            self.assertEqual(fh.wait_queue_seeded("order.create.queue", 200), (_snap(200), False))
+        read.assert_called_once()
+
+        # No new snapshot may start after the polling deadline.
+        with patch.object(fh, "queue_snapshot", return_value=_snap(0)) as read, \
+                patch.object(fh.time, "monotonic", side_effect=[0.0, 14.8, 15.0]), \
                 patch.object(fh.time, "sleep") as sleep_mock:
-            res = fh.wait_queue_seeded("order.create.queue", 200, timeout_sec=15.0, poll_interval=0.5)
-        self.assertEqual(res["order.create.queue"]["ready"], 0)
-        self.assertEqual(sleep_mock.call_count, 2)
+            self.assertEqual(fh.wait_queue_seeded("order.create.queue", 200), (_snap(0), False))
+        read.assert_called_once()
+        self.assertAlmostEqual(sleep_mock.call_args.args[0], 0.2)
+
+        # The actual S4a caller must return INVALID and never start the app
+        # when the read completed too late, even with exact counts.
+        with patch.object(fh, "check_comp_keys", return_value={"ok": True}), \
+                patch.object(fh.h, "stop_app"), \
+                patch.object(fh, "reset_synthetic_voucher"), \
+                patch.object(fh.h, "redis"), \
+                patch.object(fh, "publish_mq_messages") as publish, \
+                patch.object(fh, "wait_queue_seeded", return_value=(_snap(200), False)) as wait, \
+                patch.object(fh.h, "start_app") as start:
+            rc, report, meta = fh.run_s4a_intrabatch()
+        self.assertEqual(rc, fh.h.EXIT_INVALID)
+        self.assertEqual(report["verdict"], "INVALID")
+        self.assertEqual(report["pre_snap"], _snap(200))
+        self.assertIsNone(meta)
+        self.assertEqual(len(publish.call_args.args[0]), 200)
+        wait.assert_called_once_with("order.create.queue", 200)
+        start.assert_not_called()
 
 
 if __name__ == "__main__":
