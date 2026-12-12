@@ -1,0 +1,21 @@
+{
+  "fixed_tree": "f1bf8997f7418f17bd27278b2645b7d4dbd3966a",
+  "business_sha": "a3f5c490ca07b08a5ff4578ffa4336f32a8bcbbf",
+  "jar_sha256": "6b4eb9230afb5c48919dd4128377391ff4b8c540e3cb890f07f0c74289515cb8",
+  "init_sha256": "6e903e0dfd09de9bb9992531415ae8a3087a4691908d9825adfd555a626dcb24",
+  "offline": {
+    "test_fault2_binding": "7/7",
+    "test_s4a_seed_wait": "2/2",
+    "test_bind_mount_isolation": "5/5"
+  },
+  "ports_18131_25743_listening": false,
+  "host_hot_container": false,
+  "fault1_create_queue": {"ready": 200, "messages": 200, "publish": 200, "consumers": 0},
+  "existing_nonsystem_accounts": ["root@%", "root@localhost"],
+  "existing_grant_scope": "global *.* including PROCESS, SUPER, SYSTEM_VARIABLES_ADMIN, WITH GRANT OPTION",
+  "dedicated_account_present": false,
+  "grant_executed": false,
+  "stack_created": false,
+  "s0": "not_started",
+  "scenarios": "not_started"
+}

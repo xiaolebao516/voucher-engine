@@ -1,0 +1,45 @@
+REFUSED: p0v_fault_harness.py SHA-256 mismatch: actual=5032c1fdad5aac82dbee18685ff998b7eb78f2b6935a9fc5f7922480d5b02ecf expected=0000000000000000000000000000000000000000000000000000000000000000
+REFUSED: expected stack identity missing container entry for 've-p0vfault2-mysql'
+REFUSED: expected stack identity missing container entry for 've-p0vfault2-mysql'
+REFUSED: expected stack identity missing container entry for 've-p0vfault2-mysql'
+REFUSED: network isolation violation on ve-p0vfault2-probe: attached=['ve-p0v2-net'], expected only ['ve-p0vfault2-net']
+REFUSED: network isolation violation on ve-p0vfault2-probe: attached=['ve-p0vs2re-net'], expected only ['ve-p0vfault2-net']
+REFUSED: network isolation violation on ve-p0vfault2-probe: attached=['ve-p0vfault-net'], expected only ['ve-p0vfault2-net']
+REFUSED: ve-p0vfault2-probe /work mount mismatch: '<local-path>' != '<local-path>'
+REFUSED: ve-p0vfault2-redis ID drifted: ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff != 0000000000000000000000000000000000000000000000000000000000000002
+REFUSED: ve-p0vfault2-redis label mismatch
+REFUSED: ve-p0vfault2-redis label mismatch
+REFUSED: non-isolated volume mounted on ve-p0vfault2-redis: 've-p0v2-20261212-redis' -> '/data'
+REFUSED: non-isolated volume mounted on ve-p0vfault2-redis: 've-p0v-fault-20261212-redis' -> '/data'
+REFUSED: network isolation violation on ve-p0vfault2-redis: attached=['ve-p0vs2re-net'], expected only ['ve-p0vfault2-net']
+REFUSED: network isolation violation on ve-p0vfault2-redis: attached=['ve-p0vfault-net'], expected only ['ve-p0vfault2-net']
+
+test_actual_patched_modules_and_identity (test_fault2_binding.Fault2BindingPatchTest.test_actual_patched_modules_and_identity) ... refusing target ve-p0v2-app:8081
+refusing target ve-p0v2-mysql:8081
+refusing target ve-p0v2-redis:8081
+refusing target ve-p0v2-mq:8081
+refusing target ve-p0vs2re-app:8081
+refusing target ve-p0vs2re-mysql:8081
+refusing target ve-p0vs2re-redis:8081
+refusing target ve-p0vs2re-mq:8081
+refusing target ve-p0vfault-app:8081
+refusing target ve-p0vfault-mysql:8081
+refusing target ve-p0vfault-redis:8081
+refusing target ve-p0vfault-mq:8081
+refusing target finservice-mysql84:8081
+refusing target 127.0.0.1:8081
+refusing target mysql:8081
+refusing target :8081
+refusing target ve-p0vfault2-app:8080
+ok
+test_added_lines_are_exact_rebinding (test_fault2_binding.Fault2BindingPatchTest.test_added_lines_are_exact_rebinding) ... ok
+test_compose_template_matches_fault2_and_has_no_secrets (test_fault2_binding.Fault2BindingPatchTest.test_compose_template_matches_fault2_and_has_no_secrets) ... ok
+test_guards_thresholds_and_normal_stop_are_not_deleted (test_fault2_binding.Fault2BindingPatchTest.test_guards_thresholds_and_normal_stop_are_not_deleted) ... ok
+test_load_guard_refuses_prior_stacks_and_fin (test_fault2_binding.Fault2BindingPatchTest.test_load_guard_refuses_prior_stacks_and_fin) ... ok
+test_new_side_drops_all_prior_stacks (test_fault2_binding.Fault2BindingPatchTest.test_new_side_drops_all_prior_stacks) ... ok
+test_only_three_reviewed_files (test_fault2_binding.Fault2BindingPatchTest.test_only_three_reviewed_files) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.042s
+
+OK

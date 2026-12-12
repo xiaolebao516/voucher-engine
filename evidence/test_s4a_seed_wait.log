@@ -1,0 +1,8 @@
+
+test_patch_scope_is_minimal_and_preserves_guards (test_s4a_seed_wait.S4aSeedWaitPatchTest.test_patch_scope_is_minimal_and_preserves_guards) ... ok
+test_wait_queue_seeded_behavior (test_s4a_seed_wait.S4aSeedWaitPatchTest.test_wait_queue_seeded_behavior) ... ok
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.009s
+
+OK
