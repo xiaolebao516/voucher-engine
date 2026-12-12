@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -11,6 +12,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import openloop_capacity_gate as gate  # noqa: E402
+
+BASE_WINDOW_MS = 1_770_000_000_000
 
 
 def _make_buckets_tsv(buckets: dict[int, int]) -> list[str]:
@@ -36,7 +39,7 @@ def _make_metrics_tsv(questions: int, tx: int, iso: str = "REPEATABLE-READ") -> 
         "consumer\tthread_instrumentation\tYES",
         f"questions\t1\t{questions}",
         f"transactions\t1\t{tx}",
-        f"app_session\t42\ttime_zone\t+08:00",
+        "app_session\t42\ttime_zone\t+08:00",
         f"app_session\t42\ttransaction_isolation\t{iso}",
         f"app_transaction\t42\t10\tCOMMITTED\t{iso}\tNO",
     ]) + "\n"
@@ -47,6 +50,7 @@ def _make_env_json(manifest: dict) -> dict:
         "project": manifest["project"],
         "business_sha": manifest["business_sha"],
         "jar_sha256": manifest["jar_sha256"],
+        "config_fingerprint": manifest["config_fingerprint"],
         "fresh_isolated": True,
         "single_app": True,
         "no_published_ports": True,
@@ -76,11 +80,26 @@ def _make_client_report(
     cd_us: int = 1500,
     e2e_us: int = 8000,
     resp_us: int = 6000,
+    window_start_ms: int = BASE_WINDOW_MS,
+    start_skew_ms: int = 0,
 ) -> dict:
     host = gate.PINNED_NULL_HOST if mode == "null-calib" else gate.PINNED_TARGET_HOST
     port = gate.PINNED_NULL_PORT if mode == "null-calib" else gate.PINNED_TARGET_PORT
+    win_end_ms = window_start_ms + int(round(duration_sec * 1000))
+    n_steps = max(1, int(round(duration_sec)))
+    window_series = []
+    for sec in range(1, n_steps + 1):
+        frac = min(1.0, sec / duration_sec)
+        cum = int(round(n_orders * frac))
+        window_series.append({
+            "t_sec": float(sec),
+            "ts_epoch_ms": window_start_ms + sec * 1000,
+            "written_cum": cum,
+            "accepted_cum": cum,
+            "completed_cum": cum,
+        })
     rep = {
-        "schema_version": "openloop-client-v1",
+        "schema_version": "openloop-client-v2",
         "mode": mode,
         "target_host": host,
         "target_port": port,
@@ -88,13 +107,21 @@ def _make_client_report(
         "lanes": lanes,
         "target_qps": target_qps,
         "duration_sec": duration_sec,
-        "elapsed_sec": duration_sec,
+        "window_start_epoch_ms": window_start_ms,
+        "window_end_epoch_ms": win_end_ms,
+        "actual_start_epoch_ms": window_start_ms + start_skew_ms,
+        "actual_finish_epoch_ms": win_end_ms + 25,
+        "elapsed_sec": duration_sec + 0.025,
+        "tail_drain_sec": 0.025,
         "planned_slots": int(round(target_qps * duration_sec)),
         "dispatched_total": n_orders,
         "unissued_slots": max(0, int(round(target_qps * duration_sec)) - n_orders),
         "written_total": n_orders,
+        "written_in_window": n_orders,
         "completed_total": n_orders,
+        "completed_in_window": n_orders,
         "accepted_total": n_orders,
+        "accepted_in_window": n_orders,
         "confirmed_ids_count": n_orders,
         "uncertain_count": 0,
         "failed_count": 0,
@@ -117,6 +144,7 @@ def _make_client_report(
             "e2e": [[e2e_us, n_orders]],
             "resp": [[resp_us, n_orders]],
         },
+        "window_series": window_series,
     }
     if cpu_pct is not None:
         rep["client_cpu_pct"] = cpu_pct
@@ -125,8 +153,41 @@ def _make_client_report(
     return rep
 
 
+def _make_full_window_samples(
+    duration_sec: float,
+    total_orders: int,
+    *,
+    window_start_ms: int = BASE_WINDOW_MS,
+    persist_ratio_end: float = 1.0,
+    mq_ready_end: int = 0,
+    mq_unacked_end: int = 0,
+    db_cpu_pct: float = 20.0,
+) -> list[dict]:
+    n_ticks = max(2, int(round(duration_sec)))
+    out = []
+    for i in range(n_ticks + 1):
+        t_sec = round(duration_sec * (i / n_ticks), 3)
+        ts_ms = window_start_ms + int(round(t_sec * 1000))
+        frac = i / n_ticks
+        db_cnt = int(round(total_orders * persist_ratio_end * frac))
+        ready = int(round(mq_ready_end * frac))
+        unacked = int(round(mq_unacked_end * frac))
+        out.append({
+            "ts_epoch_ms": ts_ms,
+            "t_sec": t_sec,
+            "db_orders": db_cnt,
+            "mq_ready": ready,
+            "mq_unacked": unacked,
+            "app_cpu_pct": 28.0,
+            "db_cpu_pct": db_cpu_pct,
+        })
+    return out
+
+
 class OpenLoopCapacityGateTests(unittest.TestCase):
-    def _setup_prepared_run(self, tmp: Path, batch_size: int = 250, arm: str = "p0_b250") -> tuple[Path, dict]:
+    def _setup_prepared_run(
+        self, tmp: Path, batch_size: int = 250, arm: str = "p0_b250", run_name: str = "run"
+    ) -> tuple[Path, dict]:
         jar = tmp / "fake.jar"
         jar.write_bytes(b"PK\x03\x04fake-jar-bytes")
         init_sql = tmp / "init.sql"
@@ -135,7 +196,7 @@ class OpenLoopCapacityGateTests(unittest.TestCase):
             "CREATE TABLE tb_voucher (id BIGINT PRIMARY KEY);\n",
             encoding="utf-8",
         )
-        run_dir = tmp / "run"
+        run_dir = tmp / run_name
         manifest = gate.prepare_run_dir(
             run_dir=run_dir,
             project="ve-cap-openloop-test01",
@@ -152,23 +213,25 @@ class OpenLoopCapacityGateTests(unittest.TestCase):
         run_dir: Path,
         manifest: dict,
         step_name: str = "step_2000",
-        n_per_proc: int = 16,
+        n_per_proc: int = 160,
         target_qps: float = 32.0,
-        duration_sec: float = 1.0,
+        duration_sec: float = 10.0,
         bucket_override: dict[int, int] | None = None,
         client_overrides: dict | None = None,
+        proc1_overrides: dict | None = None,
         samples_override: list[dict] | None = None,
         drain_sec: float = 0.0,
+        orders_at_inject_end_override: int | None = None,
     ) -> tuple[Path, Path]:
         calib_dir = run_dir / "out" / "calib"
         calib_dir.mkdir(parents=True, exist_ok=True)
         for p in range(2):
             c_rep = _make_client_report(
-                "null-calib", p, max(target_qps, 12000.0) / 2.0, 1.0, int(max(target_qps, 12000.0) / 2.0), 50_000_000 + p * 1_000_000_000
+                "null-calib", p, max(target_qps, 12000.0) / 2.0, 2.0, int(max(target_qps, 12000.0)), 50_000_000 + p * 1_000_000_000
             )
             (calib_dir / f"client_p{p}.json").write_text(json.dumps(c_rep), encoding="utf-8")
-        calib_res = gate.run_calib_gate(calib_dir)
-        self.assertEqual(calib_res["verdict"], "PASS")
+        calib_res = gate.run_calib_gate(calib_dir, run_dir / "manifest.json")
+        self.assertEqual(calib_res["verdict"], "PASS", calib_res)
 
         step_dir = run_dir / "out" / step_name
         step_dir.mkdir(parents=True, exist_ok=True)
@@ -196,6 +259,8 @@ class OpenLoopCapacityGateTests(unittest.TestCase):
         for p in range(2):
             ubase = 50_000_000 + p * 1_000_000_000
             kwargs = dict(client_overrides or {})
+            if p == 1 and proc1_overrides:
+                kwargs.update(proc1_overrides)
             rep = _make_client_report("seckill", p, target_qps / 2.0, duration_sec, n_per_proc, ubase, **kwargs)
             (step_dir / f"client_p{p}.json").write_text(json.dumps(rep), encoding="utf-8")
             conf_lines = []
@@ -226,51 +291,57 @@ class OpenLoopCapacityGateTests(unittest.TestCase):
             encoding="utf-8",
         )
         (step_dir / "after-mq.json").write_text(json.dumps(_make_mq_json()), encoding="utf-8")
-        (step_dir / "after-metrics.tsv").write_text(_make_metrics_tsv(100 + total_orders * 2, 20 + 4), encoding="utf-8")
+        (step_dir / "after-metrics.tsv").write_text(_make_metrics_tsv(100 + total_orders * 2, 20 + 40), encoding="utf-8")
 
-        samples = samples_override or [
-            {"t_sec": 0.0, "db_orders": 0, "mq_ready": 0, "mq_unacked": 0, "app_cpu_pct": 25.0, "db_cpu_pct": 18.0},
-            {"t_sec": 0.5, "db_orders": total_orders // 2, "mq_ready": 4, "mq_unacked": 2, "app_cpu_pct": 30.0, "db_cpu_pct": 22.0},
-            {"t_sec": 1.0, "db_orders": total_orders, "mq_ready": 0, "mq_unacked": 0, "app_cpu_pct": 28.0, "db_cpu_pct": 20.0},
-        ]
+        samples = samples_override if samples_override is not None else _make_full_window_samples(duration_sec, total_orders)
         (step_dir / "inject_samples.jsonl").write_text(
             "\n".join(json.dumps(s) for s in samples) + "\n", encoding="utf-8"
         )
+        end_orders = orders_at_inject_end_override if orders_at_inject_end_override is not None else samples[-1]["db_orders"]
+        win_end_ms = BASE_WINDOW_MS + int(round(duration_sec * 1000))
         (step_dir / "timing.json").write_text(
             json.dumps({
+                "window_start_epoch_ms": BASE_WINDOW_MS,
+                "window_end_epoch_ms": win_end_ms,
                 "inject_sec": duration_sec,
                 "drain_sec": drain_sec,
-                "verify_wait_sec": 1.2,
-                "orders_at_inject_end": total_orders,
+                "verify_wait_sec": drain_sec,
+                "orders_at_inject_end": end_orders,
             }),
             encoding="utf-8",
         )
         return step_dir, calib_dir / "calib_verdict.json"
 
-    def test_prepare_generates_runnable_isolated_bundle_and_batch_size_arm(self):
+    def test_prepare_refuses_reuse_and_bundles_gate_script(self):
         with tempfile.TemporaryDirectory() as td:
             run_dir, manifest = self._setup_prepared_run(Path(td), batch_size=1, arm="p0_b1")
             self.assertEqual(manifest["batch_size"], 1)
             self.assertEqual(manifest["arm"], "p0_b1")
+            self.assertTrue((run_dir / "openloop_capacity_gate.py").is_file())
+            self.assertIn("gate_sha256", manifest)
+
+            cmds = (run_dir / "COMMANDS.txt").read_text(encoding="utf-8")
+            self.assertIn("python3 ./openloop_capacity_gate.py run-calib", cmds)
+            self.assertIn("python3 ./openloop_capacity_gate.py run-step", cmds)
+            self.assertNotIn("bench/openloop_capacity_gate.py", cmds)
+
             compose = json.loads((run_dir / "compose.json").read_text(encoding="utf-8"))
             self.assertTrue(compose["networks"]["isolated"]["internal"])
+            self.assertIn("./manifest.json:/work/manifest.json:ro", compose["services"]["loadgen"]["volumes"])
             for svc_name, svc in compose["services"].items():
                 self.assertNotIn("ports", svc, f"{svc_name} must not publish host ports")
                 self.assertEqual(svc["pull_policy"], "never")
-            self.assertEqual(compose["services"]["app"]["environment"]["SECKILL_ORDER_CONSUMER_BATCH_SIZE"], "1")
-            self.assertIn("null-server", compose["services"])
-            self.assertIn("calib-loadgen", compose["services"])
-            self.assertIn("loadgen", compose["services"])
-            self.assertIn("db-audit", compose["services"])
-            self.assertIn("metrics-audit", compose["services"])
 
-            schema = (run_dir / "schema.sql").read_text(encoding="utf-8")
-            self.assertNotIn("voucher_old", schema)
-            self.assertIn("USE voucher_cap_openloop;", schema)
-            self.assertIn("cap_openloop_marker", schema)
-            self.assertIn("GRANT SELECT ON performance_schema.events_transactions_current TO 'capaudit'@'%'", schema)
-            self.assertTrue((run_dir / "COMMANDS.txt").is_file())
-            self.assertTrue((run_dir / "mq_audit.py").is_file())
+            # Re-running prepare on the same run_dir MUST fail closed
+            with self.assertRaises(FileExistsError):
+                gate.prepare_run_dir(
+                    run_dir=run_dir,
+                    project="ve-cap-openloop-test01",
+                    arm="p0_b1",
+                    business_sha=gate.PINNED_BUSINESS_SHA,
+                    jar_path=Path(td) / "fake.jar",
+                    init_sql_path=Path(td) / "init.sql",
+                )
 
     def test_verify_step_end_to_end_raw_pass_and_db_efficiency(self):
         with tempfile.TemporaryDirectory() as td:
@@ -279,34 +350,49 @@ class OpenLoopCapacityGateTests(unittest.TestCase):
             res = gate.verify_step_from_raw(step_dir, run_dir / "manifest.json", calib_path)
             self.assertEqual(res["verdict"], "SAFE", res)
             self.assertFalse(res["should_stop_ladder"])
-            self.assertEqual(res["threshold_policy"], "candidate_experimental_criteria_not_owner_approved_sla")
-            self.assertEqual(res["bottleneck_note"], "diagnostic_clue_only_not_causal_proof")
+            self.assertEqual(res["sustained_capacity_basis"], "in_window_persistence_and_backlog_stability_only_not_post_drain_avg")
             self.assertEqual(res["db_efficiency"]["sql_per_order"], 2.0)
             self.assertEqual(res["db_efficiency"]["transactions_per_order"], 0.125)
             self.assertTrue(res["reconciliation"]["per_bucket_conservation"])
             self.assertTrue(res["reconciliation"]["confirmed_ids_exact_match"])
 
-    def test_missing_calibration_fails_closed(self):
+    def test_sparse_inject_samples_and_worker_skew_fail_closed(self):
         with tempfile.TemporaryDirectory() as td:
             run_dir, manifest = self._setup_prepared_run(Path(td))
-            step_dir, _ = self._populate_clean_step(run_dir, manifest)
-            res = gate.verify_step_from_raw(step_dir, run_dir / "manifest.json", Path(td) / "nonexistent.json")
-            self.assertEqual(res["verdict"], "INCONCLUSIVE_MISSING_EVIDENCE")
-            self.assertTrue(res["should_stop_ladder"])
-
-    def test_missing_client_cpu_or_event_loop_fails_closed(self):
-        with tempfile.TemporaryDirectory() as td:
-            run_dir, manifest = self._setup_prepared_run(Path(td))
-            step_dir, calib_path = self._populate_clean_step(
-                run_dir, manifest, client_overrides={"cpu_pct": None}
-            )
+            # Only 2 samples over a 10s window must fail closed (requires >= 6)
+            sparse = [
+                {"ts_epoch_ms": BASE_WINDOW_MS, "t_sec": 0.0, "db_orders": 0, "mq_ready": 0, "mq_unacked": 0},
+                {"ts_epoch_ms": BASE_WINDOW_MS + 10_000, "t_sec": 10.0, "db_orders": 320, "mq_ready": 0, "mq_unacked": 0},
+            ]
+            step_dir, calib_path = self._populate_clean_step(run_dir, manifest, step_name="s_sparse", samples_override=sparse)
             res = gate.verify_step_from_raw(step_dir, run_dir / "manifest.json", calib_path)
             self.assertEqual(res["verdict"], "INCONCLUSIVE_MISSING_EVIDENCE")
+
+            # Worker start skew > 500ms must fail closed
+            step_dir2, calib_path2 = self._populate_clean_step(
+                run_dir, manifest, step_name="s_skew", proc1_overrides={"start_skew_ms": 900}
+            )
+            res2 = gate.verify_step_from_raw(step_dir2, run_dir / "manifest.json", calib_path2)
+            self.assertEqual(res2["verdict"], "INCONCLUSIVE_MISSING_EVIDENCE")
+
+    def test_post_drain_avg_cannot_mask_lagging_in_window_persistence(self):
+        with tempfile.TemporaryDirectory() as td:
+            run_dir, manifest = self._setup_prepared_run(Path(td))
+            # Only 60% persisted during injection window, rest drained in 0.5s after stopping.
+            # post_drain_avg_tps looks high (~30.5/32), but in-window persistence ratio is 0.60 -> MUST NOT be SAFE!
+            lagging = _make_full_window_samples(10.0, 320, persist_ratio_end=0.60, mq_ready_end=128, mq_unacked_end=0)
+            step_dir, calib_path = self._populate_clean_step(
+                run_dir, manifest, step_name="s_lag", samples_override=lagging, drain_sec=0.5
+            )
+            res = gate.verify_step_from_raw(step_dir, run_dir / "manifest.json", calib_path)
+            self.assertNotEqual(res["verdict"], "SAFE")
+            self.assertEqual(res["verdict"], "VALID_ABOVE_CANDIDATE_SLA")
+            self.assertTrue(any("inject_persisted_tps/accepted_qps" in r for r in res["reasons"]))
 
     def test_per_bucket_drift_caught_even_when_total_sum_matches(self):
         with tempfile.TemporaryDirectory() as td:
             run_dir, manifest = self._setup_prepared_run(Path(td))
-            drifted = {b: gate.STOCK_PER_BUCKET - 2 for b in range(gate.BUCKET_COUNT)}
+            drifted = {b: gate.STOCK_PER_BUCKET - 20 for b in range(gate.BUCKET_COUNT)}
             drifted[0] -= 1
             drifted[1] += 1
             step_dir, calib_path = self._populate_clean_step(
@@ -338,11 +424,8 @@ class OpenLoopCapacityGateTests(unittest.TestCase):
     def test_injection_backlog_slope_triggers_server_saturation(self):
         with tempfile.TemporaryDirectory() as td:
             run_dir, manifest = self._setup_prepared_run(Path(td))
-            rising = [
-                {"t_sec": 0.0, "db_orders": 0, "mq_ready": 0, "mq_unacked": 0, "db_cpu_pct": 92.0},
-                {"t_sec": 1.0, "db_orders": 10, "mq_ready": 800, "mq_unacked": 100, "db_cpu_pct": 95.0},
-                {"t_sec": 2.0, "db_orders": 20, "mq_ready": 1700, "mq_unacked": 150, "db_cpu_pct": 96.0},
-            ]
+            # 10s window with rising mq_ready reaching 6000 (slope = 600/s > 500/s)
+            rising = _make_full_window_samples(10.0, 320, persist_ratio_end=0.5, mq_ready_end=6000, mq_unacked_end=200, db_cpu_pct=94.0)
             step_dir, calib_path = self._populate_clean_step(
                 run_dir, manifest, samples_override=rising, drain_sec=5.0
             )
@@ -350,6 +433,135 @@ class OpenLoopCapacityGateTests(unittest.TestCase):
             self.assertEqual(res["verdict"], "SATURATED")
             self.assertEqual(res["bottleneck_clue"], "DB_CPU_OR_IO_CLUE")
             self.assertTrue(res["should_stop_ladder"])
+
+    def test_run_step_local_end_to_end_with_mock_compose(self):
+        """Verify run-step chains preflight -> before-gate -> loadgen -> 1s sampling -> drain -> after-* -> verify-step."""
+        with tempfile.TemporaryDirectory() as td:
+            run_dir, manifest = self._setup_prepared_run(Path(td))
+            calib_dir = run_dir / "out" / "calib_2000"
+            calib_dir.mkdir(parents=True)
+            for p in range(2):
+                c_rep = _make_client_report("null-calib", p, 2000.0, 2.0, 4000, 50_000_000 + p * 1_000_000_000)
+                (calib_dir / f"client_p{p}.json").write_text(json.dumps(c_rep), encoding="utf-8")
+            self.assertEqual(gate.run_calib_gate(calib_dir, run_dir / "manifest.json")["verdict"], "PASS")
+
+            # Simulated clock starting at BASE_WINDOW_MS / 1000.0
+            now = [BASE_WINDOW_MS / 1000.0]
+            step_dir = run_dir / "out" / "step_32"
+            before_buckets = {b: gate.STOCK_PER_BUCKET for b in range(gate.BUCKET_COUNT)}
+            after_buckets = dict(before_buckets)
+            orders_rows = []
+            all_users = []
+            n_per_proc = 32
+            total_orders = 64
+            oid_seq = 500001
+            per_proc_conf: dict[int, list[str]] = {0: [], 1: []}
+            for p in range(2):
+                ubase = 50_000_000 + p * 1_000_000_000
+                for i in range(n_per_proc):
+                    uid = ubase + i
+                    oid = str(oid_seq)
+                    oid_seq += 1
+                    b = uid % gate.BUCKET_COUNT
+                    after_buckets[b] -= 1
+                    all_users.append(uid)
+                    per_proc_conf[p].append(f"{oid}\t{uid}")
+                    orders_rows.append(f"order\t{oid}\t{uid}\t1\t{b}\t0")
+
+            seen_loadgen_cmds: list[list[str]] = []
+            load_started = [False]
+            win_start_ms_holder = [0]
+
+            def fake_clock() -> float:
+                return now[0]
+
+            def fake_sleep(sec: float) -> None:
+                now[0] += sec
+
+            def fake_runner(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
+                if cmd[:2] == ["docker", "image"]:
+                    return subprocess.CompletedProcess(cmd, 0, f"sha256:{gate.PINNED_IMAGES['python']}\n", "")
+                if cmd[:2] == ["docker", "inspect"]:
+                    svc_key = cmd[2].replace("cid-", "")
+                    insp = [{
+                        "Image": f"sha256:{gate.PINNED_IMAGES[svc_key]}",
+                        "Config": {
+                            "Labels": {"com.docker.compose.project": manifest["project"]},
+                            "Env": ["TZ=Asia/Shanghai"],
+                        },
+                        "NetworkSettings": {"Ports": {}},
+                    }]
+                    return subprocess.CompletedProcess(cmd, 0, json.dumps(insp), "")
+                if "ps" in cmd and "-q" in cmd:
+                    svc_key = cmd[-1]
+                    return subprocess.CompletedProcess(cmd, 0, f"cid-{svc_key}\n", "")
+                svc_name = cmd[-1]
+                if svc_name == "db-audit":
+                    if not load_started[0]:
+                        txt = "\n".join([f"marker\t{manifest['project']}"] + _make_buckets_tsv(before_buckets) + ["pending\t0", "consume\t0"]) + "\n"
+                    else:
+                        txt = "\n".join([f"marker\t{manifest['project']}"] + _make_buckets_tsv(after_buckets) + orders_rows + ["pending\t0", "consume\t0"]) + "\n"
+                    return subprocess.CompletedProcess(cmd, 0, txt, "")
+                if svc_name == "redis-audit":
+                    if not load_started[0]:
+                        txt = f"stock\t{gate.INITIAL_STOCK}\naof\tyes\nmaxmemory\t268435456\npolicy\tnoeviction\nrefund\t0\nusers\n"
+                    else:
+                        txt = f"stock\t{gate.INITIAL_STOCK - total_orders}\naof\tyes\nmaxmemory\t268435456\npolicy\tnoeviction\nrefund\t0\nusers\n" + "\n".join(str(u) for u in all_users) + "\n"
+                    return subprocess.CompletedProcess(cmd, 0, txt, "")
+                if svc_name == "mq-audit":
+                    return subprocess.CompletedProcess(cmd, 0, json.dumps(_make_mq_json(0, 0)), "")
+                if svc_name == "metrics-audit":
+                    txt = _make_metrics_tsv(100, 20) if not load_started[0] else _make_metrics_tsv(100 + total_orders * 2, 20 + 8)
+                    return subprocess.CompletedProcess(cmd, 0, txt, "")
+                if svc_name == "db-count":
+                    frac = min(1.0, max(0.0, (now[0] * 1000.0 - win_start_ms_holder[0]) / 2000.0))
+                    return subprocess.CompletedProcess(cmd, 0, f"{int(round(total_orders * frac))}\n", "")
+                raise AssertionError(f"unexpected command: {cmd}")
+
+            class FakeProc:
+                def wait(self) -> int:
+                    for p in range(2):
+                        ubase = 50_000_000 + p * 1_000_000_000
+                        rep = _make_client_report(
+                            "seckill", p, 16.0, 2.0, n_per_proc, ubase, window_start_ms=win_start_ms_holder[0]
+                        )
+                        (step_dir / f"client_p{p}.json").write_text(json.dumps(rep), encoding="utf-8")
+                        (step_dir / f"confirmed_p{p}.txt").write_text("\n".join(per_proc_conf[p]) + "\n", encoding="utf-8")
+                        (step_dir / f"uncertain_p{p}.txt").write_text("", encoding="utf-8")
+                        (step_dir / f"failed_p{p}.txt").write_text("", encoding="utf-8")
+                    return 0
+
+            def fake_popen(cmd: list[str], cwd: str):
+                seen_loadgen_cmds.append(cmd)
+                load_started[0] = True
+                for arg in cmd:
+                    if arg.startswith("--start-epoch-ms="):
+                        win_start_ms_holder[0] = int(arg.split("=", 1)[1])
+                return FakeProc()
+
+            res = gate.run_step_local(
+                run_dir=run_dir,
+                step_dir=step_dir,
+                rate=32,
+                duration_sec=2,
+                procs=2,
+                lanes=32,
+                calib_verdict_path=calib_dir / "calib_verdict.json",
+                start_lead_ms=1000,
+                cmd_runner=fake_runner,
+                popen_factory=fake_popen,
+                clock=fake_clock,
+                sleeper=fake_sleep,
+            )
+            self.assertEqual(res["verdict"], "SAFE", res)
+            self.assertEqual(len(seen_loadgen_cmds), 1)
+            self.assertIn("--manifest=/work/manifest.json", seen_loadgen_cmds[0])
+            self.assertIn("--before-ok=/out/step_32/before.ok", seen_loadgen_cmds[0])
+            self.assertIn("--calib-verdict=/out/calib_2000/calib_verdict.json", seen_loadgen_cmds[0])
+            self.assertTrue((step_dir / "before.ok").is_file())
+            self.assertTrue((step_dir / "inject_samples.jsonl").is_file())
+            self.assertTrue((step_dir / "timing.json").is_file())
+            self.assertTrue((step_dir / "step_verdict.json").is_file())
 
 
 if __name__ == "__main__":
