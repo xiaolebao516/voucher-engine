@@ -1,0 +1,86 @@
+# Sanitized Docker Compose template for isolated synthetic fault stack ve-p0v-fault2-20261212.
+# Place in a NEW dedicated RUN directory alongside init.sql (DB=voucher_p0vfault2,
+# sentinel=ve-p0v-fault2-20261212), jars/p0-a3f5c490.jar, and the patched harness scripts.
+# All credentials MUST come from local environment variables; never commit real secrets.
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: ve-p0vfault2-mysql
+    restart: "no"
+    labels:
+      p0v.run: "ve-p0v-fault2-20261212"
+    environment:
+      TZ: Asia/Shanghai
+      MYSQL_DATABASE: voucher_p0vfault2
+      MYSQL_USER: ${P0V_MYSQL_USER:?set P0V_MYSQL_USER}
+      MYSQL_PASSWORD: ${P0V_MYSQL_PASSWORD:?set P0V_MYSQL_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${P0V_MYSQL_ROOT_PASSWORD:?set P0V_MYSQL_ROOT_PASSWORD}
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --innodb-flush-log-at-trx-commit=1
+      - --sync-binlog=1
+    volumes:
+      - ve-p0v-fault2-20261212-mysql:/var/lib/mysql
+      - ./init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    networks:
+      - ve-p0vfault2-net
+
+  redis:
+    image: redis:7-alpine
+    container_name: ve-p0vfault2-redis
+    restart: "no"
+    labels:
+      p0v.run: "ve-p0v-fault2-20261212"
+    environment:
+      TZ: Asia/Shanghai
+    volumes:
+      - ve-p0v-fault2-20261212-redis:/data
+    networks:
+      - ve-p0vfault2-net
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: ve-p0vfault2-mq
+    restart: "no"
+    labels:
+      p0v.run: "ve-p0v-fault2-20261212"
+    environment:
+      TZ: Asia/Shanghai
+      RABBITMQ_DEFAULT_VHOST: p0vfault2
+      RABBITMQ_DEFAULT_USER: ${P0V_RABBIT_USER:?set P0V_RABBIT_USER}
+      RABBITMQ_DEFAULT_PASS: ${P0V_RABBIT_PASSWORD:?set P0V_RABBIT_PASSWORD}
+    ports:
+      - "127.0.0.1:25743:15672"
+    volumes:
+      - ve-p0v-fault2-20261212-mq:/var/lib/rabbitmq
+    networks:
+      - ve-p0vfault2-net
+
+  probe:
+    image: python:3.12-slim
+    container_name: ve-p0vfault2-probe
+    restart: "no"
+    labels:
+      p0v.run: "ve-p0v-fault2-20261212"
+    environment:
+      TZ: Asia/Shanghai
+    command: ["sleep", "infinity"]
+    volumes:
+      - .:/work
+    networks:
+      - ve-p0vfault2-net
+
+networks:
+  ve-p0vfault2-net:
+    name: ve-p0vfault2-net
+    driver: bridge
+
+volumes:
+  ve-p0v-fault2-20261212-mysql:
+    name: ve-p0v-fault2-20261212-mysql
+  ve-p0v-fault2-20261212-redis:
+    name: ve-p0v-fault2-20261212-redis
+  ve-p0v-fault2-20261212-mq:
+    name: ve-p0v-fault2-20261212-mq
