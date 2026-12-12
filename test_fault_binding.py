@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 PATCH = Path(__file__).with_name("p0-fault-binding.patch")
-# Optional explicit paths to reviewed base copies (p0v_harness.py with f3acf48d
+# Required explicit paths to reviewed base copies (p0v_harness.py with f3acf48d
 # Desktop bind fix applied, p0v_fault_harness.py @ 3e63eb59, load_ids.py @ 84b9e99e)
 # and the patched copies after applying p0-fault-binding.patch.
 BASE_DIR = os.environ.get("FAULT_REVIEW_BASE_DIR")
@@ -185,11 +185,9 @@ class FaultBindingPatchTest(unittest.TestCase):
         self.assertEqual(removed, ['    if host != "ve-p0v2-app" or port != 8081:'])
         self.assertEqual(added, ['    if host != "ve-p0vfault-app" or port != 8081:'])
 
-    @unittest.skipUnless(
-        BASE_DIR and PATCHED_DIR,
-        "Set FAULT_REVIEW_BASE_DIR and FAULT_REVIEW_PATCHED_DIR to verify patched modules offline",
-    )
     def test_actual_patched_modules_and_identity(self):
+        self.assertTrue(BASE_DIR and PATCHED_DIR,
+                        "Set FAULT_REVIEW_BASE_DIR and FAULT_REVIEW_PATCHED_DIR; actual module checks are mandatory")
         base, target = Path(BASE_DIR), Path(PATCHED_DIR)
         self.assertNotEqual(base.resolve(), target.resolve())
 
@@ -326,6 +324,38 @@ class FaultBindingPatchTest(unittest.TestCase):
             wrong_work = dict(info, Mounts=[{"Type": "bind", "Source": str(child), "Destination": "/work"}])
             with self.assertRaises(SystemExit):
                 h.verify_container_network_and_mounts(probe, wrong_work, identity)
+
+            # Exercise the changed fault-module identity lookup itself with
+            # synthetic inspect data. All Docker I/O is mocked, no scenario runs.
+            redis_name = "ve-p0vfault-redis"
+            redis_entry = identity["containers"][redis_name]
+            redis_info = {
+                "Id": redis_entry["id"],
+                "Config": {"Labels": {"p0v.run": h.RUN_ID}},
+                "State": {"Status": "running", "StartedAt": "synthetic-start"},
+                "NetworkSettings": info["NetworkSettings"],
+                "Mounts": [{"Type": "volume", "Name": redis_entry["volumes"][0],
+                            "Destination": "/data"}],
+            }
+            with patch.dict(h.BOUND, {redis_name: redis_entry["id"]}, clear=True), \
+                    patch.object(h, "EXPECTED_STACK_IDENTITY", identity), \
+                    patch.object(h, "verify_container_image") as verify_image, \
+                    patch.object(h, "docker_inspect", return_value=redis_info) as inspect:
+                self.assertEqual(fh.verify_dedicated_redis_identity()["id"], redis_entry["id"])
+                inspect.assert_called_once_with(redis_name)
+                verify_image.assert_called_once_with(redis_name, redis_info)
+                for wrong in (
+                    dict(redis_info, Id="f" * 64),
+                    dict(redis_info, Config={"Labels": {"p0v.run": "ve-p0v-20261212"}}),
+                    dict(redis_info, Mounts=[{"Type": "volume", "Name": "ve-p0v2-20261212-redis",
+                                             "Destination": "/data"}]),
+                    dict(redis_info, NetworkSettings={"Networks": {"ve-p0vs2re-net": {
+                        "NetworkID": identity["network_id"]}}}),
+                ):
+                    inspect.return_value = wrong
+                    with self.assertRaises(SystemExit) as raised:
+                        fh.verify_dedicated_redis_identity()
+                    self.assertEqual(raised.exception.code, h.EXIT_REFUSED)
 
 
 if __name__ == "__main__":

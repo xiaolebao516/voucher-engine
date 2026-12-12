@@ -39,17 +39,14 @@
 ## 4. 独立审查入口与离线验证（供 Independent GPT 定点审）
 
 1. **只读核对补丁**：审查 `p0-fault-binding.patch` 仅改动 `p0v_fault_harness.py`、`p0v_harness.py`、`load_ids.py` 三文件，且每对 `-`/`+` 行严格对应第 2 节 1-to-1 目标映射。
-2. **离线补丁单测**（零 Docker / 零凭证）：
-   ```bash
-   python3 -m unittest -v test_fault_binding.py
-   ```
-3. **离线应用补丁后实模块校验**（先对基线 `p0v_harness.py` 应用 `f3acf48d` 的 `p0v_harness_docker_desktop_bind_fix.patch`，再应用 `p0-fault-binding.patch` 至独立副本目录）：
+2. **离线补丁与实模块校验（必须同时通过，零 Docker / 零凭证）**（先对基线 `p0v_harness.py` 应用 `f3acf48d` 的 `p0v_harness_docker_desktop_bind_fix.patch`，再应用 `p0-fault-binding.patch` 至独立副本目录）：
    ```bash
    FAULT_REVIEW_BASE_DIR=/path/to/base_with_f3acf48d \
    FAULT_REVIEW_PATCHED_DIR=/path/to/patched_fault_copy \
    python3 -m unittest -v test_fault_binding.py
-   python3 -m unittest -v test_bind_mount_isolation.py /path/to/patched_fault_copy/p0v_harness.py
+   python3 /path/to/test_bind_mount_isolation.py /path/to/patched_fault_copy/p0v_harness.py
    ```
+   必须显式提供两个副本目录；实模块校验不得跳过。Redis 身份验证使用合成 inspect 数据和 mock，不运行任何故障场景。
 
 ## 5. 审过后的执行前只读核对清单（尚未授权执行，勿提前操作 EE317）
 

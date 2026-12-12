@@ -9,7 +9,7 @@
 +Strictly scoped to local synthetic-data isolated stack (ve-p0vfault-*) reliability verification:
  - S4a (s4a-intrabatch):    Intra-batch duplicate orderId & duplicate userId transaction/Lua compensation.
  - S4b (s4b-crossbatch):    Cross-batch redelivered orderId & duplicate userId transaction/Lua compensation.
-@@ -82,7 +82,7 @@ def publish_mq_messages(messages: list[dict[str, Any]]) -> None:
+@@ -81,7 +81,7 @@ def publish_mq_messages(messages: list[dict[str, Any]]) -> None:
          [
              "docker", "exec", "-i",
              "-e", f"P0V_RABBIT_USER={h.env_required('P0V_RABBIT_USER')}",
@@ -27,7 +27,7 @@
      proc = h.run(cmd, check=False, timeout=30)
      return proc.returncode == 0, (proc.stdout or "") + "\n" + (proc.stderr or "")
  
-@@ -389,23 +389,23 @@ def run_s4b_crossbatch() -> tuple[int, dict[str, Any], dict | None]:
+@@ -390,23 +390,23 @@ def run_s4b_crossbatch() -> tuple[int, dict[str, Any], dict | None]:
  def run_s5_restart() -> tuple[int, dict[str, Any], dict | None]:
 -    """S5: Mid-consumption ve-p0v2-app restart, unacked redelivery & per-order set-diff audit."""
 +    """S5: Mid-consumption ve-p0vfault-app restart, unacked redelivery & per-order set-diff audit."""
