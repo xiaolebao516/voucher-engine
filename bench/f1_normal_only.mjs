@@ -25,8 +25,8 @@
  * After independent fresh-stack identity, image ID, build/file pin and runtime
  * checks, an authorized operator can collect the fixed audit services' stdout
  * as out/before-db.tsv, before-redis.tsv, before-mq.json and corresponding
- * after-* files. Before snapshot must follow normal voucher prewarming;
- * no Redis writes are provided here. The normal probe requires the local
+ * after-* files. Before snapshot must follow the fixed warmup service (normal business API,
+ * fresh isolated stack only, after independent identity verification). The normal probe requires the local
  * before.ok file created by this tool. Its only HTTP traffic is the existing
  * client's normal GET/POST flow; no target or scenario switch is exposed.
  *
@@ -141,14 +141,15 @@ function config(project,stage){
     "SELECT 'db',VERSION(),@@global.transaction_isolation,@@session.transaction_isolation,@@global.innodb_flush_log_at_trx_commit,@@global.sync_binlog,@@global.innodb_buffer_pool_size",
     "SELECT 'bucket',bucket_id,stock FROM tb_voucher_stock_bucket WHERE voucher_id=1 ORDER BY bucket_id",
     "SELECT 'order',id,user_id,voucher_id,stock_bucket_id,status FROM tb_voucher_order ORDER BY id",
-    "SELECT 'pending',COUNT(*) FROM tb_local_message WHERE status<>1",
+    "SELECT 'pending',COUNT(*) FROM tb_local_message",
     "SELECT 'consume',COUNT(*) FROM tb_mq_consume_log","COMMIT"].join(";");
   const services={
     mysql:attach("mysql:8.0",{environment:dbEnv,command:["--transaction-isolation=REPEATABLE-READ","--innodb-flush-log-at-trx-commit=1","--sync-binlog=1","--innodb-buffer-pool-size=268435456"],volumes:["dbdata:/var/lib/mysql","./schema.sql:/docker-entrypoint-initdb.d/01-f1.sql:ro"],healthcheck:{test:["CMD","mysqladmin","ping","-h","127.0.0.1"],interval:"2s",timeout:"3s",retries:90}}),
     redis:attach("redis:7-alpine",{command:["redis-server","--appendonly","yes","--maxmemory","256mb","--maxmemory-policy","noeviction"],volumes:["redisdata:/data"],healthcheck:{test:["CMD","redis-cli","ping"],interval:"2s",timeout:"3s",retries:60}}),
     rabbitmq:attach("rabbitmq:3.13-management-alpine",{environment:mqEnv,volumes:["mqdata:/var/lib/rabbitmq"],healthcheck:{test:["CMD","rabbitmq-diagnostics","-q","ping"],interval:"3s",timeout:"5s",retries:60}}),
     app:attach("eclipse-temurin:17-jre",{networks:{isolated:{aliases:["f1-normal-app"]}},depends_on:{mysql:{condition:"service_healthy"},redis:{condition:"service_healthy"},rabbitmq:{condition:"service_healthy"}},entrypoint:["java","-jar","/app/app.jar"],volumes:["./app.jar:/app/app.jar:ro"],environment:{SPRING_DATASOURCE_URL:"jdbc:mysql://mysql:3306/voucher_f1normal?useSSL=false&allowPublicKeyRetrieval=true&rewriteBatchedStatements=true",SPRING_DATASOURCE_USERNAME:"f1app",SPRING_DATASOURCE_PASSWORD:"${F1_DB_PASSWORD:?synthetic only}",SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE:"10",SPRING_DATASOURCE_HIKARI_TRANSACTION_ISOLATION:"TRANSACTION_REPEATABLE_READ",SPRING_DATA_REDIS_HOST:"redis",SPRING_DATA_REDIS_PORT:"6379",SPRING_RABBITMQ_HOST:"rabbitmq",SPRING_RABBITMQ_PORT:"5672",SPRING_RABBITMQ_USERNAME:"f1normal",SPRING_RABBITMQ_PASSWORD:"${F1_MQ_PASSWORD:?synthetic only}",SPRING_RABBITMQ_VIRTUAL_HOST:"f1normal",SECKILL_RATE_LIMIT_ENABLED:"false",SECKILL_ORDER_CONSUMER_CONCURRENCY:"4",SECKILL_ORDER_CONSUMER_BATCH_SIZE:"250",SECKILL_ORDER_CONSUMER_PREFETCH:"500",SECKILL_ORDER_CONSUMER_RECEIVE_TIMEOUT_MS:"10",SERVER_PORT:"8081"}}),
-    probe:attach("python:3.12-slim",{profiles:["normal"],depends_on:{app:{condition:"service_started"}},entrypoint:["python","/work/probe.py"],environment:{TARGET_HOST:"f1-normal-app",TARGET_PORT:"8081",LOAD_PROC_ID:"0"},volumes:["./probe.py:/work/probe.py:ro","./load_ids.py:/work/load_ids.py:ro","./out:/out"]}),
+    warmup:attach("python:3.12-slim",{profiles:["setup"],entrypoint:["python","-c","import pathlib, urllib.request; assert not pathlib.Path('/out/before.ok').exists(); opener=urllib.request.build_opener(urllib.request.ProxyHandler({})); req=urllib.request.Request('http://f1-normal-app:8081/api/voucher/1/warmup',method='POST'); response=opener.open(req,timeout=10); assert response.status==200; response.close()"],volumes:["./out:/out:ro"]}),
+    probe:attach("python:3.12-slim",{profiles:["normal"],depends_on:{app:{condition:"service_started"}},entrypoint:["python","/work/probe.py"],environment:{TARGET_HOST:"f1-normal-app",TARGET_PORT:"8081",LOAD_PROC_ID:"0",F1_RUN_PROJECT:project},volumes:["./probe.py:/work/probe.py:ro","./load_ids.py:/work/load_ids.py:ro","./out:/out"]}),
     "db-audit":attach("mysql:8.0",{profiles:profile,entrypoint:["mysql","--host=mysql","--user=f1audit","--database=voucher_f1normal","--batch","--raw","--skip-column-names","--execute",sql],environment:auditEnv}),
     "redis-audit":attach("redis:7-alpine",{profiles:profile,entrypoint:["sh","-ec","printf 'stock\\t'; redis-cli -h redis --raw GET seckill:stock:1; printf 'aof\\t'; redis-cli -h redis --raw CONFIG GET appendonly | tail -n 1; printf 'maxmemory\\t'; redis-cli -h redis --raw CONFIG GET maxmemory | tail -n 1; printf 'policy\\t'; redis-cli -h redis --raw CONFIG GET maxmemory-policy | tail -n 1; printf 'refund\\t'; redis-cli -h redis --raw SCARD seckill:refund:1; printf 'users\\n'; redis-cli -h redis --raw SMEMBERS seckill:order:1"]}),
     "mq-audit":attach("python:3.12-slim",{profiles:profile,entrypoint:["python","/work/mq_audit.py"],environment:{F1_MQ_PASSWORD:"${F1_MQ_PASSWORD:?synthetic only}"},volumes:["./mq_audit.py:/work/mq_audit.py:ro"]})
@@ -159,19 +160,20 @@ function config(project,stage){
 function parseSnapshot(db,redis,mq,run){
   const s={project:run.project,buckets:[],orders:[],redis_users:[],queues:{}};
   const lines=db.trim().split(/\r?\n/);let marker=0,meta=0,pending=0,consume=0;
+  const nat=x=>{need(typeof x==="string"&&/^\d+$/.test(x)&&integer(Number(x)),"invalid numeric snapshot field");return Number(x)};
   for(const line of lines){const x=line.split("\t");switch(x[0]){
     case "marker":need(x.length===2&&++marker===1,"invalid marker");s.marker=x[1];break;
-    case "db":need(x.length===7&&++meta===1,"invalid db metadata");[s.mysql_version,s.global_isolation,s.session_isolation]=x.slice(1,4);s.double1=x[4]==="1"&&x[5]==="1";s.buffer_pool_bytes=Number(x[6]);break;
-    case "bucket":need(x.length===3,"invalid bucket row");s.buckets.push({id:Number(x[1]),stock:Number(x[2])});break;
-    case "order":need(x.length===6&&x[4]!=="NULL","invalid order row");s.orders.push({id:x[1],user:x[2],voucher:Number(x[3]),bucket:Number(x[4]),status:Number(x[5])});break;
-    case "pending":need(x.length===2&&++pending===1,"invalid pending count");s.pending_outbox=Number(x[1]);break;
-    case "consume":need(x.length===2&&++consume===1,"invalid consume count");s.consume_log=Number(x[1]);break;
+    case "db":need(x.length===7&&++meta===1,"invalid db metadata");[s.mysql_version,s.global_isolation,s.session_isolation]=x.slice(1,4);s.double1=x[4]==="1"&&x[5]==="1";s.buffer_pool_bytes=nat(x[6]);break;
+    case "bucket":need(x.length===3,"invalid bucket row");s.buckets.push({id:nat(x[1]),stock:nat(x[2])});break;
+    case "order":need(x.length===6&&x[4]!=="NULL","invalid order row");s.orders.push({id:x[1],user:x[2],voucher:nat(x[3]),bucket:nat(x[4]),status:nat(x[5])});break;
+    case "pending":need(x.length===2&&++pending===1,"invalid pending count");s.pending_outbox=nat(x[1]);break;
+    case "consume":need(x.length===2&&++consume===1,"invalid consume count");s.consume_log=nat(x[1]);break;
     default:throw Error("unexpected SQL audit output");
   }}
   need(marker===1&&meta===1&&pending===1&&consume===1,"incomplete SQL snapshot");
   const rl=redis.trimEnd().split(/\r?\n/);need(rl.length>=6&&rl[5]==="users","incomplete Redis snapshot");
   const val=(i,k)=>{const x=rl[i].split("\t");need(x.length===2&&x[0]===k&&x[1]!=="","invalid Redis "+k);return x[1]};
-  s.redis_stock=Number(val(0,"stock"));s.redis_aof=val(1,"aof");s.redis_maxmemory=Number(val(2,"maxmemory"));s.redis_policy=val(3,"policy");s.refund_members=Number(val(4,"refund"));s.redis_users=rl.slice(6).filter(Boolean);
+  s.redis_stock=nat(val(0,"stock"));s.redis_aof=val(1,"aof");s.redis_maxmemory=nat(val(2,"maxmemory"));s.redis_policy=val(3,"policy");s.refund_members=nat(val(4,"refund"));s.redis_users=rl.slice(6).filter(Boolean);
   need(mq&&mq.vhost==="f1normal"&&Array.isArray(mq.queues),"invalid MQ snapshot");
   for(const q of mq.queues){need(typeof q.name==="string"&&!Object.hasOwn(s.queues,q.name),"duplicate MQ queue");s.queues[q.name]={durable:q.durable,ready:q.messages_ready,unacked:q.messages_unacknowledged,messages:q.messages,consumers:q.consumers}}
   return s;
@@ -185,6 +187,7 @@ function compareResults(old,neu,tol){
   for(const k of ["tps_loss_pct","p95_increase_pct","p99_increase_pct"])need(Number.isFinite(tol[k])&&tol[k]>=0&&tol[k]<=100,"missing/invalid pre-agreed threshold: "+k);
   const median=(xs,key)=>xs.map(x=>x[key]).sort((u,v)=>u-v)[1];
   const stats={};for(const k of ["persisted_tps","p95_ms","p99_ms"]){need(all.every(x=>Number.isFinite(x[k])&&x[k]>0),"missing performance metric: "+k);const l=median(old,k),r=median(neu,k);stats[k]={old:l,candidate:r,change_pct:100*(r/l-1),old_range:[Math.min(...old.map(x=>x[k])),Math.max(...old.map(x=>x[k]))],candidate_range:[Math.min(...neu.map(x=>x[k])),Math.max(...neu.map(x=>x[k]))]}}
+  for(const k of ["sql_per_order","transactions_per_order"]){need(all.every(x=>Number.isFinite(x[k])&&x[k]>=0),"missing counter: "+k);stats[k]={old:median(old,k),candidate:median(neu,k),delta:median(neu,k)-median(old,k)}}
   const slower=stats.persisted_tps.change_pct < -tol.tps_loss_pct||stats.p95_ms.change_pct>tol.p95_increase_pct||stats.p99_ms.change_pct>tol.p99_increase_pct;
   return {verdict:"COMPARABLE",performance:stats,decision:slower?"RETAIN_OLD_PER_USER_RULE_IF_NO_OLD_CORRECTNESS_FAILURE":"OWNER_REVIEW_REQUIRED_NO_AUTOMATIC_REPLACEMENT"};
 }
@@ -196,9 +199,10 @@ const write=(p,x)=>fs.writeFileSync(p,x,{flag:"wx",mode:0o600});
 const jwrite=(p,x)=>write(p,JSON.stringify(x,null,2)+"\n");
 const lines=p=>fs.readFileSync(p,"utf8").split(/\r?\n/).filter(Boolean);
 function located(n){need(/^ve-f1normal-(old|candidate)-(correctness|performance)-[123]-[a-f0-9]{24}$/.test(n),"invalid generated run name");return path.join(OUTPUT,n)}
+function configFingerprint(stage){return sha256(JSON.stringify({config:config("fixed-project",stage),client:PINS.client.blob,stock:STOCK,buckets:BUCKETS,concurrency:CONC,phase:stage}))}
 function openRun(n){
   const dir=located(n),m=json(path.join(dir,"manifest.json"));
-  need(m.project===n&&PINS[m.arm]?.sha===m.business_sha&&m.config_sha256===sha256(fs.readFileSync(path.join(dir,"compose.json"))),"run manifest/config mismatch");
+  need(m.project===n&&PINS[m.arm]?.sha===m.business_sha&&["correctness","performance"].includes(m.stage)&&m.config_fingerprint===configFingerprint(m.stage)&&m.config_sha256===sha256(fs.readFileSync(path.join(dir,"compose.json")))&&m.config_sha256===sha256(JSON.stringify(config(n,m.stage),null,2)+"\n"),"run manifest/config mismatch");
   for(const [file,digest] of Object.entries(m.files)){need(["app.jar","schema.sql","load_ids.py","probe.py","mq_audit.py"].includes(file)&&sha256(fs.readFileSync(path.join(dir,file)))===digest,"material hash mismatch")}
   need(Object.keys(m.files).length===5&&m.files["app.jar"]===m.jar_sha256,"missing file pins");
   const e=json(path.join(dir,"out","environment.json"));
@@ -210,6 +214,7 @@ function openRun(n){
 function snapshot(dir,tag,m){const d=path.join(dir,"out");return parseSnapshot(fs.readFileSync(path.join(d,tag+"-db.tsv"),"utf8"),fs.readFileSync(path.join(d,tag+"-redis.tsv"),"utf8"),json(path.join(d,tag+"-mq.json")),m)}
 function verify(n){
   const {dir,m,e}=openRun(n),out=path.join(dir,"out");
+  need(fs.readFileSync(path.join(out,"before.ok"),"utf8").trim()===n,"before gate missing");
   const result=checkNormal(m,snapshot(dir,"before",m),snapshot(dir,"after",m),json(path.join(out,"client.json")),lines(path.join(out,"confirmed.txt")),lines(path.join(out,"uncertain.txt")));
   const timing=json(path.join(out,"timing.json"));
   need(Number.isFinite(timing.drain_sec)&&timing.drain_sec>=0&&Number.isFinite(timing.verify_wait_sec)&&timing.verify_wait_sec>=0,"missing drain/verification timing");
@@ -225,7 +230,7 @@ function approval(){
 }
 const probeSource=(stage)=>`import os, pathlib, subprocess, sys
 out=pathlib.Path("/out")
-if not (out/"before.ok").is_file() or (out/"client.json").exists():
+if not (out/"before.ok").is_file() or (out/"before.ok").read_text(encoding="utf-8").strip()!=os.environ.get("F1_RUN_PROJECT") or (out/"client.json").exists():
     raise SystemExit("refusing unapproved or already used normal probe")
 if os.environ.get("TARGET_HOST") != "f1-normal-app" or os.environ.get("TARGET_PORT") != "8081":
     raise SystemExit("refusing target")
@@ -239,7 +244,8 @@ const mqSource=`import os, json, urllib.request, base64
 request=urllib.request.Request("http://rabbitmq:15672/api/queues/f1normal")
 value="f1normal:"+os.environ["F1_MQ_PASSWORD"]
 request.add_header("Authorization","Basic "+base64.b64encode(value.encode()).decode())
-with urllib.request.urlopen(request,timeout=10) as response:
+opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+with opener.open(request,timeout=10) as response:
     rows=json.load(response)
 fields=("name","durable","messages_ready","messages_unacknowledged","messages","consumers")
 print(json.dumps({"vhost":"f1normal","queues":[{k:r[k] for k in fields} for r in rows]}))
@@ -262,12 +268,12 @@ function prepare(arm,stage,round){
   const ct=client.toString("utf8");need(ct.includes('if HOST != "ve-p0v-app" or PORT != 8081:'),"client target guard not found");
   const bound=ct.replace('if HOST != "ve-p0v-app" or PORT != 8081:','if HOST != "f1-normal-app" or PORT != 8081:');
   const compose=JSON.stringify(config(project,stage),null,2)+"\n";
-  fs.mkdirSync(OUTPUT,{recursive:true});fs.mkdirSync(dir,{mode:0o700});fs.mkdirSync(path.join(dir,"out"),{mode:0o700});
+  fs.mkdirSync(OUTPUT,{recursive:true});if(!fs.existsSync(path.join(OUTPUT,".gitignore")))write(path.join(OUTPUT,".gitignore"),"*\n");fs.mkdirSync(dir,{mode:0o700});fs.mkdirSync(path.join(dir,"out"),{mode:0o700});
   const materials={"app.jar":jar,"schema.sql":schema,"load_ids.py":bound,"probe.py":probeSource(stage),"mq_audit.py":mqSource};
   for(const [name,data] of Object.entries(materials))write(path.join(dir,name),data);
   write(path.join(dir,".env"),"F1_DB_PASSWORD="+db+"\nF1_ROOT_PASSWORD="+root+"\nF1_MQ_PASSWORD="+mq+"\nF1_AUDIT_PASSWORD="+audit+"\n");
   write(path.join(dir,"compose.json"),compose);
-  const fingerprint=sha256(JSON.stringify({config:config("fixed-project",stage),client:PINS.client.blob,stock:STOCK,buckets:BUCKETS,concurrency:CONC,phase:stage}));
+  const fingerprint=configFingerprint(stage);
   jwrite(path.join(dir,"manifest.json"),{project,arm,stage,round,business_sha:PINS[arm].sha,jar_sha256:build.jar_sha256,config_sha256:sha256(compose),config_fingerprint:fingerprint,files:Object.fromEntries(Object.entries(materials).map(([n,v])=>[n,sha256(v)])),expected_image_ids:PINS.images,acceptance_sha256:approved?.digest??null,expected_hardware:approved?.hardware??null});
   console.log(JSON.stringify({project,stage,arm,prepared:true,execution_authorized:false,required_next:"independent fresh-stack binding and owner authorization; do not commit local materials"}));
 }
