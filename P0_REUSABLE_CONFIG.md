@@ -1,0 +1,84 @@
+# P0 可复用配置草案
+
+状态：**草案**。来源是最近一次正式 S0 通过时的实际配置。新隔离库已批准沿用这里的库配置。本文没有凭证、连接串、主机端口、容器编号或机器信息。
+
+尚未写入新环境的真实预检，也还没有按原流程整理重建和复位步骤。因此**不标已验证**。Neon 的定点候选复核完成前，本文不授权开跑。已经通过的 14 项离线检查不在这里重跑。
+
+证据批次 `20261212T061930Z-preflight-172244`，退出码 0，`verdict=PASS`。同一份记录见 [a39732d 报告](https://github.com/xiaolebao516/voucher-engine/blob/a39732d73abd401a04036df9104a22c27dedd091/REPORT.md)。
+
+## 固定制品
+
+| 制品 | 身份 |
+| --- | --- |
+| 业务树 | `a3f5c490ca07b08a5ff4578ffa4336f32a8bcbbf` |
+| 构建 | Spring Boot 父 POM `3.2.5`，构件 `voucher-engine` `1.0.0`，Java 17 |
+| 随 JAR 的库 | MyBatis-Plus `3.5.7`，Redisson `3.27.2` |
+| JAR SHA-256 | `6b4eb9230afb5c48919dd4128377391ff4b8c540e3cb890f07f0c74289515cb8` |
+| `p0v_harness.py` | `b73841664de27a6fed23eb57180e02a4d87db8b0f50b83d8d1d7e4fec63cba02` |
+| `load_ids.py` | `a615f5b2060ec2d91407dbefa3462722b47d01e2866042bf3eb5671acb2fef16` |
+| 当次 compose 文件 | `9127d81d60f0904e86e6ed7897302f634499d91967f8c71a757ad484422d83aa` |
+| 当次 `init.sql` | `fc87bb47b16abf28abbea7cbf90d067945e96b7bccde3271590c596d9fc16f7a` |
+
+预检钉住了前三项运行文件和 JAR。compose 哈希只标识那次文件，文件里有凭证，不能当作可复制的配置。
+
+## 固定镜像
+
+| 角色 | 引用 | 摘要里的版本 |
+| --- | --- | --- |
+| MySQL | `mysql:8.0` `sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b` | `8.0.46-1.el9` |
+| Redis | `redis:7-alpine` `sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe` | `7.4.12` |
+| RabbitMQ | `rabbitmq:3.13-management-alpine` `sha256:606d8c0d6b3c18d1da9afc53bc7cdb2a8d5486df91b5a9830e9e07626c9ae281` | `3.13.7` |
+| 应用 JRE | `eclipse-temurin:17-jre` `sha256:d5ba8a33c5ed157816c148ec3010926438430d197cd435324c9ef17fd86df75f` | `jdk-17.0.21.1+2` |
+| 探针 | `python:3.12-slim` `sha256:2f17fc044b579bab302c2e8054d3a686e2cb9a83de48e70534b94cd8ebbe06a9` | `3.12.14` |
+
+## 库配置
+
+这些是预检读到的值，也是启动参数。新隔离测试库沿用这一组，不另设一组。
+
+- 字符集 `utf8mb4`，排序 `utf8mb4_unicode_ci`
+- `innodb_flush_log_at_trx_commit=1`
+- `sync_binlog=1`
+- 缓冲池启动参数 `256M`；预检读到 `268435456`
+- 时区 `Asia/Shanghai`
+- 只使用该实例自己的库。哨兵一行，值等于该次运行身份
+- 八张表：`tb_voucher`、`tb_voucher_stock_bucket`（`stock >= 0`）、`tb_voucher_order`（`uk_user_voucher`，以及 `idx_status_create_time(status, create_time, id, voucher_id, user_id, stock_bucket_id)`）、`tb_mq_consume_log`、`tb_local_message`（`uk_biz`、`idx_status_next_retry`、`idx_status_update_time`）、`p0v_sentinel`、`p0v_http_ok`、`p0v_uncertain_user`
+- 初始插入只有一张合成券和一行哨兵。订单、库存桶、发件箱、消费日志都不在初始化插入里
+
+账号是该 MySQL 容器里的管理员，没有第二个业务账号，也没有额外 `GRANT`。这次正式预检实际读到了哨兵、当前库、上面三个持久化变量、`information_schema.INNODB_METRICS` 的 `lock_deadlocks`（`enabled`，计数 0）和 `PROCESSLIST`（没有其他活跃写语句）。`SET GLOBAL innodb_monitor_enable` 在测量函数 `measure()` 里，不在这次 `preflight` 里；这次通过没有执行它。
+
+## Redis 与 MQ
+
+Redis 启动为 `appendonly yes`、`maxmemory 256mb`、`maxmemory-policy noeviction`。预检读到 `PONG`、`maxmemory=268435456`、策略 `noeviction`。键数量这次预检文件没有记录，标缺测。
+
+RabbitMQ 配置文件只有 `loopback_users = none`。队列由该 JAR 的 `RabbitMqConfig` 在本栈 vhost 上声明，不是导入的旧定义。预检看到 6 条持久队列，消息都是 0：
+
+| 队列 | 消费者 | 消息 |
+| --- | --- | --- |
+| `order.create.queue` | 4 | 0 |
+| `order.dlq.queue` | 1 | 0 |
+| `order.timeout.dlq` | 1 | 0 |
+| `order.delay.queue` | 0 | 0 |
+| `order.retry.5s.queue` | 0 | 0 |
+| `order.retry.30s.queue` | 0 | 0 |
+
+六条队列当时都没有 `message_stats`。创建队列的死信参数、手动 ACK，以及 6 条通道 `confirm=true`（4 条预取 500、2 条预取 250），记录在上述报告的启动观察里，不是 `preflight.json` 的字段。JAR 内的监听配置是手动 ACK、`publisher-confirm-type=correlated`、publisher returns、`mandatory=true`。
+
+## 应用参数
+
+JAR 自带的本机地址和示例口令不是这次通过的配置。实际进程覆盖为：
+
+- 数据源、Redis、RabbitMQ 都用本栈服务名：`mysql:3306`、`redis:6379`、`rabbitmq:5672`
+- Hikari `maximum-pool-size=10`
+- `seckill.rate-limit.enabled=false`
+- 消费者 `concurrency=4`、`batch-size=250`、`prefetch=500`、`receive-timeout-ms=10`
+- 进程内端口 `8081`
+- 容器时区 `Asia/Shanghai`
+
+## 当时的顺序
+
+1. 空卷上先起 MySQL、Redis、RabbitMQ 和探针。MySQL 首次启动装入上面的 schema。
+2. MySQL 健康后，用固定 JAR 和上面的覆盖参数启动应用，让它声明交换机和队列。
+3. 应用的券接口可访问后，做只读的 ACK 与 confirm 观察。
+4. 再跑正式只读预检。预检本身不启容器、不清理队列。
+
+这一节只说明那次通过是怎么来的。新环境的重建步骤和复位步骤等真实预检通过后再补，补完才把本文改成已验证。
