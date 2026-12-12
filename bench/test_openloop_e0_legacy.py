@@ -518,8 +518,8 @@ class LegacyMain86dbf35eReconcileTests(unittest.TestCase):
 
     def test_legacy_fails_closed_on_missing_mq_fields_or_delay_ready_mismatch(self) -> None:
         cases = [
-            ("missing_delay_ready_field", {"after_mq_drop_field": (gate.DELAY_QUEUE, "messages_ready")}, "FAIL_CONSISTENCY"),
-            ("missing_create_unacked_field", {"after_mq_drop_field": ("order.create.queue", "messages_unacknowledged")}, "FAIL_CONSISTENCY"),
+            ("missing_delay_ready_field", {"after_mq_drop_field": (gate.DELAY_QUEUE, "messages_ready")}, "INCONCLUSIVE_MISSING_EVIDENCE"),
+            ("missing_create_unacked_field", {"after_mq_drop_field": ("order.create.queue", "messages_unacknowledged")}, "INCONCLUSIVE_MISSING_EVIDENCE"),
             ("delay_ready_mismatch_messages", {"after_delay_msgs": 56, "after_delay_ready": 55}, "FAIL_CONSISTENCY"),
             ("delay_queue_purged", {"after_delay_msgs": 0, "after_delay_ready": 0}, "FAIL_CONSISTENCY"),
             ("non_delay_unacked", {"after_create_unacked": 1}, "FAIL_CONSISTENCY"),
@@ -538,6 +538,282 @@ class LegacyMain86dbf35eReconcileTests(unittest.TestCase):
                 {"verdict": "SAFE", "reconcile_profile": "legacy-main-86dbf35e", "rates": {"planned_qps": 500, "accepted_qps": 500, "inject_persisted_tps": 500}},
             ])
 
+
+    def test_collect_live_environment_probes_actual_mount_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            run_dir, manifest = self._prep_legacy_dir(td, name="run_live_env_probe")
+            recorded_cmds: list[list[str]] = []
+            jar_sha = manifest["jar_sha256"]
+            schema_sha = manifest["schema_sql_sha256"]
+            cid_map = {
+                "mysql": "cid-mysql",
+                "redis": "cid-redis",
+                "rabbitmq": "cid-rabbit",
+                "app": "cid-app",
+                "null-server": "cid-null",
+            }
+            img_map = {
+                "cid-mysql": "sha256:" + gate.PINNED_IMAGES["mysql"],
+                "cid-redis": "sha256:" + gate.PINNED_IMAGES["redis"],
+                "cid-rabbit": "sha256:" + gate.PINNED_IMAGES["rabbitmq"],
+                "cid-app": "sha256:" + gate.PINNED_IMAGES["app"],
+                "cid-null": "sha256:" + "d" * 64,
+            }
+
+            import subprocess
+
+            def fake_runner(cmd: list[str], cwd: Path):
+                recorded_cmds.append(list(cmd))
+                def _ok(out: str) -> subprocess.CompletedProcess:
+                    return subprocess.CompletedProcess(cmd, 0, out, "")
+                if cmd[:2] == ["docker", "compose"] and "ps" in cmd and "-q" in cmd:
+                    svc = cmd[-1]
+                    return _ok(cid_map[svc] + "\n")
+                if cmd[:3] == ["docker", "image", "inspect"]:
+                    return _ok("sha256:" + gate.PINNED_IMAGES["python"] + "\n")
+                if cmd[:2] == ["docker", "inspect"]:
+                    target = cmd[-1]
+                    if target in img_map:
+                        obj = [{
+                            "Image": img_map[target],
+                            "Config": {
+                                "Labels": {"com.docker.compose.project": manifest["project"]},
+                                "Env": ["TZ=Asia/Shanghai"],
+                            },
+                            "NetworkSettings": {"Ports": {}},
+                        }]
+                        return _ok(json.dumps(obj))
+                    return _ok("sha256:" + gate.PINNED_IMAGES["python"] + "\n")
+                if cmd[:3] == ["docker", "exec", "cid-app"] and cmd[3:] == ["sha256sum", "/app/app.jar"]:
+                    return _ok(f"{jar_sha}  /app/app.jar\n")
+                if cmd[:3] == ["docker", "exec", "cid-mysql"] and cmd[3:] == ["sha256sum", "/docker-entrypoint-initdb.d/01-cap.sql"]:
+                    return _ok(f"{schema_sha}  /docker-entrypoint-initdb.d/01-cap.sql\n")
+                raise AssertionError(f"unexpected command: {cmd}")
+
+            before_metrics = (
+                "server\t8.0.46\t1\t1\tREPEATABLE-READ\t+08:00\n"
+                "instrument\ttransaction\tYES\tYES\n"
+                "consumer\tglobal_instrumentation\tYES\n"
+                "consumer\tthread_instrumentation\tYES\n"
+                "consumer\tevents_transactions_current\tYES\n"
+                "app_session\t1\ttransaction_isolation\tREPEATABLE-READ\n"
+                "questions\t100\t1\n"
+                "transactions\t20\t1\n"
+            )
+            env_out = gate._collect_live_environment(run_dir, manifest, before_metrics, cmd_runner=fake_runner)
+            self.assertEqual(env_out["mounted_jar_sha256"], jar_sha)
+            self.assertEqual(env_out["mounted_schema_sql_sha256"], schema_sha)
+            self.assertIn(["docker", "exec", "cid-app", "sha256sum", "/app/app.jar"], recorded_cmds)
+            self.assertIn(["docker", "exec", "cid-mysql", "sha256sum", "/docker-entrypoint-initdb.d/01-cap.sql"], recorded_cmds)
+            self.assertNotIn(["docker", "exec", "cid-mysql", "sha256sum", "/docker-entrypoint-initdb.d/init.sql"], recorded_cmds)
+
+    def test_mq_audit_collector_preserves_missing_or_invalid_fields_for_legacy_and_p0(self) -> None:
+        import http.client
+        import io
+        import os
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as td:
+            run_dir, manifest = self._prep_legacy_dir(td, name="run_mq_collector")
+            mq_script = (run_dir / "mq_audit.py").read_text(encoding="utf-8")
+
+            def run_collector(queue_payloads: dict[str, dict]) -> dict:
+                class FakeResp:
+                    def __init__(self, body: bytes):
+                        self.status = 200
+                        self._body = body
+
+                    def read(self) -> bytes:
+                        return self._body
+
+                class FakeConn:
+                    def __init__(self, host, port, timeout=10):
+                        self._last_q = None
+
+                    def request(self, method, path, headers=None):
+                        qname = path.rsplit("/", 1)[-1]
+                        self._last_q = qname
+
+                    def getresponse(self):
+                        return FakeResp(json.dumps(queue_payloads[self._last_q]).encode("utf-8"))
+
+                    def close(self):
+                        pass
+
+                    def connect(self):
+                        pass
+
+                buf = io.StringIO()
+                with mock.patch.object(http.client, "HTTPConnection", FakeConn), \
+                     mock.patch.dict(os.environ, {"CAP_MQ_PASSWORD": "testpw"}), \
+                     mock.patch.object(sys, "argv", ["mq_audit.py"]), \
+                     mock.patch.object(sys, "stdout", buf):
+                    ns = {"__name__": "__main__"}
+                    exec(compile(mq_script, str(run_dir / "mq_audit.py"), "exec"), ns)
+                return json.loads(buf.getvalue())
+
+            # 1. Valid integers pass through unchanged
+            valid_payloads = {
+                q: {"messages": 0, "messages_ready": 0, "messages_unacknowledged": 0, "consumers": 4}
+                for q in gate.REQUIRED_QUEUES
+            }
+            collected_ok = run_collector(valid_payloads)
+            parsed_ok = gate.parse_mq_json(collected_ok)
+            self.assertTrue(parsed_ok["settled"], parsed_ok)
+            self.assertEqual(parsed_ok["invalid_queue_fields"], [])
+
+            # 2. Missing / null / string fields are NOT coerced to 0 by mq_audit.py
+            bad_payloads = {
+                q: {"messages": 0, "messages_ready": 0, "messages_unacknowledged": 0, "consumers": 0}
+                for q in gate.REQUIRED_QUEUES
+            }
+            bad_payloads[gate.DELAY_QUEUE] = {"messages": 56, "messages_unacknowledged": 0}  # missing messages_ready
+            bad_payloads["order.create.queue"] = {"messages": "0", "messages_ready": None, "messages_unacknowledged": 0}
+            collected_bad = run_collector(bad_payloads)
+            self.assertNotIn("messages_ready", collected_bad[gate.DELAY_QUEUE])
+            self.assertIsNone(collected_bad["order.create.queue"]["messages_ready"])
+            self.assertEqual(collected_bad["order.create.queue"]["messages"], "0")
+
+            parsed_bad = gate.parse_mq_json(collected_bad)
+            self.assertFalse(parsed_bad["settled"])
+            self.assertIn(f"{gate.DELAY_QUEUE}.messages_ready", parsed_bad["invalid_queue_fields"])
+            self.assertIn("order.create.queue.messages_ready", parsed_bad["invalid_queue_fields"])
+            self.assertIn("order.create.queue.messages", parsed_bad["invalid_queue_fields"])
+
+            # 3. Verify P0 path also fails closed as INCONCLUSIVE_MISSING_EVIDENCE on collector-emitted missing field
+            p0_dir = Path(td) / "run_p0_bad_mq"
+            jar = Path(td) / "p0.jar"
+            jar.write_bytes(b"p0-jar")
+            init_sql = Path(td) / "p0_init.sql"
+            init_sql.write_text("CREATE DATABASE voucher_engine;\nUSE voucher_engine;\n", encoding="utf-8")
+            p0_manifest = gate.prepare_run_dir(
+                p0_dir,
+                project="ve-cap-openloop-p0-badmq",
+                arm="p0_b250",
+                business_sha="a3f5c490ca07b08a5ff4578ffa4336f32a8bcbbf",
+                jar_path=jar,
+                init_sql_path=init_sql,
+            )
+            step_dir = p0_dir / "out" / "step_p0_bad_mq"
+            step_dir.mkdir(parents=True, exist_ok=True)
+            calib_dir = p0_dir / "out" / "calib_500"
+            calib_dir.mkdir(parents=True, exist_ok=True)
+            (calib_dir / "calib_verdict.json").write_text(json.dumps({
+                "verdict": "PASS",
+                "config_fingerprint": p0_manifest["config_fingerprint"],
+                "target_qps": 500,
+                "procs": 2,
+                "lanes": 16,
+                "clock_basis": "guest-clock-v1",
+            }), encoding="utf-8")
+            (step_dir / "before.ok").write_text(json.dumps({
+                "verdict": "PASS",
+                "project": p0_manifest["project"],
+                "config_fingerprint": p0_manifest["config_fingerprint"],
+                "arm": p0_manifest["arm"],
+                "reconcile_profile": "p0",
+                "allow_warm_baseline": False,
+                "baseline_orders": 0,
+                "user_base_offset": 10000000,
+            }), encoding="utf-8")
+            (step_dir / "environment.json").write_text(json.dumps({
+                "project": p0_manifest["project"],
+                "business_sha": p0_manifest["business_sha"],
+                "jar_sha256": p0_manifest["jar_sha256"],
+                "config_fingerprint": p0_manifest["config_fingerprint"],
+                "fresh_isolated": True,
+                "single_app": True,
+                "no_published_ports": True,
+                "schema_compatibility_verified": True,
+                "timezone": "Asia/Shanghai",
+                "effective_isolation": "REPEATABLE-READ",
+                "image_ids": dict(gate.PINNED_IMAGES),
+            }), encoding="utf-8")
+            (step_dir / "before-db.tsv").write_text(
+                "marker\t" + p0_manifest["project"] + "\n"
+                + "".join(f"bucket\t{i}\t62500\n" for i in range(16))
+                + "pending\t0\nconsume\t0\n",
+                encoding="utf-8",
+            )
+            (step_dir / "after-db.tsv").write_text(
+                "marker\t" + p0_manifest["project"] + "\n"
+                + "".join(f"bucket\t{i}\t62500\n" for i in range(16))
+                + "pending\t0\nconsume\t0\n",
+                encoding="utf-8",
+            )
+            (step_dir / "before-redis.tsv").write_text("aof\tyes\nmaxmemory\t268435456\npolicy\tnoeviction\nstock\t1000000\nrefund\t0\n", encoding="utf-8")
+            (step_dir / "after-redis.tsv").write_text("aof\tyes\nmaxmemory\t268435456\npolicy\tnoeviction\nstock\t1000000\nrefund\t0\n", encoding="utf-8")
+            (step_dir / "before-mq.json").write_text(json.dumps(collected_ok), encoding="utf-8")
+            (step_dir / "after-mq.json").write_text(json.dumps(collected_bad), encoding="utf-8")
+            met = "server\t8.0.46\t1\t1\tREPEATABLE-READ\t+08:00\nquestions\t100\t1\ntransactions\t20\t1\n"
+            (step_dir / "before-metrics.tsv").write_text(met, encoding="utf-8")
+            (step_dir / "after-metrics.tsv").write_text(met, encoding="utf-8")
+            (step_dir / "timing.json").write_text(json.dumps({
+                "window_start_epoch_ms": 1700000000000,
+                "window_end_epoch_ms": 1700000004000,
+                "inject_sec": 4.0,
+                "drain_sec": 0.1,
+                "verify_wait_sec": 0.2,
+                "orders_at_inject_end": 0,
+            }), encoding="utf-8")
+            (step_dir / "client_p0.json").write_text(json.dumps({
+                "client_version": "openloop-client-v2",
+                "mode": "seckill",
+                "worker_id": 0,
+                "procs": 1,
+                "lanes": 16,
+                "target_qps": 500,
+                "duration_sec": 4,
+                "user_base_offset": 10000000,
+                "window_start_epoch_ms": 1700000000000,
+                "window_end_epoch_ms": 1700000004000,
+                "actual_start_epoch_ms": 1700000000000,
+                "actual_finish_epoch_ms": 1700000004000,
+                "elapsed_sec": 4.0,
+                "mono_elapsed_ms": 4000.0,
+                "wall_elapsed_ms": 4000.0,
+                "clock_drift_ms": 0.0,
+                "planned_slots": 0,
+                "unissued_slots": 0,
+                "dispatched_total": 0,
+                "written_total": 0,
+                "written_in_window": 0,
+                "accepted_total": 0,
+                "accepted_in_window": 0,
+                "completed_total": 0,
+                "completed_in_window": 0,
+                "uncertain_count": 0,
+                "failed_count": 0,
+                "max_in_flight": 0,
+                "client_cpu_pct": 1.0,
+                "client_event_loop_p99_ms": 1.0,
+                "client_delay_ms_hist": {},
+                "http_resp_ms_hist": {},
+                "slot_to_http_resp_ms_hist": {},
+                "window_series": [{"t_sec": 1, "mono_t_sec": 1.0, "ts_epoch_ms": 1700000001000, "written_cum": 0, "accepted_cum": 0}],
+            }), encoding="utf-8")
+            (step_dir / "confirmed_p0.txt").write_text("", encoding="utf-8")
+            (step_dir / "uncertain_p0.txt").write_text("", encoding="utf-8")
+            (step_dir / "failed_p0.txt").write_text("", encoding="utf-8")
+            (step_dir / "inject_samples.jsonl").write_text("", encoding="utf-8")
+            (step_dir / "drain_samples.jsonl").write_text("", encoding="utf-8")
+            p0_res = gate.verify_step_from_raw(step_dir, p0_dir / "manifest.json", calib_dir / "calib_verdict.json")
+            self.assertEqual(p0_res["verdict"], "INCONCLUSIVE_MISSING_EVIDENCE", p0_res)
+            self.assertTrue(any("after-mq.json missing/invalid queue fields" in r for r in p0_res["reasons"]), p0_res["reasons"])
+
+    def test_legacy_manifest_requires_strict_integer_batch_size_one(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            _, manifest = self._prep_legacy_dir(td, name="run_bsize_check")
+            _, ok_errs = gate._validate_manifest_profile_binding(manifest)
+            self.assertEqual(ok_errs, [])
+            for bad_val in (None, "1", True, 250, 0):
+                bad_m = dict(manifest)
+                if bad_val is None:
+                    bad_m.pop("batch_size", None)
+                else:
+                    bad_m["batch_size"] = bad_val
+                _, errs = gate._validate_manifest_profile_binding(bad_m)
+                self.assertTrue(any("batch_size" in e for e in errs), (bad_val, errs))
 
 if __name__ == "__main__":
     unittest.main()

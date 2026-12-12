@@ -1,6 +1,6 @@
 --- a/bench/openloop_capacity_gate.py
 +++ b/bench/openloop_capacity_gate.py
-@@ -67,6 +67,72 @@
+@@ -67,6 +67,75 @@
      "order.dlq.queue",
      "order.timeout.dlq",
  )
@@ -57,11 +57,14 @@
 +        return RECONCILE_PROFILE_P0, [str(exc)]
 +    bsha = str(manifest.get("business_sha", ""))
 +    bsize = manifest.get("batch_size")
++    bsize_valid_int = isinstance(bsize, int) and not isinstance(bsize, bool)
 +    try:
-+        _validate_profile_binding(prof, bsha, bsize if isinstance(bsize, int) and not isinstance(bsize, bool) else None)
++        _validate_profile_binding(prof, bsha, bsize if bsize_valid_int else None)
 +    except ValueError as exc:
 +        errors.append(str(exc))
 +    if prof == RECONCILE_PROFILE_LEGACY_86DBF35E:
++        if not (bsize_valid_int and bsize == 1):
++            errors.append(f"legacy manifest requires integer batch_size=1, got {bsize!r}")
 +        for k in ("jar_sha256", "init_sql_sha256", "schema_sql_sha256"):
 +            v = manifest.get(k)
 +            if not isinstance(v, str) or not re.fullmatch(r"[0-9a-f]{64}", v):
@@ -73,7 +76,25 @@
  
  INITIAL_STOCK = 1_000_000
  BUCKET_COUNT = 16
-@@ -266,11 +332,17 @@
+@@ -144,12 +213,11 @@
+                 if attempt == 1:
+                     raise
+                 conn.connect()
+-        out[q] = {
+-            "messages": int(data.get("messages", 0)),
+-            "messages_ready": int(data.get("messages_ready", 0)),
+-            "messages_unacknowledged": int(data.get("messages_unacknowledged", 0)),
+-            "consumers": int(data.get("consumers", 0)),
+-        }
++        entry = {}
++        for fld in ("messages", "messages_ready", "messages_unacknowledged", "consumers"):
++            if fld in data:
++                entry[fld] = data[fld]
++        out[q] = entry
+     return out
+ 
+ 
+@@ -266,11 +334,17 @@
      batch_size: int = 250,
      consumers: int = 4,
      prefetch: int = 500,
@@ -91,7 +112,7 @@
  
      net = ["isolated"]
      audit_profile = ["audit"]
-@@ -287,7 +359,7 @@
+@@ -287,7 +361,7 @@
          }
  
      # Exact read-only reconciliation SQL matching spec/F1_NORMAL_LOCAL_HANDOFF.md
@@ -100,7 +121,7 @@
          "SET TRANSACTION READ ONLY",
          "START TRANSACTION WITH CONSISTENT SNAPSHOT",
          "SELECT 'marker',run_id FROM cap_openloop_marker",
-@@ -295,8 +367,19 @@
+@@ -295,8 +369,19 @@
          "SELECT 'order',id,user_id,voucher_id,stock_bucket_id,status FROM tb_voucher_order ORDER BY id",
          "SELECT 'pending',COUNT(*) FROM tb_local_message",
          "SELECT 'consume',COUNT(*) FROM tb_mq_consume_log",
@@ -122,7 +143,7 @@
  
      metric_sql = ";".join([
          "SELECT 'server',VERSION(),@@global.performance_schema,@@global.time_zone,@@session.time_zone,@@global.transaction_isolation,@@session.transaction_isolation",
-@@ -403,9 +486,17 @@
+@@ -403,9 +488,17 @@
                      "SPRING_RABBITMQ_VIRTUAL_HOST": "capopen",
                      "SECKILL_RATE_LIMIT_ENABLED": "false",
                      "SECKILL_ORDER_CONSUMER_CONCURRENCY": str(consumers),
@@ -143,7 +164,7 @@
                      "SERVER_PORT": str(PINNED_TARGET_PORT),
                  },
              ),
-@@ -586,15 +677,19 @@
+@@ -586,15 +679,19 @@
      jar_path: Path,
      init_sql_path: Path,
      expected_jar_sha256: str | None = None,
@@ -163,7 +184,7 @@
      if not re.fullmatch(r"[A-Za-z0-9._-]+", arm):
          raise ValueError(f"invalid arm name {arm!r}")
      if not jar_path.is_file():
-@@ -608,8 +703,18 @@
+@@ -608,8 +705,18 @@
          )
  
      jar_sha = sha256_file(jar_path)
@@ -182,7 +203,7 @@
  
      bench_dir = Path(__file__).resolve().parent
      gate_src = Path(__file__).resolve()
-@@ -653,6 +758,7 @@
+@@ -653,6 +760,7 @@
      schema_path = run_dir / "schema.sql"
      schema_path.write_text(schema_text, encoding="utf-8")
      os.chmod(schema_path, 0o600)
@@ -190,7 +211,7 @@
  
      mq_audit_path = run_dir / "mq_audit.py"
      mq_audit_path.write_text(MQ_AUDIT_SCRIPT, encoding="utf-8")
-@@ -663,30 +769,33 @@
+@@ -663,30 +771,33 @@
          batch_size=batch_size,
          consumers=consumers,
          prefetch=prefetch,
@@ -243,7 +264,7 @@
      ).hexdigest()
  
      commands = _build_operator_commands(project, run_dir.name)
-@@ -706,6 +815,7 @@
+@@ -706,6 +817,7 @@
          "target_port": PINNED_TARGET_PORT,
          "null_host": PINNED_NULL_HOST,
          "null_port": PINNED_NULL_PORT,
@@ -251,7 +272,7 @@
          "rate_limit_enabled": False,
          "batch_size": batch_size,
          "consumers": consumers,
-@@ -718,6 +828,10 @@
+@@ -718,6 +830,10 @@
          "config_fingerprint": cfg_fingerprint,
          "operator_commands": commands,
      }
@@ -262,7 +283,7 @@
      (run_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
      return manifest
  
-@@ -730,13 +844,21 @@
+@@ -730,13 +846,21 @@
      orders: list[dict[str, Any]] = []
      pending: int | None = None
      consume: int | None = None
@@ -287,7 +308,7 @@
          if tag == "marker" and len(parts) >= 2:
              markers.append(parts[1])
          elif tag == "bucket" and len(parts) >= 3:
-@@ -755,6 +877,29 @@
+@@ -755,6 +879,29 @@
              pending = int(parts[1])
          elif tag == "consume" and len(parts) >= 2:
              consume = int(parts[1])
@@ -317,7 +338,7 @@
  
      return {
          "markers": markers,
-@@ -762,6 +907,14 @@
+@@ -762,6 +909,14 @@
          "orders": orders,
          "pending": pending,
          "consume": consume,
@@ -332,7 +353,7 @@
      }
  
  
-@@ -811,25 +964,165 @@
+@@ -811,25 +966,165 @@
  
  
  def parse_mq_json(data: dict[str, Any]) -> dict[str, Any]:
@@ -505,7 +526,7 @@
  def parse_metrics_tsv(text: str) -> dict[str, Any]:
      server: list[str] | None = None
      instruments: dict[str, str] = {}
-@@ -1241,6 +1534,7 @@
+@@ -1241,6 +1536,7 @@
      user_base_offset: int | None = None,
      expected_per_worker_slots: int | None = None,
      procs: int = 4,
@@ -513,7 +534,7 @@
  ) -> tuple[dict[str, Any], list[str]]:
      """Strictly verify that a non-zero (or zero) warm baseline is conserved, residue-free, and UID-disjoint."""
      reasons: list[str] = []
-@@ -1292,8 +1586,14 @@
+@@ -1292,8 +1588,14 @@
          reasons.append(
              f"warm-baseline total conservation broken: buckets={bucket_sum} + orders={baseline_orders} != {INITIAL_STOCK}"
          )
@@ -530,7 +551,7 @@
  
      if rd["stock"] != bucket_sum:
          reasons.append(f"warm-baseline before-redis stock={rd['stock']} != db_bucket_sum={bucket_sum}")
-@@ -1304,8 +1604,6 @@
+@@ -1304,8 +1606,6 @@
          )
      if rd["refund"] != 0:
          reasons.append(f"warm-baseline before-redis refund={rd['refund']} != 0")
@@ -539,7 +560,7 @@
  
      if user_base_offset is not None:
          if type(user_base_offset) is not int or not 1 <= user_base_offset < WORKER_UID_STRIDE:
-@@ -1405,6 +1703,19 @@
+@@ -1405,6 +1705,19 @@
  
      mq = parse_mq_json(json.loads((step_dir / "before-mq.json").read_text(encoding="utf-8")))
  
@@ -559,7 +580,7 @@
      if allow_warm_baseline:
          _, warm_reasons = _validate_warm_baseline(
              db,
-@@ -1413,6 +1724,7 @@
+@@ -1413,6 +1726,7 @@
              user_base_offset=user_base_offset,
              expected_per_worker_slots=expected_per_worker_slots,
              procs=procs,
@@ -567,7 +588,7 @@
          )
          reasons.extend(warm_reasons)
      else:
-@@ -1420,14 +1732,17 @@
+@@ -1420,14 +1734,17 @@
              reasons.append("before-db buckets do not equal 16x62500")
          if db["orders"]:
              reasons.append(f"before-db already has {len(db['orders'])} orders")
@@ -589,7 +610,7 @@
  
      met = parse_metrics_tsv((step_dir / "before-metrics.tsv").read_text(encoding="utf-8"))
      if met["instruments"].get("transaction") != "YES":
-@@ -1482,6 +1797,12 @@
+@@ -1482,6 +1799,12 @@
              "reasons": [f"missing manifest.json at {manifest_path}"],
          }
      manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -602,7 +623,7 @@
  
      client_files = sorted(calib_dir.glob("client_p*.json"))
      if not client_files:
-@@ -1612,7 +1933,14 @@
+@@ -1612,7 +1935,14 @@
  
  
  def _check_timeline(
@@ -618,7 +639,7 @@
  ) -> str | None:
      """Replay causal read bounds and the first complete post-tail confirmation."""
      start = client["window_start_epoch_ms"]
-@@ -1675,7 +2003,10 @@
+@@ -1675,7 +2005,10 @@
              if not check_stamp(timing.get("joined")) or previous_us < max(end_us, client["actual_finish_offset_us"]):
                  return "missing window close or worker tail confirmation"
          for i, row in enumerate(rows):
@@ -630,7 +651,7 @@
                      or not last_orders <= row["db_orders"] <= total_persisted):
                  return f"{phase}[{i}] invalid DB/MQ counts"
              last_orders = row["db_orders"]
-@@ -1702,7 +2033,7 @@
+@@ -1702,7 +2035,7 @@
                      or row.get("t_sec") != row["db_stamp"]["t_us"] / 1e6):
                  return f"{phase}[{i}] inconsistent DB clock labels"
              if phase == "drain":
@@ -639,7 +660,7 @@
                  if settled != (i == len(rows) - 1):
                      return "missing or inconsistent first drain confirmation"
      if (timing.get("settled") is not True or last_orders != total_persisted
-@@ -1715,8 +2046,16 @@
+@@ -1715,8 +2048,16 @@
      return None
  
  
@@ -658,7 +679,7 @@
  
  
  def _parse_inject_samples(samples: list[dict], inject_sec: float, fleet_window_series: list[dict],
-@@ -1944,12 +2283,28 @@
+@@ -1944,12 +2285,28 @@
          missing_reasons.append(
              f"before.ok user_base_offset={before_ok_rec['user_base_offset']} != client user_base_offset={client['user_base_offset']}"
          )
@@ -687,7 +708,7 @@
          )
          baseline_consistency_errors.extend(warm_errs)
          if before_db["markers"] != [manifest["project"]]:
-@@ -2024,7 +2379,13 @@
+@@ -2024,7 +2381,13 @@
                  for name in ("inject_samples.jsonl", "drain_samples.jsonl")
              ]
              issue = _check_timeline(
@@ -702,7 +723,25 @@
              )
              if issue:
                  missing_reasons.append(issue)
-@@ -2203,14 +2564,73 @@
+@@ -2061,6 +2424,17 @@
+     ):
+         missing_reasons.append("performance_schema counter decreased (possible reset)")
+ 
++    if before_mq.get("missing_queues") or before_mq.get("invalid_queue_fields"):
++        missing_reasons.append(
++            f"before-mq.json missing/invalid queue fields: missing={before_mq.get('missing_queues')}, "
++            f"invalid={before_mq.get('invalid_queue_fields')}"
++        )
++    if after_mq.get("missing_queues") or after_mq.get("invalid_queue_fields"):
++        missing_reasons.append(
++            f"after-mq.json missing/invalid queue fields: missing={after_mq.get('missing_queues')}, "
++            f"invalid={after_mq.get('invalid_queue_fields')}"
++        )
++
+     if missing_reasons:
+         out = {
+             "verdict": "INCONCLUSIVE_MISSING_EVIDENCE",
+@@ -2203,14 +2577,73 @@
          consistency_reasons.append(
              f"redis_users ({len(after_redis['users'])}) != db_order_users ({len(set(db_order_map.values()))})"
          )
@@ -784,7 +823,7 @@
  
      # 5. Four-stage rates computed strictly on the SAME common injection window
      target_qps = float(client["target_qps"])
-@@ -2325,6 +2745,7 @@
+@@ -2325,6 +2758,7 @@
          "bottleneck_clue": _attribute_bottleneck_clue(telemetry, verdict),
          "bottleneck_note": "diagnostic_clue_only_not_causal_proof",
          "reasons": reasons,
@@ -792,7 +831,7 @@
          "arm": manifest["arm"],
          "project": manifest["project"],
          "business_sha": manifest["business_sha"],
-@@ -2429,6 +2850,25 @@
+@@ -2429,6 +2863,25 @@
              "all_six_queues_settled": after_mq["settled"],
          },
      }
@@ -818,7 +857,7 @@
      if client.get("clock_basis") == qpc.BASIS:
          out["clock_basis"] = qpc.BASIS
          out["calibration_ref"]["qpc_trace_sha256"] = calib["qpc_trace_sha256"]
-@@ -2472,6 +2912,8 @@
+@@ -2472,6 +2925,8 @@
      app_count = 0
      project_labels: set[str] = set()
      tz_values: set[str] = set()
@@ -827,7 +866,7 @@
  
      for svc_name in ("mysql", "redis", "rabbitmq", "app"):
          cid_out = _run_checked(dc + ["ps", "-q", svc_name], run_dir, cmd_runner).strip()
-@@ -2480,6 +2922,9 @@
+@@ -2480,6 +2935,9 @@
              raise RuntimeError(f"expected exactly 1 running container for {svc_name}, got {len(cids)}")
          if svc_name == "app":
              app_count = len(cids)
@@ -837,7 +876,7 @@
          insp_raw = _run_checked(["docker", "inspect", cids[0]], run_dir, cmd_runner)
          insp = json.loads(insp_raw)[0]
          image_ids[svc_name] = str(insp.get("Image", "")).replace("sha256:", "")
-@@ -2505,7 +2950,7 @@
+@@ -2505,7 +2963,7 @@
      iso_vals = sorted({v for _, var, v in met["app_sessions"] if var == "transaction_isolation"})
      effective_iso = iso_vals[0] if len(iso_vals) == 1 else ",".join(iso_vals)
  
@@ -846,7 +885,7 @@
          "project": project,
          "business_sha": manifest["business_sha"],
          "jar_sha256": manifest["jar_sha256"],
-@@ -2522,6 +2967,22 @@
+@@ -2522,6 +2980,22 @@
          "hardware_fingerprint": f"{platform.system()}-{platform.machine()}-cpus={os.cpu_count()}",
          "image_ids": image_ids,
      }
@@ -855,7 +894,7 @@
 +            ["docker", "exec", app_cid, "sha256sum", "/app/app.jar"], run_dir, cmd_runner
 +        ).strip().split()[0]
 +        mounted_schema_sha = _run_checked(
-+            ["docker", "exec", mysql_cid, "sha256sum", "/docker-entrypoint-initdb.d/init.sql"], run_dir, cmd_runner
++            ["docker", "exec", mysql_cid, "sha256sum", "/docker-entrypoint-initdb.d/01-cap.sql"], run_dir, cmd_runner
 +        ).strip().split()[0]
 +        env_out.update({
 +            "reconcile_profile": RECONCILE_PROFILE_LEGACY_86DBF35E,
@@ -869,7 +908,7 @@
  
  
  def _to_container_out_path(run_dir: Path, target_path: Path) -> str:
-@@ -2551,6 +3012,9 @@
+@@ -2551,6 +3025,9 @@
          raise FileExistsError(f"refusing to reuse existing calib_dir: {calib_dir}")
  
      manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -879,7 +918,7 @@
      project = manifest["project"]
      dc = ["docker", "compose", "-f", "compose.json", "-p", project]
      calib_dir.mkdir(parents=True, exist_ok=False)
-@@ -2612,6 +3076,9 @@
+@@ -2612,6 +3089,9 @@
          raise FileNotFoundError(f"calib_verdict.json not found: {calib_verdict_path}")
  
      manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -889,7 +928,7 @@
      calib = json.loads(calib_verdict_path.read_text(encoding="utf-8"))
      if windows_qpc:
          qpc.require_config("seckill", rate, duration_sec, procs, lanes, user_base_offset=user_base_offset)
-@@ -2660,6 +3127,26 @@
+@@ -2660,6 +3140,26 @@
          db2 = parse_db_tsv(before_db_txt)
          rd2 = parse_redis_tsv(before_redis_txt)
          mq2 = parse_mq_json(json.loads(before_mq_txt))
@@ -916,7 +955,7 @@
          quiescent = (
              db1["orders"] == db2["orders"]
              and db1["buckets"] == db2["buckets"]
-@@ -2668,8 +3155,7 @@
+@@ -2668,8 +3168,7 @@
              and rd1["stock"] == rd2["stock"]
              and rd1["users"] == rd2["users"]
              and rd1["refund"] == rd2["refund"]
@@ -926,14 +965,14 @@
          )
          (step_dir / "before-db.tsv").write_text(before_db_txt, encoding="utf-8")
          (step_dir / "before-redis.tsv").write_text(before_redis_txt, encoding="utf-8")
-@@ -2809,7 +3295,19 @@
+@@ -2809,7 +3308,19 @@
                  mq = parse_mq_json(json.loads(line))
                  if mq["missing_queues"]:
                      raise RuntimeError("incomplete six-queue sample")
 -                row.update(mq_ready=mq["ready_sum"], mq_unacked=mq["unacked_sum"], mq_messages=mq["messages_sum"])
++                if mq["invalid_queue_fields"]:
++                    raise RuntimeError(f"incomplete six-queue fields: {mq['invalid_queue_fields']}")
 +                if _normalize_reconcile_profile(manifest.get("reconcile_profile")) == RECONCILE_PROFILE_LEGACY_86DBF35E:
-+                    if mq["invalid_queue_fields"]:
-+                        raise RuntimeError(f"incomplete legacy six-queue fields: {mq['invalid_queue_fields']}")
 +                    row.update(
 +                        mq_ready=mq["non_delay_ready_sum"],
 +                        mq_unacked=mq["non_delay_unacked_sum"],
@@ -947,7 +986,7 @@
          if load_proc is not None or session is not None:
              row.update(ts_epoch_ms=row["db_read_end_epoch_ms"], t_sec=row["db_stamp"]["t_us"] / 1e6)
          return row
-@@ -2905,7 +3403,11 @@
+@@ -2905,7 +3416,11 @@
          while True:
              row = _sample_db_and_mq()
              drain_samples.append(row)
@@ -960,7 +999,7 @@
              if settled or mono_fn() + 0.25 > deadline:
                  break
              sleep_fn(0.25)
-@@ -2967,6 +3469,9 @@
+@@ -2967,6 +3482,9 @@
      clock_bases = {r.get("clock_basis", "shared_loadgen_hrtime") for r in step_results}
      if len(clock_bases) > 1:
          raise ValueError("cannot mix QPC and guest-clock steps in one ladder summary")
@@ -970,7 +1009,7 @@
      safe_steps = [r for r in step_results if r.get("verdict") == "SAFE"]
      valid_steps = [
          r for r in step_results if r.get("verdict") in ("SAFE", "VALID_ABOVE_CANDIDATE_SLA", "SATURATED")
-@@ -3028,6 +3533,7 @@
+@@ -3028,6 +3546,7 @@
      p_cs.add_argument("--batch-size", type=int, default=250)
      p_cs.add_argument("--consumers", type=int, default=4)
      p_cs.add_argument("--prefetch", type=int, default=500)
@@ -978,7 +1017,7 @@
  
      p_prep = sub.add_parser("prepare", help="Package a fresh, non-reusable isolated run directory offline")
      p_prep.add_argument("run_dir")
-@@ -3037,10 +3543,13 @@
+@@ -3037,10 +3556,13 @@
      p_prep.add_argument("--jar-path", required=True)
      p_prep.add_argument("--init-sql", required=True)
      p_prep.add_argument("--expected-jar-sha256", default=None)
@@ -992,7 +1031,7 @@
  
      p_rc = sub.add_parser("run-calib", help="Run isolated null-server calibration + calib-gate locally")
      p_rc.add_argument("--windows-qpc", action="store_true",
-@@ -3100,6 +3609,7 @@
+@@ -3100,6 +3622,7 @@
                      batch_size=args.batch_size,
                      consumers=args.consumers,
                      prefetch=args.prefetch,
@@ -1000,7 +1039,7 @@
                  ),
                  indent=2,
              )
-@@ -3115,10 +3625,13 @@
+@@ -3115,10 +3638,13 @@
              jar_path=Path(args.jar_path),
              init_sql_path=Path(args.init_sql),
              expected_jar_sha256=args.expected_jar_sha256,
