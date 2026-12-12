@@ -564,5 +564,44 @@ class OpenLoopCapacityGateTests(unittest.TestCase):
             self.assertTrue((step_dir / "step_verdict.json").is_file())
 
 
+    def test_clock_drift_fails_closed_in_calib_and_step(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            run_dir = Path(td) / "run"
+            jar = Path(td) / "app.jar"
+            jar.write_bytes(b"fake-jar-bytes")
+            init_sql = Path(td) / "init.sql"
+            init_sql.write_text("CREATE DATABASE IF NOT EXISTS voucher_seckill;\nUSE voucher_seckill;\nCREATE TABLE tb_voucher (id BIGINT);\n", encoding="utf-8")
+            gate.prepare_run_dir(
+                run_dir=run_dir,
+                project="ve-cap-openloop-clockdrift",
+                arm="p0_b250",
+                business_sha="a3f5c490ca07b08a5ff4578ffa4336f32a8bcbbf",
+                jar_path=jar,
+                init_sql_path=init_sql,
+            )
+            calib_dir = run_dir / "out" / "calib_12000"
+            calib_dir.mkdir(parents=True, exist_ok=True)
+            # Replicate EE317 signature: 15.0s monotonic elapsed, +1758ms wall-clock drift
+            for p in range(4):
+                rep = _make_client_report("null-calib", p, 3000.0, 15.0, 44999, 50_000_000 + p * 1_000_000_000)
+                rep["actual_finish_epoch_ms"] = rep["window_end_epoch_ms"] + 1758
+                rep["clock_drift_ms"] = 1758
+                (calib_dir / f"client_p{p}.json").write_text(json.dumps(rep), encoding="utf-8")
+
+            res = gate.run_calib_gate(calib_dir, run_dir / "manifest.json")
+            self.assertEqual(res["verdict"], "INCONCLUSIVE_MISSING_EVIDENCE")
+            self.assertTrue(any("clock_drift_ms=1758ms" in r for r in res["reasons"]), res["reasons"])
+
+            # Also verify backward-compatible derivation when clock_drift_ms is absent
+            for p in range(4):
+                pfile = calib_dir / f"client_p{p}.json"
+                rep = json.loads(pfile.read_text(encoding="utf-8"))
+                del rep["clock_drift_ms"]
+                pfile.write_text(json.dumps(rep), encoding="utf-8")
+            res2 = gate.run_calib_gate(calib_dir, run_dir / "manifest.json")
+            self.assertEqual(res2["verdict"], "INCONCLUSIVE_MISSING_EVIDENCE")
+            self.assertTrue(any("clock_drift_ms=1733ms" in r for r in res2["reasons"]), res2["reasons"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -98,6 +98,7 @@ CLIFF_MAX_BACKLOG_SLOPE = 500.0
 
 MAX_WORKER_START_SKEW_MS = 500
 MAX_WINDOW_BOUNDARY_SKEW_MS = 50
+MAX_CLOCK_DRIFT_MS = 500
 
 MQ_AUDIT_SCRIPT = '''#!/usr/bin/env python3
 import base64, json, os, urllib.parse, urllib.request
@@ -878,6 +879,7 @@ def merge_raw_client_reports(reports: list[dict[str, Any]], expected_mode: str) 
     win_ends: list[int] = []
     actual_starts: list[int] = []
     actual_finishes: list[int] = []
+    clock_drifts_ms: list[int] = []
     spans: list[tuple[int, int, int]] = []
     cats: dict[str, int] = {}
 
@@ -965,6 +967,13 @@ def merge_raw_client_reports(reports: list[dict[str, Any]], expected_mode: str) 
         win_ends.append(int(r["window_end_epoch_ms"]))
         actual_starts.append(int(r["actual_start_epoch_ms"]))
         actual_finishes.append(int(r["actual_finish_epoch_ms"]))
+        if "clock_drift_ms" in r and r["clock_drift_ms"] is not None and isinstance(r["clock_drift_ms"], (int, float)) and not isinstance(r["clock_drift_ms"], bool) and math.isfinite(float(r["clock_drift_ms"])):
+            clock_drifts_ms.append(int(round(float(r["clock_drift_ms"]))))
+        else:
+            # Backward-compatible derivation: (actual_finish - window_start) - elapsed_sec*1000 cancels lateOffsetMs
+            wall_span_ms = int(r["actual_finish_epoch_ms"]) - int(r["window_start_epoch_ms"])
+            mono_span_ms = int(round(float(r["elapsed_sec"]) * 1000.0))
+            clock_drifts_ms.append(wall_span_ms - mono_span_ms)
         worker_series_list.append(ws)
 
         if r.get("user_min") is not None and r.get("user_max") is not None:
@@ -999,6 +1008,14 @@ def merge_raw_client_reports(reports: list[dict[str, Any]], expected_mode: str) 
     start_skew_ms = max(actual_starts) - min(actual_starts)
     if start_skew_ms > MAX_WORKER_START_SKEW_MS:
         return {"missing_fields": [f"worker actual_start_epoch_ms skew={start_skew_ms}ms > {MAX_WORKER_START_SKEW_MS}ms"]}
+    worst_drift_ms = max(clock_drifts_ms, key=lambda d: abs(d)) if clock_drifts_ms else 0
+    if abs(worst_drift_ms) > MAX_CLOCK_DRIFT_MS:
+        return {
+            "missing_fields": [
+                f"worker wall_vs_monotonic clock_drift_ms={worst_drift_ms}ms exceeds {MAX_CLOCK_DRIFT_MS}ms "
+                f"(wall-clock step or monotonic clock skew)"
+            ]
+        }
 
     window_start_epoch_ms = min(win_starts)
     window_end_epoch_ms = max(win_ends)
@@ -1063,6 +1080,7 @@ def merge_raw_client_reports(reports: list[dict[str, Any]], expected_mode: str) 
         "window_start_epoch_ms": window_start_epoch_ms,
         "window_end_epoch_ms": window_end_epoch_ms,
         "worker_start_skew_ms": start_skew_ms,
+        "clock_drift_ms_max_abs": abs(worst_drift_ms),
         "actual_finish_epoch_ms": max(actual_finishes),
         "planned_slots": planned_slots,
         "dispatched_total": dispatched_total,
@@ -1268,6 +1286,7 @@ def run_calib_gate(calib_dir: Path, manifest_path: Path) -> dict[str, Any]:
         "lane_utilization": round(lane_util, 4),
         "client_cpu_pct_max": merged["client_cpu_pct_max"],
         "client_event_loop_p99_ms_max": merged["client_event_loop_p99_ms_max"],
+        "clock_drift_ms_max_abs": merged["clock_drift_ms_max_abs"],
         "procs": merged["procs"],
         "reasons": reasons,
     }
@@ -1855,6 +1874,7 @@ def verify_step_from_raw(step_dir: Path, manifest_path: Path, calib_verdict_path
             "inject_window_sec": inject_sec,
             "elapsed_with_tail_sec": client["elapsed_with_tail_sec"],
             "worker_start_skew_ms": client["worker_start_skew_ms"],
+            "clock_drift_ms_max_abs": client["clock_drift_ms_max_abs"],
             "sample_count": telemetry["sample_count"],
             "sample_first_t_sec": telemetry["window_first_t_sec"],
             "sample_last_t_sec": telemetry["window_last_t_sec"],
