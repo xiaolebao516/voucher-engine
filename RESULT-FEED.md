@@ -138,3 +138,7 @@ Only `test_fault2_binding` was rerun against `f9e30eba3da3b3474472fc544fe5ed1568
 - Reviewed [`Issue #3`](https://github.com/xiaolebao516/voucher-engine/issues/3) against frozen business SHA [`a3f5c490`](https://github.com/xiaolebao516/voucher-engine/commit/a3f5c490ca07b08a5ff4578ffa4336f32a8bcbbf) (F1–F4 full analysis delivered in primary chat session).
 - High-level status summary: F1 code-proven (with isolation-level divergence between default RR and RC), F2 code-proven (known out-of-scope boundary), F3 code-proven path (amplification magnitude unmeasured), F4 process-invariant-dependent (`refundByDeltas` lacks fail-closed guard).
 - Strictly read-only: no business code or Issue edits, no deployment, no dispatch, no host action, no merge; does not block Grok's ongoing `fault2` S0/S4a–S6c verification on `a3f5c490`.
+
+## Fault2 S0 — PASS
+
+`test_fault2_binding` on `d9a817964fecb14ec7460b5520b290a6526eb59e`: 7/7. Formal preflight `20261212T072336Z-preflight-172244`, exit 0, `verdict=PASS`. Container-local root only, no new GRANT, MySQL and Redis have no host port binding. Double-1 and buffer pool `268435456`. Six durable queues empty, create-queue consumers 4. Actual Redis on this template: `appendonly no`, `maxmemory 0`, `noeviction`. S4a started `2026-12-12T07:24:16Z`. Same entry: [`P0_REUSABLE_CONFIG.md`](https://github.com/xiaolebao516/voucher-engine/blob/report/p0-s2re-result-feed/P0_REUSABLE_CONFIG.md).

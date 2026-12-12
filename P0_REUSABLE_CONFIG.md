@@ -88,3 +88,15 @@ JAR 自带的本机地址和示例口令不是这次通过的配置。实际进�
 固定树 `f9e30eba3da3b3474472fc544fe5ed1568498314`。相对上一棵树只改了清单、compose 模板和 `test_fault2_binding.py`。因此只重跑了这一套：7 项里 6 项通过，`test_compose_template_matches_fault2_and_has_no_secrets` 失败。
 
 失败原因是模板里的 `MYSQL_ROOT_PASSWORD:` 含有被禁止的子串 `MYSQL_PASSWORD:`。测试没有改，模板没有改，栈没有创建，没有执行 `GRANT`。种子等待和路径隔离两套这次没有重跑。正式 S0 和 S4a–S6c 没有开始。
+
+## fault2 正式 S0 — PASS
+
+固定测试 `d9a817964fecb14ec7460b5520b290a6526eb59e` 的 `test_fault2_binding` 重跑 7/7。其余两套没有重跑。随后按 `f9e30eb` 清单只建了 `ve-p0v-fault2-20261212`。没有新增 `GRANT`，没有改旧现场和 Fin。
+
+批次 `20261212T072336Z-preflight-172244`，退出码 0，`verdict=PASS`。哨兵 `ve-p0v-fault2-20261212`，库 `voucher_p0vfault2`。双 1，缓冲池 `268435456`。订单、发件箱、消费日志都是 0。`lock_deadlocks` 为 `enabled`，计数 0。RabbitMQ `3.13.7`。六条队列持久且消息为 0；创建队列 4 个消费者。四个业务交换机和六条显式绑定已由应用声明。MySQL 与 Redis 的宿主机端口映射是空的。账号只有容器内 `root` 和系统账号，`PROCESS` 与 `SYSTEM_VARIABLES_ADMIN` 在全局授权里，这是镜像自带的 root，不是新的 `GRANT`。
+
+这次实际 Redis 是 `appendonly no`、`maxmemory 0`、`maxmemory-policy noeviction`。模板没有改写这些值。通道 confirm 没有写进这次预检文件，标缺测。
+
+本环境文件哈希：harness `d4601d2b6f2a28cbc73afbe45abd54d5e0efa5c0c4210984b910197a493071ac`，故障脚本 `5032c1fdad5aac82dbee18685ff998b7eb78f2b6935a9fc5f7922480d5b02ecf`，`load_ids.py` `7130beb6ba6f70971bb32c72f7501da4d1ddf44fa3d2f4bf1552124ab78c6576`，compose `c249f881e7cf659b0eae7c9e942667f2155909e7fd502a48b937b2339bdfbd8a`，init `6e903e0dfd09de9bb9992531415ae8a3087a4691908d9825adfd555a626dcb24`，JAR 仍是 `6b4eb9230afb5c48919dd4128377391ff4b8c540e3cb890f07f0c74289515cb8`。
+
+S4a 于 `2026-12-12T07:24:16Z` 开始。场景结果另记。全文仍不标已验证，因为复位步骤和场景结果还没补完。
