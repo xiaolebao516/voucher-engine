@@ -1,0 +1,134 @@
+--- a/p0v_harness.py
++++ b/p0v_harness.py
+@@ -477,6 +477,115 @@
+     return mname in ALLOWED_VOLUMES
+ 
+ 
++_WIN_DRIVE_RE = re.compile(r"^([A-Za-z]):[\\/](.*)$")
++_DOCKER_DESKTOP_HOST_RE = re.compile(r"^/run/desktop/mnt/host/([A-Za-z])(?:/(.*))?$")
++_WSL_MNT_RE = re.compile(r"^/mnt/([A-Za-z])(?:/(.*))?$")
++
++
++def _split_strict_parts(rest: str, *, allow_backslash: bool) -> tuple[str, ...] | None:
++    if "\x00" in rest:
++        return None
++    if not allow_backslash and "\\" in rest:
++        return None
++    norm = rest.replace("\\", "/") if allow_backslash else rest
++    raw_parts = [p for p in norm.split("/") if p != ""]
++    if any(p in (".", "..") for p in raw_parts):
++        return None
++    return tuple(raw_parts)
++
++
++def _canonical_bind_key(
++    raw_path: str,
++    *,
++    run_hint: str | None = None,
++    resolve_host_symlink: bool = True,
++) -> tuple[str, str, tuple[str, ...]] | None:
++    """Canonicalize an absolute host bind-mount path for strict isolation checks.
++
++    Recognizes exact host-drive equivalence between Windows drive paths (`D:\...`),
++    WSL DrvFs (`/mnt/d/...`), and Docker Desktop WSL2 mount sources
++    (`/run/desktop/mnt/host/d/...`). Rejects relative paths, UNC paths, NUL bytes,
++    any `.` or `..` traversal segments, and symlinks resolving outside `RUN`.
++    """
++    if not raw_path or "\x00" in raw_path:
++        return None
++    if raw_path.startswith("\\\\") or raw_path.startswith("//"):
++        return None
++
++    m_win = _WIN_DRIVE_RE.match(raw_path)
++    if m_win:
++        drive = m_win.group(1).lower()
++        parts = _split_strict_parts(m_win.group(2), allow_backslash=True)
++        if parts is None:
++            return None
++        if resolve_host_symlink and os.name == "nt":
++            p = Path(f"{drive.upper()}:\\").joinpath(*parts)
++            if p.exists() or p.is_symlink():
++                return _canonical_bind_key(str(p.resolve()), run_hint=run_hint, resolve_host_symlink=False)
++        return ("win", drive, tuple(p.lower() for p in parts))
++
++    m_dd = _DOCKER_DESKTOP_HOST_RE.match(raw_path)
++    if m_dd:
++        drive = m_dd.group(1).lower()
++        parts = _split_strict_parts(m_dd.group(2) or "", allow_backslash=False)
++        if parts is None:
++            return None
++        if resolve_host_symlink:
++            local_p: Path | None = None
++            if os.name == "nt":
++                local_p = Path(f"{drive.upper()}:\\").joinpath(*parts)
++            elif run_hint and _WSL_MNT_RE.match(run_hint):
++                local_p = Path(f"/mnt/{drive}").joinpath(*parts)
++            if local_p is not None and (local_p.exists() or local_p.is_symlink()):
++                return _canonical_bind_key(str(local_p.resolve()), run_hint=run_hint, resolve_host_symlink=False)
++        return ("win", drive, tuple(p.lower() for p in parts))
++
++    m_wsl = _WSL_MNT_RE.match(raw_path)
++    if m_wsl:
++        drive = m_wsl.group(1).lower()
++        parts = _split_strict_parts(m_wsl.group(2) or "", allow_backslash=False)
++        if parts is None:
++            return None
++        if resolve_host_symlink and os.name != "nt":
++            local_p = Path(f"/mnt/{drive}").joinpath(*parts)
++            if local_p.exists() or local_p.is_symlink():
++                return _canonical_bind_key(str(local_p.resolve()), run_hint=run_hint, resolve_host_symlink=False)
++        return ("win", drive, tuple(p.lower() for p in parts))
++
++    if raw_path.startswith("/"):
++        parts = _split_strict_parts(raw_path[1:], allow_backslash=False)
++        if parts is None:
++            return None
++        if resolve_host_symlink and os.name != "nt":
++            local_p = Path("/").joinpath(*parts)
++            if local_p.exists() or local_p.is_symlink():
++                return _canonical_bind_key(str(local_p.resolve()), run_hint=run_hint, resolve_host_symlink=False)
++        return ("posix", "", parts)
++
++    return None
++
++
++def is_bind_source_allowed(
++    msrc: str,
++    run_path: str,
++    *,
++    exact: bool = False,
++    resolve_host_symlink: bool = True,
++) -> bool:
++    run_key = _canonical_bind_key(run_path, run_hint=run_path, resolve_host_symlink=resolve_host_symlink)
++    src_key = _canonical_bind_key(msrc, run_hint=run_path, resolve_host_symlink=resolve_host_symlink)
++    if run_key is None or src_key is None:
++        return False
++    if run_key[0] != src_key[0] or run_key[1] != src_key[1]:
++        return False
++    run_parts, src_parts = run_key[2], src_key[2]
++    if not run_parts:
++        return False
++    if exact:
++        return src_parts == run_parts
++    return len(src_parts) >= len(run_parts) and src_parts[: len(run_parts)] == run_parts
++
++
+ def verify_container_network_and_mounts(
+     name: str,
+     info: dict,
+@@ -518,12 +627,11 @@
+             if not volume_name_looks_isolated(mname):
+                 refuse(f"non-isolated volume mounted on {name}: {mname!r} -> {mdst!r}")
+         elif mtype == "bind":
+-            src_res = str(Path(msrc).resolve()) if msrc else ""
+             if name == "ve-p0v2-probe" and mdst == "/work":
+-                if src_res != run_resolved:
+-                    refuse(f"ve-p0v2-probe /work mount mismatch: {src_res!r} != {run_resolved!r}")
++                if not is_bind_source_allowed(msrc, run_resolved, exact=True):
++                    refuse(f"ve-p0v2-probe /work mount mismatch: {msrc!r} != {run_resolved!r}")
+                 probe_work_ok = True
+-            elif not (src_res == run_resolved or src_res.startswith(run_resolved + os.sep)):
++            elif not is_bind_source_allowed(msrc, run_resolved, exact=False):
+                 refuse(f"unexpected bind mount outside isolated run dir on {name}: {msrc!r} -> {mdst!r}")
+         elif mtype == "tmpfs":
+             continue
