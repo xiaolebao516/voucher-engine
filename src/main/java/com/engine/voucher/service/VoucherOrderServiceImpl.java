@@ -1,6 +1,5 @@
 package com.engine.voucher.service;
 
-import cn.hutool.core.util.IdUtil;
 import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.engine.voucher.config.LuaScripts;
@@ -12,6 +11,7 @@ import com.engine.voucher.entity.VoucherOrder;
 import com.engine.voucher.exception.RateLimitedException;
 import com.engine.voucher.mapper.VoucherMapper;
 import com.engine.voucher.mapper.VoucherOrderMapper;
+import com.engine.voucher.util.MonotonicSnowflake;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
@@ -67,7 +67,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                 if (count > 0) return "每人限领一张，请勿重复抢购";
                 // 创建订单并写入 tb_voucher_order 表
                 VoucherOrder order = new VoucherOrder();
-                order.setId(IdUtil.getSnowflakeNextId());
+                order.setId(MonotonicSnowflake.nextId());
                 order.setVoucherId(voucherId);
                 order.setStockBucketId(bucketId);
                 order.setUserId(userId);
@@ -128,17 +128,18 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         if (Long.valueOf(1L).equals(result)) return "手慢了，优惠券已抢光";
         if (Long.valueOf(2L).equals(result)) return "每人限领一张，请勿重复抢购";
         if (Long.valueOf(0L).equals(result)) {
-            // 1. 雪花算法生成全局唯一订单ID
-            long orderId = IdUtil.getSnowflakeNextId();
-            // 2. 组装消息体（用 JSON 字符串最通用，避免跨服务序列化兼容问题）
-            Map<String, Object> msgMap = new HashMap<>();
-            msgMap.put("orderId", orderId);
-            msgMap.put("userId", userId);
-            msgMap.put("voucherId", voucherId);
-            String msgJson = JSONUtil.toJsonStr(msgMap);
-
-            // 3. 发送到 RabbitMQ 异步下单队列
+            long orderId = -1L;
             try {
+                // 1. 单调时钟雪花算法生成全局唯一订单ID（免疫宿主机/WSL2/NTP 墙钟回拨）
+                orderId = MonotonicSnowflake.nextId();
+                // 2. 组装消息体（纳入 Redis 回滚保护，防止任何异常泄漏 Redis 库存）
+                Map<String, Object> msgMap = new HashMap<>(4);
+                msgMap.put("orderId", orderId);
+                msgMap.put("userId", userId);
+                msgMap.put("voucherId", voucherId);
+                String msgJson = JSONUtil.toJsonStr(msgMap);
+
+                // 3. 发送到 RabbitMQ 异步下单队列
                 String traceId = MDC.get(TraceConstant.TRACE_ID_KEY);
                 rabbitTemplate.convertAndSend(
                         RabbitMqConfig.ORDER_EXCHANGE,
