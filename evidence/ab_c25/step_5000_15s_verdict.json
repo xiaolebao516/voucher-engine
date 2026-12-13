@@ -1,0 +1,10 @@
+{
+  "verdict": "INCONCLUSIVE_MISSING_EVIDENCE",
+  "should_stop_ladder": true,
+  "bottleneck_clue": "MISSING_EVIDENCE",
+  "bottleneck_note": "diagnostic_clue_only_not_causal_proof",
+  "threshold_policy": "candidate_experimental_criteria_not_owner_approved_sla",
+  "reasons": [
+    "missing/invalid client fields: ['invalid raw fleet: no actual write for completion or lane saturation']"
+  ]
+}

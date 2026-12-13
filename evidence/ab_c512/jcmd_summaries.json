@@ -1,0 +1,590 @@
+{
+  "step_4000_15s": [
+    {
+      "file": "jcmd_0_t4.0s.txt",
+      "total_threads": 794,
+      "top_prefixes": [
+        [
+          "rabbitConnectionFactory",
+          428
+        ],
+        [
+          "http-nio-8081-exec",
+          200
+        ],
+        [
+          "pool-2-thread",
+          33
+        ],
+        [
+          "redisson-netty-1",
+          32
+        ],
+        [
+          "GC Thread#",
+          23
+        ],
+        [
+          "redisson-3",
+          16
+        ]
+      ],
+      "rcf_active": [
+        [
+          "TIMED_WAITING (parking) | jdk.internal.misc.Unsafe.park(java.base@17.0.21.1/Native Method)",
+          375
+        ],
+        [
+          "TIMED_WAITING (on object monitor) | com.rabbitmq.client.impl.ChannelN.waitForConfirms(ChannelN.java:230)",
+          53
+        ]
+      ],
+      "rcf_idle": 0,
+      "http_busy_cnt": 200,
+      "http_busy_top": [
+        [
+          "TIMED_WAITING (parking) | jdk.internal.misc.Unsafe.park(java.base@17.0.21.1/Native Method)",
+          196
+        ],
+        [
+          "RUNNABLE | com.rabbitmq.client.impl.SocketFrameHandler.flush(SocketFrameHandler.java:217)",
+          1
+        ],
+        [
+          "BLOCKED (on object monitor) | com.rabbitmq.client.impl.Frame.writeTo(Frame.java:193)",
+          1
+        ],
+        [
+          "WAITING (parking) | jdk.internal.misc.Unsafe.park(java.base@17.0.21.1/Native Method)",
+          1
+        ],
+        [
+          "RUNNABLE | org.springframework.core.BridgeMethodResolver.findBridgedMethod(BridgeMethodResolver.java:71)",
+          1
+        ]
+      ],
+      "consumer_top": [
+        [
+          "RUNNABLE | com.mysql.cj.protocol.ReadAheadInputStream.fill(ReadAheadInputStream.java:107)",
+          3
+        ],
+        [
+          "TIMED_WAITING (parking) | org.springframework.amqp.rabbit.listener.BlockingQueueConsumer.nextMessage(BlockingQueueConsumer.java:559)",
+          3
+        ]
+      ]
+    },
+    {
+      "file": "jcmd_1_t9.0s.txt",
+      "total_threads": 794,
+      "top_prefixes": [
+        [
+          "rabbitConnectionFactory",
+          428
+        ],
+        [
+          "http-nio-8081-exec",
+          200
+        ],
+        [
+          "pool-2-thread",
+          33
+        ],
+        [
+          "redisson-netty-1",
+          32
+        ],
+        [
+          "GC Thread#",
+          23
+        ],
+        [
+          "redisson-3",
+          16
+        ]
+      ],
+      "rcf_active": [
+        [
+          "TIMED_WAITING (parking) | jdk.internal.misc.Unsafe.park(java.base@17.0.21.1/Native Method)",
+          356
+        ],
+        [
+          "TIMED_WAITING (on object monitor) | com.rabbitmq.client.impl.ChannelN.waitForConfirms(ChannelN.java:230)",
+          72
+        ]
+      ],
+      "rcf_idle": 0,
+      "http_busy_cnt": 200,
+      "http_busy_top": [
+        [
+          "TIMED_WAITING (parking) | jdk.internal.misc.Unsafe.park(java.base@17.0.21.1/Native Method)",
+          200
+        ]
+      ],
+      "consumer_top": [
+        [
+          "TIMED_WAITING (parking) | org.springframework.amqp.rabbit.listener.BlockingQueueConsumer.nextMessage(BlockingQueueConsumer.java:559)",
+          4
+        ],
+        [
+          "RUNNABLE | com.mysql.cj.protocol.ReadAheadInputStream.fill(ReadAheadInputStream.java:107)",
+          2
+        ]
+      ]
+    },
+    {
+      "file": "jcmd_2_t13.0s.txt",
+      "total_threads": 794,
+      "top_prefixes": [
+        [
+          "rabbitConnectionFactory",
+          428
+        ],
+        [
+          "http-nio-8081-exec",
+          200
+        ],
+        [
+          "pool-2-thread",
+          33
+        ],
+        [
+          "redisson-netty-1",
+          32
+        ],
+        [
+          "GC Thread#",
+          23
+        ],
+        [
+          "redisson-3",
+          16
+        ]
+      ],
+      "rcf_active": [
+        [
+          "TIMED_WAITING (parking) | jdk.internal.misc.Unsafe.park(java.base@17.0.21.1/Native Method)",
+          381
+        ],
+        [
+          "TIMED_WAITING (on object monitor) | com.rabbitmq.client.impl.ChannelN.waitForConfirms(ChannelN.java:230)",
+          47
+        ]
+      ],
+      "rcf_idle": 0,
+      "http_busy_cnt": 200,
+      "http_busy_top": [
+        [
+          "TIMED_WAITING (parking) | jdk.internal.misc.Unsafe.park(java.base@17.0.21.1/Native Method)",
+          200
+        ]
+      ],
+      "consumer_top": [
+        [
+          "RUNNABLE | com.mysql.cj.protocol.ReadAheadInputStream.fill(ReadAheadInputStream.java:107)",
+          3
+        ],
+        [
+          "TIMED_WAITING (parking) | org.springframework.amqp.rabbit.listener.BlockingQueueConsumer.nextMessage(BlockingQueueConsumer.java:559)",
+          3
+        ]
+      ]
+    }
+  ],
+  "step_5000_15s": [
+    {
+      "file": "jcmd_0_t4.0s.txt",
+      "total_threads": 555,
+      "top_prefixes": [
+        [
+          "http-nio-8081-exec",
+          200
+        ],
+        [
+          "rabbitConnectionFactory",
+          190
+        ],
+        [
+          "pool-2-thread",
+          33
+        ],
+        [
+          "redisson-netty-1",
+          32
+        ],
+        [
+          "GC Thread#",
+          23
+        ],
+        [
+          "redisson-3",
+          16
+        ]
+      ],
+      "rcf_active": [
+        [
+          "TIMED_WAITING (parking) | jdk.internal.misc.Unsafe.park(java.base@17.0.21.1/Native Method)",
+          102
+        ],
+        [
+          "TIMED_WAITING (on object monitor) | com.rabbitmq.client.impl.ChannelN.waitForConfirms(ChannelN.java:230)",
+          88
+        ]
+      ],
+      "rcf_idle": 0,
+      "http_busy_cnt": 200,
+      "http_busy_top": [
+        [
+          "TIMED_WAITING (parking) | jdk.internal.misc.Unsafe.park(java.base@17.0.21.1/Native Method)",
+          199
+        ],
+        [
+          "RUNNABLE | sun.nio.ch.FileDispatcherImpl.write0(java.base@17.0.21.1/Native Method)",
+          1
+        ]
+      ],
+      "consumer_top": [
+        [
+          "RUNNABLE | com.mysql.cj.protocol.ReadAheadInputStream.fill(ReadAheadInputStream.java:107)",
+          4
+        ],
+        [
+          "TIMED_WAITING (parking) | org.springframework.amqp.rabbit.listener.BlockingQueueConsumer.nextMessage(BlockingQueueConsumer.java:559)",
+          2
+        ]
+      ]
+    },
+    {
+      "file": "jcmd_1_t9.0s.txt",
+      "total_threads": 645,
+      "top_prefixes": [
+        [
+          "rabbitConnectionFactory",
+          280
+        ],
+        [
+          "http-nio-8081-exec",
+          200
+        ],
+        [
+          "pool-2-thread",
+          33
+        ],
+        [
+          "redisson-netty-1",
+          32
+        ],
+        [
+          "GC Thread#",
+          23
+        ],
+        [
+          "redisson-3",
+          16
+        ]
+      ],
+      "rcf_active": [
+        [
+          "TIMED_WAITING (parking) | jdk.internal.misc.Unsafe.park(java.base@17.0.21.1/Native Method)",
+          228
+        ],
+        [
+          "TIMED_WAITING (on object monitor) | com.rabbitmq.client.impl.ChannelN.waitForConfirms(ChannelN.java:230)",
+          51
+        ],
+        [
+          "BLOCKED (on object monitor) | com.rabbitmq.client.impl.ChannelN.waitForConfirms(ChannelN.java:230)",
+          1
+        ]
+      ],
+      "rcf_idle": 0,
+      "http_busy_cnt": 200,
+      "http_busy_top": [
+        [
+          "TIMED_WAITING (parking) | jdk.internal.misc.Unsafe.park(java.base@17.0.21.1/Native Method)",
+          198
+        ],
+        [
+          "RUNNABLE | sun.nio.ch.IOUtil.read(java.base@17.0.21.1/IOUtil.java:302)",
+          1
+        ],
+        [
+          "RUNNABLE | jdk.internal.misc.Unsafe.unpark(java.base@17.0.21.1/Native Method)",
+          1
+        ]
+      ],
+      "consumer_top": [
+        [
+          "RUNNABLE | com.mysql.cj.protocol.ReadAheadInputStream.fill(ReadAheadInputStream.java:107)",
+          4
+        ],
+        [
+          "TIMED_WAITING (parking) | org.springframework.amqp.rabbit.listener.BlockingQueueConsumer.nextMessage(BlockingQueueConsumer.java:559)",
+          2
+        ]
+      ]
+    },
+    {
+      "file": "jcmd_2_t13.0s.txt",
+      "total_threads": 807,
+      "top_prefixes": [
+        [
+          "rabbitConnectionFactory",
+          439
+        ],
+        [
+          "http-nio-8081-exec",
+          200
+        ],
+        [
+          "pool-2-thread",
+          33
+        ],
+        [
+          "redisson-netty-1",
+          32
+        ],
+        [
+          "GC Thread#",
+          23
+        ],
+        [
+          "redisson-3",
+          16
+        ]
+      ],
+      "rcf_active": [
+        [
+          "TIMED_WAITING (parking) | jdk.internal.misc.Unsafe.park(java.base@17.0.21.1/Native Method)",
+          329
+        ],
+        [
+          "TIMED_WAITING (on object monitor) | com.rabbitmq.client.impl.ChannelN.waitForConfirms(ChannelN.java:230)",
+          110
+        ]
+      ],
+      "rcf_idle": 0,
+      "http_busy_cnt": 200,
+      "http_busy_top": [
+        [
+          "TIMED_WAITING (parking) | jdk.internal.misc.Unsafe.park(java.base@17.0.21.1/Native Method)",
+          199
+        ],
+        [
+          "RUNNABLE | org.springframework.amqp.rabbit.connection.CachingConnectionFactory$CachedChannelInvocationHandler.returnToCache(CachingConnectionFactory.java:1320)",
+          1
+        ]
+      ],
+      "consumer_top": [
+        [
+          "RUNNABLE | com.mysql.cj.protocol.ReadAheadInputStream.fill(ReadAheadInputStream.java:107)",
+          3
+        ],
+        [
+          "TIMED_WAITING (parking) | org.springframework.amqp.rabbit.listener.BlockingQueueConsumer.nextMessage(BlockingQueueConsumer.java:559)",
+          2
+        ],
+        [
+          "RUNNABLE | org.springframework.amqp.rabbit.listener.adapter.KotlinAwareInvocableHandlerMethod.doInvoke(KotlinAwareInvocableHandlerMethod.java:45)",
+          1
+        ]
+      ]
+    }
+  ],
+  "step_6000_15s": [
+    {
+      "file": "jcmd_0_t4.0s.txt",
+      "total_threads": 804,
+      "top_prefixes": [
+        [
+          "rabbitConnectionFactory",
+          439
+        ],
+        [
+          "http-nio-8081-exec",
+          200
+        ],
+        [
+          "pool-2-thread",
+          33
+        ],
+        [
+          "redisson-netty-1",
+          32
+        ],
+        [
+          "GC Thread#",
+          23
+        ],
+        [
+          "redisson-3",
+          16
+        ]
+      ],
+      "rcf_active": [
+        [
+          "TIMED_WAITING (parking) | jdk.internal.misc.Unsafe.park(java.base@17.0.21.1/Native Method)",
+          343
+        ],
+        [
+          "TIMED_WAITING (on object monitor) | com.rabbitmq.client.impl.ChannelN.waitForConfirms(ChannelN.java:230)",
+          96
+        ]
+      ],
+      "rcf_idle": 0,
+      "http_busy_cnt": 200,
+      "http_busy_top": [
+        [
+          "TIMED_WAITING (parking) | jdk.internal.misc.Unsafe.park(java.base@17.0.21.1/Native Method)",
+          196
+        ],
+        [
+          "WAITING (parking) | jdk.internal.misc.Unsafe.park(java.base@17.0.21.1/Native Method)",
+          3
+        ],
+        [
+          "RUNNABLE | java.util.concurrent.CompletableFuture.uniWhenComplete(java.base@17.0.21.1/CompletableFuture.java:863)",
+          1
+        ]
+      ],
+      "consumer_top": [
+        [
+          "RUNNABLE | com.mysql.cj.protocol.ReadAheadInputStream.fill(ReadAheadInputStream.java:107)",
+          4
+        ],
+        [
+          "TIMED_WAITING (parking) | org.springframework.amqp.rabbit.listener.BlockingQueueConsumer.nextMessage(BlockingQueueConsumer.java:559)",
+          2
+        ]
+      ]
+    },
+    {
+      "file": "jcmd_1_t9.0s.txt",
+      "total_threads": 2136,
+      "top_prefixes": [
+        [
+          "rabbitConnectionFactory",
+          1771
+        ],
+        [
+          "http-nio-8081-exec",
+          200
+        ],
+        [
+          "pool-2-thread",
+          33
+        ],
+        [
+          "redisson-netty-1",
+          32
+        ],
+        [
+          "GC Thread#",
+          23
+        ],
+        [
+          "redisson-3",
+          16
+        ]
+      ],
+      "rcf_active": [
+        [
+          "TIMED_WAITING (parking) | jdk.internal.misc.Unsafe.park(java.base@17.0.21.1/Native Method)",
+          1645
+        ],
+        [
+          "TIMED_WAITING (on object monitor) | com.rabbitmq.client.impl.ChannelN.waitForConfirms(ChannelN.java:230)",
+          126
+        ]
+      ],
+      "rcf_idle": 0,
+      "http_busy_cnt": 200,
+      "http_busy_top": [
+        [
+          "TIMED_WAITING (parking) | jdk.internal.misc.Unsafe.park(java.base@17.0.21.1/Native Method)",
+          197
+        ],
+        [
+          "WAITING (parking) | jdk.internal.misc.Unsafe.park(java.base@17.0.21.1/Native Method)",
+          1
+        ],
+        [
+          "RUNNABLE | java.util.LinkedHashMap.forEach(java.base@17.0.21.1/LinkedHashMap.java:721)",
+          1
+        ],
+        [
+          "RUNNABLE | com.rabbitmq.client.impl.SocketFrameHandler.flush(SocketFrameHandler.java:217)",
+          1
+        ]
+      ],
+      "consumer_top": [
+        [
+          "RUNNABLE | com.mysql.cj.protocol.ReadAheadInputStream.fill(ReadAheadInputStream.java:107)",
+          4
+        ],
+        [
+          "TIMED_WAITING (parking) | org.springframework.amqp.rabbit.listener.BlockingQueueConsumer.nextMessage(BlockingQueueConsumer.java:559)",
+          2
+        ]
+      ]
+    },
+    {
+      "file": "jcmd_2_t13.0s.txt",
+      "total_threads": 2136,
+      "top_prefixes": [
+        [
+          "rabbitConnectionFactory",
+          1771
+        ],
+        [
+          "http-nio-8081-exec",
+          200
+        ],
+        [
+          "pool-2-thread",
+          33
+        ],
+        [
+          "redisson-netty-1",
+          32
+        ],
+        [
+          "GC Thread#",
+          23
+        ],
+        [
+          "redisson-3",
+          16
+        ]
+      ],
+      "rcf_active": [
+        [
+          "TIMED_WAITING (parking) | jdk.internal.misc.Unsafe.park(java.base@17.0.21.1/Native Method)",
+          1679
+        ],
+        [
+          "TIMED_WAITING (on object monitor) | com.rabbitmq.client.impl.ChannelN.waitForConfirms(ChannelN.java:230)",
+          92
+        ]
+      ],
+      "rcf_idle": 0,
+      "http_busy_cnt": 200,
+      "http_busy_top": [
+        [
+          "TIMED_WAITING (parking) | jdk.internal.misc.Unsafe.park(java.base@17.0.21.1/Native Method)",
+          200
+        ]
+      ],
+      "consumer_top": [
+        [
+          "RUNNABLE | com.mysql.cj.protocol.ReadAheadInputStream.fill(ReadAheadInputStream.java:107)",
+          4
+        ],
+        [
+          "TIMED_WAITING (parking) | org.springframework.amqp.rabbit.listener.BlockingQueueConsumer.nextMessage(BlockingQueueConsumer.java:559)",
+          2
+        ]
+      ]
+    }
+  ]
+}

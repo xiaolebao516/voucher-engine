@@ -1,0 +1,188 @@
+{
+  "rate": 14000,
+  "probe": {
+    "rate": 14000,
+    "duration_sec": 15,
+    "procs": 8,
+    "lanes_total": 4096,
+    "planned": 210000,
+    "written": 210000,
+    "ok": 210000,
+    "err": 0,
+    "dropped": 0,
+    "written_qps": 14000,
+    "ok_qps": 14000,
+    "e2e_p50_ms": 1.4,
+    "e2e_p95_ms": 2.6,
+    "e2e_p99_ms": 6.1,
+    "max_in_flight_sum": 670,
+    "client_cpu_pct_max": 33.4,
+    "client_event_loop_p99_ms_max": 10.99,
+    "cats": {
+      "success": 210000
+    }
+  },
+  "db_persisted_delta": 210000,
+  "db_drain_sec": 0.234,
+  "in_window_persist_slope_tps": 13407.1,
+  "conserved": true,
+  "conservation_detail": {
+    "db_orders": 410000,
+    "target": 410000,
+    "bucket_sum": 590000,
+    "redis_stock": 590000,
+    "redis_users": 410000
+  },
+  "obs": {
+    "app": {
+      "rows": 26,
+      "cpu_cores_avg": 3.23,
+      "cpu_cores_max": 6.14,
+      "nr_throttled_delta": 0,
+      "mem_mib_max": 1101.8,
+      "tomcat_busy_max": 14,
+      "tomcat_curr_max": 180,
+      "hikari_active_max": 4,
+      "hikari_pending_max": 0,
+      "jvm_thr_max": 319,
+      "proc_thr_max": 359,
+      "gc_minor_cnt_delta": 54,
+      "gc_minor_ms_delta": 139.0,
+      "gc_major_cnt_delta": 0,
+      "gc_major_ms_delta": 0
+    },
+    "mq": {
+      "rows": 25,
+      "cpu_cores_avg": 1.54,
+      "cpu_cores_max": 2.67,
+      "nr_throttled_delta": 0,
+      "mem_mib_max": 316.8,
+      "ch_opened_start": 38,
+      "ch_opened_end": 38,
+      "ch_opened_delta": 0,
+      "ch_closed_delta": 0,
+      "ch_live_max": 38,
+      "conn_opened_end": 5,
+      "conn_live_max": 5,
+      "q_ready_max": 2636,
+      "q_unacked_max": 800,
+      "redelivered_delta": 0,
+      "unroutable_delta": 0
+    },
+    "red": {
+      "rows": 26,
+      "cpu_cores_avg": 0.34,
+      "cpu_cores_max": 0.6,
+      "nr_throttled_delta": 0,
+      "mem_mib_max": 21.7,
+      "vm_mem_avail_min_gib": 25.45,
+      "pswpout_delta": 0,
+      "pswpin_delta": 0
+    },
+    "mys": {
+      "rows": 26,
+      "cpu_cores_avg": 0.36,
+      "cpu_cores_max": 0.62,
+      "nr_throttled_delta": 0,
+      "mem_mib_max": 815.4
+    }
+  },
+  "jcmd_brief": [
+    {
+      "file": "jcmd_0_t5.0s.txt",
+      "thr": 358,
+      "http_top": [
+        [
+          "TIMED_WAITING (parking) | jdk.internal.misc.Unsafe.park(java.base@17.0.21.1/Native Method)",
+          174
+        ],
+        [
+          "WAITING (parking) | jdk.internal.misc.Unsafe.park(java.base@17.0.21.1/Native Method)",
+          4
+        ],
+        [
+          "RUNNABLE | jdk.internal.misc.Unsafe.unpark(java.base@17.0.21.1/Native Method)",
+          1
+        ],
+        [
+          "RUNNABLE | sun.nio.ch.EventFD.set0(java.base@17.0.21.1/Native Method)",
+          1
+        ]
+      ],
+      "cons": [
+        [
+          "RUNNABLE | com.mysql.cj.protocol.ReadAheadInputStream.fill(ReadAheadInputStream.java:107)",
+          4
+        ],
+        [
+          "TIMED_WAITING (parking) | org.springframework.amqp.rabbit.listener.BlockingQueueConsumer.nextMessage(BlockingQueueConsumer.java:559)",
+          2
+        ]
+      ]
+    },
+    {
+      "file": "jcmd_1_t10.0s.txt",
+      "thr": 358,
+      "http_top": [
+        [
+          "TIMED_WAITING (parking) | jdk.internal.misc.Unsafe.park(java.base@17.0.21.1/Native Method)",
+          168
+        ],
+        [
+          "WAITING (parking) | jdk.internal.misc.Unsafe.park(java.base@17.0.21.1/Native Method)",
+          9
+        ],
+        [
+          "RUNNABLE | java.util.HashMap.resize(java.base@17.0.21.1/HashMap.java:705)",
+          1
+        ],
+        [
+          "RUNNABLE | org.springframework.core.ResolvableType.forType(ResolvableType.java:1467)",
+          1
+        ]
+      ],
+      "cons": [
+        [
+          "TIMED_WAITING (parking) | org.springframework.amqp.rabbit.listener.BlockingQueueConsumer.nextMessage(BlockingQueueConsumer.java:559)",
+          5
+        ],
+        [
+          "RUNNABLE | com.mysql.cj.protocol.ReadAheadInputStream.fill(ReadAheadInputStream.java:107)",
+          1
+        ]
+      ]
+    },
+    {
+      "file": "jcmd_2_t14.0s.txt",
+      "thr": 357,
+      "http_top": [
+        [
+          "TIMED_WAITING (parking) | jdk.internal.misc.Unsafe.park(java.base@17.0.21.1/Native Method)",
+          172
+        ],
+        [
+          "WAITING (parking) | jdk.internal.misc.Unsafe.park(java.base@17.0.21.1/Native Method)",
+          3
+        ],
+        [
+          "RUNNABLE | com.rabbitmq.client.impl.SocketFrameHandler.flush(SocketFrameHandler.java:217)",
+          1
+        ],
+        [
+          "RUNNABLE | sun.nio.ch.EventFD.set0(java.base@17.0.21.1/Native Method)",
+          1
+        ]
+      ],
+      "cons": [
+        [
+          "RUNNABLE | com.mysql.cj.protocol.ReadAheadInputStream.fill(ReadAheadInputStream.java:107)",
+          4
+        ],
+        [
+          "TIMED_WAITING (parking) | org.springframework.amqp.rabbit.listener.BlockingQueueConsumer.nextMessage(BlockingQueueConsumer.java:559)",
+          2
+        ]
+      ]
+    }
+  ]
+}

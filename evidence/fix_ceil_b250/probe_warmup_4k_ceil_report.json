@@ -1,0 +1,140 @@
+{
+  "rate": 4000,
+  "probe": {
+    "rate": 4000,
+    "duration_sec": 5,
+    "procs": 4,
+    "lanes_total": 1024,
+    "planned": 20000,
+    "written": 20000,
+    "ok": 20000,
+    "err": 0,
+    "dropped": 0,
+    "written_qps": 4000,
+    "ok_qps": 4000,
+    "e2e_p50_ms": 1.5,
+    "e2e_p95_ms": 19.5,
+    "e2e_p99_ms": 249.5,
+    "max_in_flight_sum": 564,
+    "client_cpu_pct_max": 34.2,
+    "client_event_loop_p99_ms_max": 12.01,
+    "cats": {
+      "success": 20000
+    }
+  },
+  "db_persisted_delta": 20000,
+  "db_drain_sec": 0.203,
+  "in_window_persist_slope_tps": 4118.2,
+  "conserved": true,
+  "conservation_detail": {
+    "db_orders": 20000,
+    "target": 20000,
+    "bucket_sum": 980000,
+    "redis_stock": 980000,
+    "redis_users": 20000
+  },
+  "obs": {
+    "app": {
+      "rows": 16,
+      "cpu_cores_avg": 2.24,
+      "cpu_cores_max": 16.51,
+      "nr_throttled_delta": 0,
+      "mem_mib_max": 898.7,
+      "tomcat_busy_max": 105,
+      "tomcat_curr_max": 145,
+      "hikari_active_max": 3,
+      "hikari_pending_max": 0,
+      "jvm_thr_max": 284,
+      "proc_thr_max": 335,
+      "gc_minor_cnt_delta": 10,
+      "gc_minor_ms_delta": 33.0,
+      "gc_major_cnt_delta": 0,
+      "gc_major_ms_delta": 0
+    },
+    "mq": {
+      "rows": 16,
+      "cpu_cores_avg": 0.46,
+      "cpu_cores_max": 1.54,
+      "nr_throttled_delta": 0,
+      "mem_mib_max": 243.2,
+      "ch_opened_start": 7,
+      "ch_opened_end": 38,
+      "ch_opened_delta": 31,
+      "ch_closed_delta": 0,
+      "ch_live_max": 38,
+      "conn_opened_end": 5,
+      "conn_live_max": 5,
+      "q_ready_max": 0,
+      "q_unacked_max": 0,
+      "redelivered_delta": 0,
+      "unroutable_delta": 0
+    },
+    "red": {
+      "rows": 17,
+      "cpu_cores_avg": 0.08,
+      "cpu_cores_max": 0.28,
+      "nr_throttled_delta": 0,
+      "mem_mib_max": 6.9,
+      "vm_mem_avail_min_gib": 25.92,
+      "pswpout_delta": 0,
+      "pswpin_delta": 0
+    },
+    "mys": {
+      "rows": 17,
+      "cpu_cores_avg": 0.08,
+      "cpu_cores_max": 0.28,
+      "nr_throttled_delta": 0,
+      "mem_mib_max": 513.9
+    }
+  },
+  "jcmd_brief": [
+    {
+      "file": "jcmd_0_t5.0s.txt",
+      "thr": 328,
+      "http_top": [
+        [
+          "TIMED_WAITING (parking) | jdk.internal.misc.Unsafe.park(java.base@17.0.21.1/Native Method)",
+          144
+        ]
+      ],
+      "cons": [
+        [
+          "TIMED_WAITING (parking) | org.springframework.amqp.rabbit.listener.BlockingQueueConsumer.nextMessage(BlockingQueueConsumer.java:559)",
+          6
+        ]
+      ]
+    },
+    {
+      "file": "jcmd_1_t10.0s.txt",
+      "thr": 324,
+      "http_top": [
+        [
+          "TIMED_WAITING (parking) | jdk.internal.misc.Unsafe.park(java.base@17.0.21.1/Native Method)",
+          145
+        ]
+      ],
+      "cons": [
+        [
+          "TIMED_WAITING (parking) | org.springframework.amqp.rabbit.listener.BlockingQueueConsumer.nextMessage(BlockingQueueConsumer.java:559)",
+          6
+        ]
+      ]
+    },
+    {
+      "file": "jcmd_2_t14.0s.txt",
+      "thr": 323,
+      "http_top": [
+        [
+          "TIMED_WAITING (parking) | jdk.internal.misc.Unsafe.park(java.base@17.0.21.1/Native Method)",
+          145
+        ]
+      ],
+      "cons": [
+        [
+          "TIMED_WAITING (parking) | org.springframework.amqp.rabbit.listener.BlockingQueueConsumer.nextMessage(BlockingQueueConsumer.java:559)",
+          6
+        ]
+      ]
+    }
+  ]
+}

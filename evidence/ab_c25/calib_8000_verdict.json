@@ -1,0 +1,30 @@
+{
+  "verdict": "FAIL_CALIBRATION",
+  "project": "ve-cap-openloop-ab-c25-20261213-01",
+  "config_fingerprint": "4fa9758861e30af04a9dc14452b00bac2adc92f25fb4024fa739c369110fb39b",
+  "client_sha256": "978e13bcf61212926e3e0bcb25b41cc9f93540661ea9305250f9ef091482dd40",
+  "null_server_sha256": "f913544c0cf3f870da50c57577fd275888798247f533adbd0c4899e4c2b8c8e4",
+  "target_qps": 8000,
+  "inject_window_sec": 15,
+  "window_start_epoch_ms": 1797171307071,
+  "window_end_epoch_ms": 1797171322071,
+  "written_qps": 7999.47,
+  "send_rate_ratio": 0.9999,
+  "client_delay_p99_ms": 14.4578,
+  "slot_to_http_resp_p99_ms": 48.5222,
+  "lane_utilization": 0.4155,
+  "client_cpu_pct_max": 46.78369463470768,
+  "client_event_loop_p99_ms_max": 1.474559,
+  "clock_basis": "windows-qpc-v1",
+  "clock_drift_ms_max_abs": 1.4112999999997555,
+  "procs": 4,
+  "reasons": [
+    "client_delay_p99_ms=14.46 > 10.0"
+  ],
+  "guest_clock_eligible": false,
+  "guest_clock_deviation_ms": 1190.3823830000001,
+  "qpc_trace_sha256": "b75829194114d8e4fbe4a61b6731b88e768eaf1d95128c478520738926982889",
+  "lanes": 512,
+  "controller_cpu_pct": 0.20833333333333334,
+  "delay_basis": "scheduled_slot_to_host_write_receipt_upper_bound"
+}

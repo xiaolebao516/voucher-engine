@@ -1,0 +1,136 @@
+{
+  "verdict": "VALID_ABOVE_CANDIDATE_SLA",
+  "should_stop_ladder": false,
+  "threshold_policy": "candidate_experimental_criteria_not_owner_approved_sla",
+  "sustained_capacity_basis": "in_window_persistence_and_backlog_stability_only_not_post_drain_avg",
+  "bottleneck_clue": "UNATTRIBUTED_INSUFFICIENT_TELEMETRY",
+  "bottleneck_note": "diagnostic_clue_only_not_causal_proof",
+  "reasons": [
+    "drain_sec=5.57 > 2.0"
+  ],
+  "arm": "p0_fix_striped_bucket_b100",
+  "project": "ve-cap-openloop-fix-b100-20261213-02",
+  "business_sha": "bd6ced636c87648c09ad3ec1381d4bb3ee456619",
+  "jar_sha256": "6817e15cb3e22bd718a06d6602baefa204d127d57637a347e08fb2340aba1705",
+  "config_fingerprint": "b544e6d28e2652f7ad8ab4f19eca138bfb1c894aaa658c1b66a9b796e4104efb",
+  "batch_size": 100,
+  "consumers": 4,
+  "window": {
+    "window_start_epoch_ms": 1797173430204,
+    "window_end_epoch_ms": 1797173445204,
+    "inject_window_sec": 15.0,
+    "elapsed_with_tail_sec": 15.0024896,
+    "clock_basis": "windows-qpc-v1",
+    "worker_start_skew_ms": 0.6896,
+    "clock_drift_ms_max_abs": 1.4197000000003754,
+    "sample_count": 16,
+    "sample_first_t_sec": 0.045,
+    "sample_last_t_sec": 14.925,
+    "guest_clock_eligible": false,
+    "guest_clock_deviation_ms": 671.1553179999992
+  },
+  "calibration_ref": {
+    "target_qps": 12000,
+    "config_fingerprint": "b544e6d28e2652f7ad8ab4f19eca138bfb1c894aaa658c1b66a9b796e4104efb",
+    "send_rate_ratio": 0.9999,
+    "client_delay_p99_ms": 2.856634,
+    "qpc_trace_sha256": "e4a69d700d3b7661857febb9468e9a565fec86b3756e117f5e3abf68855fa64c"
+  },
+  "rates": {
+    "planned_qps": 10000.0,
+    "planned_slots": 150000,
+    "unissued_slots": 0,
+    "written_qps": 9999.2,
+    "written_in_window": 149988,
+    "written_total": 150000,
+    "written_semantics": "host_received_socket_finish_before_qpc_stop_lower_bound",
+    "send_rate_ratio": 0.9999,
+    "accepted_qps": 9998.8,
+    "accepted_in_window": 149982,
+    "accepted_total": 150000,
+    "inject_persisted_tps": 9862.87,
+    "inject_persisted_slope_tps": 9969.4,
+    "inject_persist_to_accept_ratio": 0.9864,
+    "orders_at_inject_end": 147943,
+    "post_drain_avg_tps": 7291.35,
+    "post_drain_tps_formula": "persisted_orders / (inject_window_sec + drain_sec) [informational_only]",
+    "persisted_orders": 150000,
+    "accepted_semantics": "host_received_success_with_id_before_qpc_stop_lower_bound"
+  },
+  "latency_ms": {
+    "latency_semantics": "slot_to_http_response_only_not_order_persistence",
+    "client_delay_p99_ms": 4.7864,
+    "http_resp_p95_ms": 3.3402,
+    "http_resp_p99_ms": 6.6445,
+    "slot_to_http_resp_p95_ms": 3.6096,
+    "slot_to_http_resp_p99_ms": 6.9215,
+    "timing_basis": "host_receipt_upper_bounds_including_pipe"
+  },
+  "errors": {
+    "error_rate": 0.0,
+    "uncertain_count": 0,
+    "failed_count": 0,
+    "cats": {
+      "success": 150000
+    }
+  },
+  "backlog": {
+    "drain_basis": "first_confirmed_db_and_six_queues_after_window_and_worker_tail_upper_bound",
+    "drain_sec": 5.572311,
+    "verify_wait_sec": 11.361201,
+    "mq_ready_max": 0,
+    "mq_unacked_max": 286,
+    "mq_backlog_max": 286,
+    "mq_backlog_slope_per_sec": 25.29,
+    "accept_minus_persist_at_inject_end": 2039,
+    "accept_minus_persist_max": 1674,
+    "accept_minus_persist_slope_per_sec": 31.36,
+    "inject_persisted_tps_series": [
+      9285.06,
+      10312.18,
+      9765.28,
+      9954.55,
+      10190.26,
+      9370.59,
+      10385.73,
+      10323.96,
+      9830.61,
+      9957.4,
+      10184.46,
+      9548.8,
+      10301.19,
+      9359.4,
+      10450.92
+    ],
+    "boundary_db_read_offset_ms": -75.375,
+    "max_db_read_latency_ms": 74.453,
+    "max_mq_read_latency_ms": 11.069
+  },
+  "db_efficiency": {
+    "questions_delta": 12276,
+    "transactions_delta": 3132,
+    "sql_per_order": 0.082,
+    "transactions_per_order": 0.0209,
+    "note": "app_account_performance_schema_deltas_per_persisted_order"
+  },
+  "client_health": {
+    "procs": 4,
+    "max_in_flight": 91,
+    "total_lanes": 2048,
+    "lane_utilization": 0.0444,
+    "client_cpu_pct_max": 67.08762670126947,
+    "client_event_loop_p99_ms_max": 1.601535
+  },
+  "baseline": {
+    "warm_baseline": true,
+    "baseline_orders": 595000,
+    "user_base_offset": 120000000
+  },
+  "reconciliation": {
+    "confirmed_ids_exact_match": true,
+    "per_bucket_conservation": true,
+    "redis_users_exact_match": true,
+    "all_six_queues_settled": true
+  },
+  "clock_basis": "windows-qpc-v1"
+}

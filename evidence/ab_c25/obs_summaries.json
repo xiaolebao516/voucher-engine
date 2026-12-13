@@ -1,0 +1,56 @@
+{
+  "step_5000_15s": {
+    "app": {
+      "rows": 42,
+      "cpu_cores_avg": 1.71,
+      "cpu_cores_max": 5.23,
+      "nr_throttled_delta": 0,
+      "mem_mib_max": 1367.2,
+      "tomcat_busy_max": 200,
+      "tomcat_curr_max": 200,
+      "hikari_active_max": 4,
+      "hikari_pending_max": 0,
+      "jvm_thr_max": 1199,
+      "proc_thr_max": 1239,
+      "gc_minor_cnt_delta": 32,
+      "gc_minor_ms_delta": 141.0,
+      "gc_major_cnt_delta": 0,
+      "gc_major_ms_delta": 0
+    },
+    "mq": {
+      "rows": 40,
+      "cpu_cores_avg": 1.58,
+      "cpu_cores_max": 4.69,
+      "nr_throttled_delta": 0,
+      "mem_mib_max": 439.1,
+      "ch_opened_start": 15216,
+      "ch_opened_end": 53630,
+      "ch_opened_delta": 38414,
+      "ch_closed_delta": 38414,
+      "ch_live_max": 690,
+      "conn_opened_end": 1,
+      "conn_live_max": 1,
+      "q_ready_max": 2302,
+      "q_unacked_max": 800,
+      "redelivered_delta": 0,
+      "unroutable_delta": 0
+    },
+    "red": {
+      "rows": 42,
+      "cpu_cores_avg": 0.13,
+      "cpu_cores_max": 0.37,
+      "nr_throttled_delta": 0,
+      "mem_mib_max": 15.4,
+      "vm_mem_avail_min_gib": 25.08,
+      "pswpout_delta": 0,
+      "pswpin_delta": 0
+    },
+    "mys": {
+      "rows": 42,
+      "cpu_cores_avg": 0.19,
+      "cpu_cores_max": 0.51,
+      "nr_throttled_delta": 0,
+      "mem_mib_max": 637.6
+    }
+  }
+}

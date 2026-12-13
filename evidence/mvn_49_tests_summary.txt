@@ -1,0 +1,21 @@
+Maven Test Verification on branch perf/p0-mq-publisher-and-bucket-fix (commit 255e86435fb591ee4df3bff6e8b5a20025f67ce4)
+Environment: maven:3.9.9-eclipse-temurin-17 (TZ=Asia/Shanghai, JAVA_TOOL_OPTIONS=-Duser.timezone=Asia/Shanghai)
+Connected to live isolated MySQL 8.0 (dual-1, REPEATABLE-READ) + Redis 7 (AOF) + RabbitMQ 3.13
+
+Test Classes Executed (14 classes, 49 tests total):
+- com.engine.voucher.BatchOrderAndTimeoutTest                  : PASS
+- com.engine.voucher.HttpDuplicateOrderTest                    : PASS
+- com.engine.voucher.MixedPathSeckillTest                      : PASS
+- com.engine.voucher.RateLimiterTest                           : PASS
+- com.engine.voucher.RedisRefundOutboxTest                     : 4/4 PASS
+- com.engine.voucher.SeckillByDbTest                           : 4/4 PASS
+- com.engine.voucher.SeckillConcurrencyTest                    : 2/2 PASS
+- com.engine.voucher.StockBucketTest                           : 5/5 PASS
+- com.engine.voucher.config.LuaScriptsTest                     : 2/2 PASS
+- com.engine.voucher.config.StripedPublisherConnectionFactoryTest : 3/3 PASS
+- com.engine.voucher.mq.OrderCreateConsumerFallbackBatchTest   : 2/2 PASS
+- com.engine.voucher.service.DuplicateOrderClassifierTest      : 4/4 PASS
+- com.engine.voucher.service.StockBucketServiceBatchTest       : 5/5 PASS
+- com.engine.voucher.util.MonotonicSnowflakeTest               : 1/1 PASS
+
+Results: Tests run: 49, Failures: 0, Errors: 0, Skipped: 0 — BUILD SUCCESS (40.388 s)
