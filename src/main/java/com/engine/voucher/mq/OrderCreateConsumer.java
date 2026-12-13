@@ -117,11 +117,12 @@ public class OrderCreateConsumer {
         }
         long lastDeliveryTag = messages.get(messages.size() - 1).getMessageProperties().getDeliveryTag();
 
-        // 1. 解析批次、隔离毒消息，并在内存内做批内去重
+        // 1. 解析批次、隔离毒消息，并在内存内做同 orderId 批内去重
+        //    注意：同 (userId, voucherId) 但不同 orderId 的消息不提前在内存旁路补偿，
+        //    统一交由 DB INSERT IGNORE + 唯一键锁同步后再按提交后真实视图决定是否补偿 Redis，
+        //    防止并发消费与 REPEATABLE-READ 快照读将已提交主单误判为重复下单而多补库存。
         Map<Long, List<ParsedOrder>> groupedByVoucher = new LinkedHashMap<>();
         Set<Long> seenOrderIds = new HashSet<>(messages.size() * 2);
-        Map<String, Boolean> seenUserVoucher = new HashMap<>(messages.size() * 2);
-        List<ParsedOrder> inBatchDuplicateOrders = new ArrayList<>();
 
         for (Message message : messages) {
             String traceId = extractTraceId(message);
@@ -140,11 +141,6 @@ public class OrderCreateConsumer {
                     continue;
                 }
                 ParsedOrder parsed = new ParsedOrder(orderId, userId, voucherId, msgJson, traceId, retryCount);
-                String uvKey = userId + ":" + voucherId;
-                if (seenUserVoucher.putIfAbsent(uvKey, Boolean.TRUE) != null) {
-                    inBatchDuplicateOrders.add(parsed);
-                    continue;
-                }
                 groupedByVoucher.computeIfAbsent(voucherId, k -> new ArrayList<>()).add(parsed);
             } catch (Exception parseEx) {
                 log.error("非法下单消息，直接转入死信队列，msgJson={}", msgJson, parseEx);
@@ -153,7 +149,7 @@ public class OrderCreateConsumer {
         }
 
         int totalCommitted = 0;
-        List<ParsedOrder> allDuplicateOrders = new ArrayList<>(inBatchDuplicateOrders);
+        List<ParsedOrder> allDuplicateOrders = new ArrayList<>();
 
         // 2. 按 voucherId 逐组批量落库
         for (Map.Entry<Long, List<ParsedOrder>> entry : groupedByVoucher.entrySet()) {
@@ -177,9 +173,19 @@ public class OrderCreateConsumer {
             }
         }
 
-        // 3. 事务全部提交后，再补偿 Redis 重复下单库存并上报遥测
-        for (ParsedOrder dup : allDuplicateOrders) {
-            compensateDuplicateOrder(dup);
+        // 3. 事务全部提交后，用独立快照复核候选重复单的 orderId 是否已被并发事务提交：
+        //    在 MySQL REPEATABLE-READ 下，本事务内 selectExistingIds 读不到并发事务刚提交的同 orderId，
+        //    因此必须在事务外用最新快照过滤掉已落库的 orderId（重投消息），只对真正被 uk_user_voucher 拦截的单补偿 Redis。
+        if (!allDuplicateOrders.isEmpty()) {
+            List<Long> dupIds = allDuplicateOrders.stream().map(ParsedOrder::orderId).distinct().toList();
+            Set<Long> committedIds = new HashSet<>(voucherOrderMapper.selectExistingIds(dupIds));
+            for (ParsedOrder dup : allDuplicateOrders) {
+                if (committedIds.contains(dup.orderId())) {
+                    log.warn("事务提交后复核发现 orderId={} 已在库中（并发重投），幂等跳过 Redis 补偿", dup.orderId());
+                    continue;
+                }
+                compensateDuplicateOrder(dup);
+            }
         }
         if (totalCommitted > 0) {
             voucherMetrics.recordCommitted(totalCommitted);
@@ -264,6 +270,8 @@ public class OrderCreateConsumer {
                 if (candidates.isEmpty()) {
                     return new BatchOutcome(0, List.of());
                 }
+                // 按 (userId ASC, orderId ASC) 排序，降低多批次并发 INSERT IGNORE 时的 uk_user_voucher 锁序反转死锁概率
+                candidates.sort(java.util.Comparator.comparing(ParsedOrder::userId).thenComparing(ParsedOrder::orderId));
 
                 List<VoucherOrder> orders = new ArrayList<>(candidates.size());
                 for (ParsedOrder item : candidates) {
