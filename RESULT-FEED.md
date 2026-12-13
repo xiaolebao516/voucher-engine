@@ -726,3 +726,37 @@ Formal preflight `20261212T082013Z-preflight-165148`, exit 0, `verdict=PASS`, `r
 - **gate 判定与一处口径偏差（原样上报，未改判）**：脚本 `step_verdict.json` 为 **`FAIL_CONSISTENCY`**，唯一 reason `six queues not settled: ready=0, unacked=52`（该次 drain 采样 `settled=true`、`drain_sec=0.573`）。旁路 1s 采样显示：窗内 11 次 1s 采样全为 `ready=0/unacked=0`；gate 流式采样在 `t=+10.563s`（窗口后 0.57s，即 drain 点）读到 `0/0`；旁路在 `t=+10.83s` 起读到 `order.create.queue ready=0/unacked=52`，连续 6 个 tick 不变，`t=+16.82s` 归零。RabbitMQ `collect_statistics_interval=5000`，管理 API 返回 5s 粒度的统计快照，因此该 52 的起止只能定位到 5s 区间，**精确来源在该粒度下不可证**。可确证的是：同一时刻订单已全部落库（8,394）、投递/ack 增量各 +5,000、`redelivered=0`、`unroutable=0`，事后双快照六队列全 0，故不存在未处理业务消息或一致性缺口；该条属于“队列静默”判据的采样时点问题，**不是业务对账失败，但也未按 PASS 改判**。
 - **证据哈希（本地，未上传原日志/订单号/凭据）**：`step_verdict=542bf0f0…`、`timing=714f8aeb…`、`qpc=06a5457a…`、`after-mq=b923c62d…`、`after-db=b4141a2b…`、`after-redis=cb8352e3…`、`inject_samples=b2770960…`、`drain_samples=961bedbe…`、`before-quiesce=e278d50f…`、`sidecar=d5246a1e…`、`sidecar_meta=00da84e4…`、`postcheck=0477b108…`、`preflight=0cb0f0c1…`、`sidecar_ab=45a309ae…`、`app log=7cd0e424…`。
 - **限制**：单轮单档；`500 QPS/10s` 为短窗，仅证明该档位无失效，不外推更高档；采样开销约 +2.6pp 单核，未做无采样对照轮；管理 API 5s 统计粒度使“队列静默”判据存在 ≤5s 的不可分辨区，脚本 verdict 已如实保留。
+
+---
+
+## 新版 P0 `a3f5c490` 新隔离栈 `4/100/200`：逐级暖机 Step 2 `1,000 QPS/10s` 与 Step 3 `2,000 QPS/10s`（2026-12-13 13:14 / 13:18 +08:00）
+
+### Step 2 `1,000 QPS/10s`（50M 段 → 52M 段，只跑一次）
+
+- **窗口**：`05:13:54.343–05:14:04.343Z`，`drain_end=05:14:09.124Z`、`drain_sec=4.780`、`verify_wait=10.570`；起跑前双快照 `quiescent=true`（间隔 10.30s，db/redis/mq sha256 前后一致）。
+- **计数闭环**：计划 10,000 槽（4 × 2,500）；`unissued_slots=0`；written 10,000；success 10,000；`failed=0`、`uncertain=0`、HTTP 5xx/timeout=0、`biz_rejected=0`、drop=0。`written_qps=1000.0`、`accepted_qps=999.6`、`send_rate_ratio=1.0`；`orders_at_inject_end=9,761`、`persisted_orders=10,000`、`inject_persisted_tps=976.1`、`inject_persist_to_accept_ratio=0.9765`。
+- **客户端健康度**：四 worker `client_cpu_pct` 21.98/21.98/21.86/22.09%、`event_loop_p99` 2.13/2.25/2.20/2.15ms、`max_in_flight` 5/4/4/5（lanes 512，`lane_utilization=0.0088`）；`client_delay_p99=5.83ms`、`slot→HTTP p99=9.02ms`、`clock_drift` 正常。**逐秒写完成边界最大迟发 7.13/11.56/22.88/7.92/6.60/6.14/5.45/7.09/9.02/5.80ms，全部 ≤50ms。**
+- **服务端**：应用日志**零新增行**（8,095 行、sha256 `7cd0e424…` 不变）——无 `channelMax`、无 WARN/ERROR/ALERT。broker 闭环：`delivered_ack` 8,394→18,394（**+10,000**）、`acked` 同步 +10,000、`redelivered=0`、`unroutable=0`；六队列当前全 0、连接 1 / 通道 31。
+- **逐单对账（独立只读，全部通过）**：confirmed 10,000 条、订单号唯一 10,000；订单表 10,000 条落在四个正式 UID 段（52,000,000+），双向差集 0、UID 差集 0、全 `status=0`；四段各 2,500；16 桶逐桶守恒、桶合计 981,606；Redis `stock=981,606`、用户集合 18,394 与订单表完全相等、`refund=0`；`consume=0`、`pending=0`；事后双快照（`05:15:09Z`/`05:15:23Z`）完全一致。
+- **同机资源（窗内 1s 采样，46 tick，实际 1.0001s，缺测 0）**：Docker VM `MemAvailable` 最低 1,665MB；`SwapFree` 全程恒为 7,400,396kB、`pswpout` 全程恒为 248,214、`pswpin` +4（3,027→3,031），**窗内无 swap 换出**；Fin 3306 `ESTABLISHED` 全 0；宿主 CPU 峰值 18.8%、可用内存最低 4,839MB；窗均容器 CPU app 0.95 / mysql 0.17 / rabbitmq 1.67 / redis 0.14 核，无 throttle。
+- **门槛核对**：drop=0 ✅、channelMax=0 ✅、biz_rejected=0 ✅、HTTP 5xx/timeout=0 ✅、`send_rate_ratio=1.0` ✅、`client_delay_p99=5.83ms` ✅、逐秒边界 ≤50ms ✅、`lane_utilization=0.0088` ✅、逐单对账 0 错误 ✅、队列零 + 双静默快照 ✅、无 swap 抖动 ✅。**Step 2 按 Neon 硬门槛全部 PASS。**
+- **脚本判定（原样保留）**：`VALID_ABOVE_CANDIDATE_SLA`，唯一 reason `drain_sec=4.78 > 2.0`。旁路采样显示 `order.create.queue` 的 `unacked=214` 在窗口结束后约 4.8s 内连续 5 个 tick 读数不变、随后归零，与 broker `collect_statistics_interval=5000` 的统计缓存周期吻合；同期 prometheus 1s 计数（`delivered_ack`/`acked`）持续增长并最终 +10,000、`redelivered=0`，DB 已落库全部 10,000，故不存在未处理业务消息。**队列清空的精确时刻在 5s 粒度下不可分辨**，脚本 drain 判定因此偏保守；未改判。
+
+### Step 3 `2,000 QPS/10s`（53M 段，只跑一次）—— **门槛失败，阶梯就此停止**
+
+- **窗口**：`05:17:36.923–05:17:46.923Z`，`drain_end=05:17:51.297Z`、`drain_sec=4.375`、`verify_wait=10.305`；起跑前双快照 `quiescent=true`（间隔 10.38s，sha256 前后一致）。
+- **计数闭环**：计划 20,000 槽（4 × 5,000）；`unissued_slots=0`；written 19,998（`written_qps=1999.8`）；success 20,000；`failed=0`、`uncertain=0`、HTTP 5xx/timeout=0、`biz_rejected=0`、drop=0、`send_rate_ratio=0.9999`；`orders_at_inject_end=19,369`、`persisted_orders=20,000`、`inject_persisted_tps=1936.9`。
+- **失败项 1 — 客户端迟发超线**：`client_delay_p99=110.67ms > 20ms`（脚本 verdict `INVALID_CLIENT_SATURATED`）；逐秒写完成边界最大迟发 22.9/13.4/**102.4**/**187.8**/28.3/10.3/10.1/11.7/6.5/10.4ms，**第 3、4 秒超过 50ms 门槛**；20,000 写中 630 条 >50ms、0 条 >200ms。
+- **失败项 2 — 同机 swap 抖动**：窗内 `pswpout` +42,488 页（≈166MB）、`SwapFree` −169,880kB、宿主可用内存 4,840→4,216MB；Docker VM `MemAvailable` 1,548–1,843MB。**换出起点在窗口第 2 秒（rel 1.51→2.52 单秒 +33,991 页≈133MB），与响应时延尖峰同时发生。**
+- **时延形态（按槽位到期分秒，e2e = 响应完成 − 计划到期）**：s1 p50 4.5ms / p99 38.5ms；s2 p50 5.5 / p99 34.9；**s3 p50 186.7 / p99 834.8 / max 864.1（1,568 条 >50ms、972 条 >200ms）；s4 p50 564.3 / p99 773.3 / max 794.2（1,997 >50ms、1,989 >200ms）；s5 p50 234.6 / p99 497.6（1,763 >50ms、1,207 >200ms）**；s6 p50 5.1；s7 p99 202.6（516 >50ms、25 >200ms）；s8–s10 p99 ≤23ms、0 条 >50ms。**尖峰集中在 s3–s5，与 swap 换出区间重合；s8–s10 在换出停止后恢复。**
+- **客户端健康度**：`max_in_flight` 1,464/2,048（`lane_utilization=0.7148 < 0.85`）、`client_cpu_pct_max=35.1%`、`event_loop_p99=4.15ms`；四 worker `max_in_flight` 362–368、CPU 34.6–35.1%。**发压端 CPU 与事件循环均远未失效，drop=0，故不是客户端算力见顶。**
+- **服务端**：应用日志**零新增行**（仍 8,095 行、sha256 `7cd0e424…` 不变）——**三档全程无 `channelMax`/`AmqpResourceNotAvailableException`、无 WARN/ERROR/ALERT**。broker 闭环：`delivered_ack` 18,394→38,394（**+20,000**）、`acked` 同步 +20,000、`redelivered=0`、`unroutable=0`；六队列当前全 0、连接 1 / 通道 31。旁路 prometheus 1s 计数在窗内逐 tick 递增、无回退。
+- **逐单对账（独立只读，全部通过）**：confirmed 20,000 条、订单号唯一 20,000；订单表 20,000 条落在四个正式 UID 段（53,000,000+），双向差集 0、UID 差集 0、全 `status=0`；四段各 5,000；16 桶逐桶守恒、桶合计 961,606；Redis `stock=961,606`、用户集合 38,394 与订单表完全相等、`refund=0`；`consume=0`、`pending=0`；事后双快照（`05:19:11Z`/`05:19:25Z`）完全一致。**业务一致性与数据闭环在失败档位同样 0 错误。**
+- **同机资源（窗内 1s 采样，47 tick，实际 1.0001s，缺测 0）**：Fin 3306 `ESTABLISHED` 全 0；宿主 CPU 峰值 19.4%、可用内存最低 4,216MB；窗均容器 CPU app 1.94 / mysql 0.27 / rabbitmq 2.46 / redis 0.20 核，无 throttle；单 tick 最大探测耗时 672ms，采样进程自身 0.76% 单核。**同机另有 12 套旧栈与 Fin 常驻，宿主内存使用率 86.5%、swap 已用约 39.9GB。**
+- **门槛核对**：drop=0 ✅、channelMax=0 ✅、biz_rejected=0 ✅、HTTP 5xx/timeout=0 ✅、`send_rate_ratio=0.9999` ✅、逐单对账 0 错误 ✅、队列零 + 双静默快照 ✅；**`client_delay_p99=110.67ms` ❌、逐秒写边界 s3/s4 超 50ms ❌、窗内明显 swap 换出 ❌**。三项失败同处一个时间窗。
+- **结论与处置**：按 Neon 交接“任一门槛失败保留现场并回传，不改判、不硬冲；同机争用不报服务容量”，**阶梯停在 Step 3，不再进入 4k/5k/6k**。现场（容器、DB、Redis、队列、全部原始文件）原样保留；未改配置/脚本/业务、未复位、未重跑任何档位、未碰旧栈或 Fin、未合并。Step 3 的 `2,000 QPS/10s` **不能作为服务容量结论**；失败时延与 swap 换出区间重合，属同机争用征候，真实归因需 Neon 判定。
+- **证据哈希（本地，未上传原日志/订单号/凭据）**：
+  - Step 2：`step_verdict=ac828b25…`、`timing=1b5b35a7…`、`qpc=ba0643ec…`、`after-db=a6efcd3f…`、`after-redis=258aa380…`、`inject=688006f9…`、`drain=adc416db…`、`quiesce=4005544a…`、`sidecar=4688c40a…`、`sidecar_meta=c21f9632…`、`postcheck=52078426…`。
+  - Step 3：`step_verdict=0aa21d89…`、`timing=d896da2a…`、`qpc=d7fce6dd…`、`after-db=45974610…`、`after-redis=d8b21243…`、`inject=03286043…`、`drain=a92366ca…`、`quiesce=d9abdbce…`、`sidecar=e8791883…`、`sidecar_meta=71a95703…`、`postcheck=de58e9e3…`。
+  - 共用：`app log=7cd0e424…`（三档全程未变）。
+- **限制**：三档均为单轮短窗（10s），只证明档位有无失效，不外推；Step 3 的失败发生在与 swap 换出重合的 3s 内，不能据此区分“服务自身见顶”与“同机内存/换出争用”，**本报告不作该归因**；队列清空时刻受 broker 5s 统计缓存限制，`drain_sec` 偏保守；Step 1/2 的旁路采样未含 broker 事件计数探针（Step 3 起加入），其队列闭环以事后管理 API 与 DB 对账为准。
