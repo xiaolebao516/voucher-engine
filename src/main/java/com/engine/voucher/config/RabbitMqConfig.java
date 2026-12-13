@@ -1,12 +1,17 @@
 package com.engine.voucher.config;
 
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.core.*;
 import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory;
+import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.beans.factory.DisposableBean;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+@Slf4j
 @Configuration
 public class RabbitMqConfig {
 
@@ -34,6 +39,33 @@ public class RabbitMqConfig {
 
     public static final String ORDER_DLQ_QUEUE = "order.dlq.queue";
     public static final String ORDER_DLQ_ROUTING_KEY = "order.dlq";
+
+    /**
+     * Wire a fixed striped publisher ConnectionFactory into RabbitTemplate when
+     * correlated publisher confirms are enabled, eliminating CachingConnectionFactory's
+     * per-confirm channel withholding and unbounded waitForConfirms thread churn while
+     * preserving correlated ConfirmCallback and ReturnsCallback semantics.
+     */
+    @Bean("stripedPublisherLifecycle")
+    public DisposableBean stripedPublisherLifecycle(
+            ConnectionFactory connectionFactory,
+            RabbitTemplate rabbitTemplate,
+            @Value("${seckill.mq-publisher.striped-enabled:true}") boolean stripedEnabled,
+            @Value("${seckill.mq-publisher.connections:4}") int connections,
+            @Value("${seckill.mq-publisher.channels-per-connection:8}") int channelsPerConnection,
+            @Value("${seckill.mq-publisher.callback-threads:4}") int callbackThreads,
+            @Value("${seckill.mq-publisher.checkout-timeout-ms:5000}") long checkoutTimeoutMs) {
+        if (!stripedEnabled || !(connectionFactory instanceof CachingConnectionFactory ccf) || !ccf.isPublisherConfirms()) {
+            return () -> {};
+        }
+        StripedPublisherConnectionFactory stripedCf = new StripedPublisherConnectionFactory(
+                ccf, connections, channelsPerConnection, callbackThreads, checkoutTimeoutMs
+        );
+        rabbitTemplate.setConnectionFactory(stripedCf);
+        log.info("Configured StripedPublisherConnectionFactory for RabbitTemplate: connections={}, channelsPerConnection={}, callbackThreads={}",
+                connections, channelsPerConnection, callbackThreads);
+        return stripedCf::destroy;
+    }
 
     /**
      * P0 批量消费容器工厂：手动 ACK + 消费者侧微批聚合（最多攒够 batchSize 条或等待 receiveTimeoutMs 毫秒）。

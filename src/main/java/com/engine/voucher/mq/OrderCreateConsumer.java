@@ -17,6 +17,7 @@ import org.slf4j.MDC;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
@@ -35,6 +36,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.engine.voucher.config.RabbitMqConfig.ORDER_DLQ_ROUTING_KEY;
 import static com.engine.voucher.config.RabbitMqConfig.ORDER_DLX_EXCHANGE;
@@ -68,6 +70,26 @@ public class OrderCreateConsumer {
     private final StringRedisTemplate stringRedisTemplate;
     private final TransactionTemplate transactionTemplate;
     private final VoucherMetrics voucherMetrics;
+
+    @Value("${seckill.order-consumer.concurrency:4}")
+    private int consumerConcurrency = 4;
+
+    private final AtomicInteger consumerSlotSeq = new AtomicInteger(0);
+    private final ThreadLocal<ConsumerBucketCursor> consumerBucketCursor =
+            ThreadLocal.withInitial(() -> new ConsumerBucketCursor(consumerSlotSeq.getAndIncrement()));
+
+    private static final class ConsumerBucketCursor {
+        private final int slot;
+        private long seq;
+
+        private ConsumerBucketCursor(int slot) {
+            this.slot = slot;
+        }
+
+        private long nextSeq() {
+            return seq++;
+        }
+    }
 
     private record ParsedOrder(
             Long orderId,
@@ -184,20 +206,40 @@ public class OrderCreateConsumer {
         }
     }
 
+    /**
+     * 为当前消费者线程从互斥桶切片中轮询选择单个库存桶，避免多个并发批量消费者
+     * 在每笔事务中同时锁住全部 16 个桶而退化为串行提交（让 InnoDB 行锁零冲突并触发
+     * MySQL 8.0 Binlog Group Commit）。若选中桶库存不足整批，仍由 StockExhaustedException
+     * 触发 executeBucketFallbackBatchTx 按 bucket_id ASC 锁正库存桶无死锁重分配。
+     */
+    Integer selectBatchBucket(int bucketCount) {
+        if (bucketCount <= 0) {
+            return null;
+        }
+        int concurrency = Math.max(1, Math.min(consumerConcurrency, bucketCount));
+        ConsumerBucketCursor cursor = consumerBucketCursor.get();
+        int mySlot = Math.floorMod(cursor.slot, concurrency);
+        int start = (mySlot * bucketCount) / concurrency;
+        int end = ((mySlot + 1) * bucketCount) / concurrency;
+        int span = Math.max(1, end - start);
+        long seq = cursor.nextSeq();
+        return start + (int) Math.floorMod(seq, span);
+    }
+
     private BatchOutcome executeFastBatchTx(Long voucherId, int bucketCount, List<ParsedOrder> group) {
         LocalDateTime now = LocalDateTime.now();
+        Integer batchBucket = selectBatchBucket(bucketCount);
         return transactionTemplate.execute(status -> {
             List<VoucherOrder> orders = new ArrayList<>(group.size());
-            Map<Integer, Integer> bucketDeltas = new HashMap<>();
             for (ParsedOrder item : group) {
-                Integer bucketId = bucketCount == 0 ? null : Math.floorMod(item.userId(), bucketCount);
-                orders.add(buildOrder(item, bucketId, now));
-                bucketDeltas.merge(bucketId, 1, Integer::sum);
+                orders.add(buildOrder(item, batchBucket, now));
             }
             int inserted = voucherOrderMapper.insertIgnoreBatch(orders);
             if (inserted < orders.size()) {
                 throw new BatchConflictException();
             }
+            Map<Integer, Integer> bucketDeltas = new HashMap<>(2);
+            bucketDeltas.put(batchBucket, inserted);
             stockBucketService.deductByDeltas(voucherId, bucketDeltas);
             return new BatchOutcome(inserted, List.of());
         });
@@ -205,6 +247,7 @@ public class OrderCreateConsumer {
 
     private BatchOutcome executeConflictAwareBatchTx(Long voucherId, int bucketCount, List<ParsedOrder> group) {
         LocalDateTime now = LocalDateTime.now();
+        Integer batchBucket = selectBatchBucket(bucketCount);
         try {
             return transactionTemplate.execute(status -> {
                 List<Long> allIds = group.stream().map(ParsedOrder::orderId).toList();
@@ -224,15 +267,14 @@ public class OrderCreateConsumer {
 
                 List<VoucherOrder> orders = new ArrayList<>(candidates.size());
                 for (ParsedOrder item : candidates) {
-                    Integer bucketId = bucketCount == 0 ? null : Math.floorMod(item.userId(), bucketCount);
-                    orders.add(buildOrder(item, bucketId, now));
+                    orders.add(buildOrder(item, batchBucket, now));
                 }
                 voucherOrderMapper.insertIgnoreBatch(orders);
 
                 List<Long> candidateIds = candidates.stream().map(ParsedOrder::orderId).toList();
                 Set<Long> insertedIds = new HashSet<>(voucherOrderMapper.selectExistingIds(candidateIds));
 
-                Map<Integer, Integer> bucketDeltas = new HashMap<>();
+                Map<Integer, Integer> bucketDeltas = new HashMap<>(2);
                 List<ParsedOrder> duplicateOrders = new ArrayList<>();
                 for (int i = 0; i < candidates.size(); i++) {
                     ParsedOrder item = candidates.get(i);

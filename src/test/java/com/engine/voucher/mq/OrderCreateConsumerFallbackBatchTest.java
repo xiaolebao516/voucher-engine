@@ -98,6 +98,45 @@ class OrderCreateConsumerFallbackBatchTest {
         verify(channel).basicAck(4L, true);
     }
 
+    @Test
+    @DisplayName("4 个并发消费者线程各自轮询互斥桶切片且完整覆盖全部 16 个库存桶")
+    void fourConsumersSelectDisjointSlicesCoveringAllSixteenBuckets() throws Exception {
+        TransactionTemplate txTemplate = mock(TransactionTemplate.class);
+        OrderCreateConsumer consumer = new OrderCreateConsumer(
+                mock(VoucherOrderMapper.class),
+                mock(RabbitTemplate.class),
+                new StockBucketService(mock(VoucherMapper.class), mock(StockBucketMapper.class), txTemplate),
+                mock(StringRedisTemplate.class),
+                txTemplate,
+                mock(VoucherMetrics.class)
+        );
+        java.util.List<java.util.Set<Integer>> perThread = new java.util.concurrent.CopyOnWriteArrayList<>();
+        java.util.List<Thread> threads = new java.util.ArrayList<>();
+        for (int t = 0; t < 4; t++) {
+            Thread th = new Thread(() -> {
+                java.util.Set<Integer> seen = new java.util.HashSet<>();
+                for (int i = 0; i < 8; i++) {
+                    seen.add(consumer.selectBatchBucket(16));
+                }
+                perThread.add(seen);
+            });
+            threads.add(th);
+            th.start();
+        }
+        for (Thread th : threads) {
+            th.join(5000);
+        }
+        org.junit.jupiter.api.Assertions.assertEquals(4, perThread.size());
+        java.util.Set<Integer> union = new java.util.HashSet<>();
+        for (java.util.Set<Integer> s : perThread) {
+            org.junit.jupiter.api.Assertions.assertEquals(4, s.size(), "每个消费者应轮询 4 个桶: " + s);
+            for (Integer b : s) {
+                org.junit.jupiter.api.Assertions.assertTrue(union.add(b), "不同消费者不得共享库存桶: " + b);
+            }
+        }
+        org.junit.jupiter.api.Assertions.assertEquals(16, union.size());
+    }
+
     private static StockBucketMapper.BucketStock bucket(int bucketId, int stock) {
         StockBucketMapper.BucketStock bs = new StockBucketMapper.BucketStock();
         bs.setBucketId(bucketId);

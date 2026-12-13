@@ -22,6 +22,9 @@ spring:
     listener:
       simple:
         acknowledge-mode: manual # 强制手动ACK：写库成功才删消息，防止断电丢单
+    cache:
+      channel:
+        size: 256
     publisher-confirm-type: correlated   # 开启异步确认（到达 Exchange 回调）
     publisher-returns: true              # 开启路由失败退回（到达不了 Queue 回调）
     template:
@@ -39,6 +42,15 @@ mybatis-plus:
 #    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl # 打印SQL，方便你观察缓存有没有穿透打到数据库
 
 seckill:
+  mq-publisher:
+    # 独立分片发布连接池：固定连接与长生命周期 Confirm 通道，避免 CachingConnectionFactory 在
+    # correlated confirm 下的通道扣留/反复开闭与无界 waitForConfirms 线程风暴，同时完整保留
+    # publisher-confirm-type=correlated、ConfirmCallback 与 ReturnsCallback。
+    striped-enabled: true
+    connections: 4
+    channels-per-connection: 8
+    callback-threads: 4
+    checkout-timeout-ms: 5000
   order-consumer:
     # P0 批量消费：4 消费者 × 250 批大小，单事务合批落库，将 MySQL 刷盘与行锁分摊 250 倍
     concurrency: 4
