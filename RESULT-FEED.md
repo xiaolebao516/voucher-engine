@@ -760,3 +760,29 @@ Formal preflight `20261212T082013Z-preflight-165148`, exit 0, `verdict=PASS`, `r
   - Step 3：`step_verdict=0aa21d89…`、`timing=d896da2a…`、`qpc=d7fce6dd…`、`after-db=45974610…`、`after-redis=d8b21243…`、`inject=03286043…`、`drain=a92366ca…`、`quiesce=d9abdbce…`、`sidecar=e8791883…`、`sidecar_meta=71a95703…`、`postcheck=de58e9e3…`。
   - 共用：`app log=7cd0e424…`（三档全程未变）。
 - **限制**：三档均为单轮短窗（10s），只证明档位有无失效，不外推；Step 3 的失败发生在与 swap 换出重合的 3s 内，不能据此区分“服务自身见顶”与“同机内存/换出争用”，**本报告不作该归因**；队列清空时刻受 broker 5s 统计缓存限制，`drain_sec` 偏保守；Step 1/2 的旁路采样未含 broker 事件计数探针（Step 3 起加入），其队列闭环以事后管理 API 与 DB 对账为准。
+
+---
+
+## 新版 P0 `a3f5c490` 新隔离栈 `4/100/200`：释放 4 套旧栈后 Step 3 `2,000 QPS/10s` 单次复测（54M 段）—— **全门槛 PASS**
+
+### 前置：按 Neon 固定裁决停 4 套归档旧栈（可逆，未 down/未删）
+
+- **授权**：豆豆转达乐宝 13:25 明确批准，仅对以下四个已归档旧 Voucher 项目执行 `docker compose stop`；Neon 固定裁决 [Issue #4 comment 7666665851](https://github.com/xiaolebao516/voucher-engine/issues/4#issuecomment-7666665851)。
+- **实际停止清单（各 4 个常驻容器 + 1 个早已退出的 null-server）**：`ve-cap-openloop-a500-b250p500-20261213-01`、`ve-cap-openloop-c-b1p500-20261213-01`、`ve-cap-openloop-b100-20261213-01`、`ve-cap-openloop-e0legacy-500-sol-20261213-01`。
+- **停前核对**：四个项目 `.env` 齐备、`docker compose config --quiet` 均 rc=0；服务全部只挂 `*_isolated` 内网、**宿主发布端口为 0**、`restart=no`；卷仅 `dbdata`/`mqdata`/`redisdata`；有效 `compose.json` 摘要：`30b03d27…` / `cd2374f6…` / `9f789c9f…` / `638ddeaf…`。
+- **执行**：`docker compose -f compose.json -p <project> --profile '*' stop`，四项目 rc=0（`05:28:36–05:28:52Z`）。**未执行 `down`、未删容器/卷/文件、未改任何配置或业务**；20 个容器现均为 `exited`（app 退出码 143，数据服务 0），卷完好，可随时 `start` 恢复。当前阶梯栈 `ve-cap-openloop-b100p200-ladder-20261213-01`、Fin 及其他旧栈全程未动。
+- **停后门槛（全部达标）**：Docker VM `MemAvailable` 由 2,360,300kB 升至 **8,169,972kB**；静默 10.42s 内 `pswpout` 增量 **0**、`SwapFree` 增量 0、`pswpin` +6；终值 `MemAvailable=8,062,876kB = 7.69GiB`（≥6.0）；Fin 3306 `ESTABLISHED=0`。
+
+### Step 3 复测 `2,000 QPS/10s`（54M 段，只跑一次，未复用任何旧 UID）
+
+- **窗口**：`05:33:46.931–05:33:56.931Z`，`drain_end=05:33:57.468Z`、`drain_sec=5.024`、`verify_wait=10.524`；起跑前双快照 `quiescent=true`（间隔 10.33s，db/redis/mq sha256 前后一致）。基线 `baseline_orders=38,394`、`user_base_offset=54,000,000`（与 50M/51M/52M/53M 段完全不相交）。
+- **计数闭环**：计划 20,000 槽（4 × 5,000）；`unissued_slots=0`；written 20,000（`written_in_window=20,000`、`written_qps=2000.0`、`send_rate_ratio=1.0`）；success 20,000；`failed=0`、`uncertain=0`、HTTP 5xx/timeout=0、`biz_rejected=0`、drop=0（`cats={'success': 20000}`）；`accepted_qps=1999.6`、`persisted_orders=20,000`、`inject_persisted_tps=1929.0`、`inject_persist_to_accept_ratio=0.9647`。
+- **客户端健康度**：`max_in_flight=74/2,048`、`lane_utilization=0.0361`、`client_cpu_pct_max=34.86%`、`event_loop_p99=2.87ms`；`client_delay_p99=11.19ms`、`slot→HTTP p99=26.18ms`、`clock_drift=1.53ms`。**逐秒写完成边界（相对计划到期）10 个秒段全部为 −1.0ms（即每秒最后一笔写入均在到期前 1ms 完成），零迟发，远低于 50ms 门槛。**（原始 QPC 事件按 1ms 墙钟粒度重算：`client_delay` p50=1ms、p99≈18ms 上界、max 60ms，仅 3 笔 >50ms；gate 用纳秒口径得 11.19ms。）
+- **服务端**：应用日志**零新增行**（仍 8,095 行、sha256 `7cd0e424…` 不变）——**无 `channelMax`/`AmqpResourceNotAvailableException`、无 WARN/ERROR/ALERT**。broker 闭环（旁路 1s prometheus）：`delivered_ack` 38,394→58,394（**+20,000**）、`acked` 同步 +20,000、`redelivered=0`、`unroutable returned/dropped=0`；连接 1 / 通道 31→38；六队列当前全 0。
+- **逐单对账（独立只读，全部通过）**：confirmed 20,000 条、订单号唯一 20,000；订单表 58,394 条（新增 20,000 全落在 54,000,000+ 四段），双向差集 0、UID 差集 0、全 `status=0`；四段各 5,000；16 桶逐桶守恒、桶合计 941,606（941,606 + 58,394 = 1,000,000）；Redis `stock=941,606`、用户集合 58,394 与订单表完全相等、`refund=0`；`consume=0`、`pending=0`；事后双快照（间隔 15.08s）db/redis/mq sha256 完全一致、六队列两时点全 0。
+- **同机资源（窗内 1s 采样，226 tick，实际 1.000s，缺测 0、采样错误 0）**：**`pswpout` 全程恒为 290,702、`SwapFree` 恒为 7,448,884kB，窗内换出增量 0**；`pswpin` 仅 +1；Docker VM `MemAvailable` 最低 7,640,280kB = **7.29GiB**；Fin 3306 `ESTABLISHED` 全 0；宿主 CPU 峰值 22.3%、可用内存最低 3,896MB；窗内容器 CPU 均值 app 0.75 / mysql 0.16 / rabbitmq 1.90 / redis 0.12 核（峰值 app 2.2 / mq 6.15），无 throttle。**首次对 loadgen 容器做了 cgroup 采样**：窗内 CPU 1.15–2.08 核、内存 85–109MB、`nr_throttled=0`，确认发压端无内存/CPU 抖动。
+- **门槛核对（Neon 12 项晋升条件逐条）**：drop=0 ✅、channelMax=0 ✅、`biz_rejected=0` ✅、HTTP 5xx/timeout=0 ✅、`send_rate_ratio=1.0 ≥0.98` ✅、`client_delay_p99=11.19ms ≤20ms` ✅、逐秒写边界 ≤50ms ✅、`lane_utilization=0.0361 <0.85` ✅、**窗内 `pswpout` 增量 0** ✅、逐单对账 0 错误 ✅、六队列清空 + 双静默快照 ✅。**Step 3 复测全部 PASS。**
+- **脚本判定（原样保留，未改判）**：`VALID_ABOVE_CANDIDATE_SLA`，唯一 reason `drain_sec=5.02 > 2.0`。旁路采样显示 `order.create.queue` 的 `unacked=262` 从 t≈9.86s 起连续约 4.9s 读数不变、至 t≈15.02s 归零，与 broker `collect_statistics_interval=5000` 的统计缓存周期吻合；而 DB 在 **t=10.54s（窗后 0.54s）即已到 58,394**、prometheus `delivered_ack`/`acked` 精确 +20,000、`redelivered=0`。**实际落库与确认在窗后 0.54s 内完成，`drain_sec` 偏保守来自 5s 统计缓存，与 1k 档同类；不存在未处理业务消息。**
+- **与 53M 档失败轮的对照（同一栈、同一脚本、同一配置，仅释放了 4 套旧栈）**：`client_delay_p99` 110.67ms → 11.19ms；`max_in_flight` 1,464 → 74；`lane_utilization` 0.7148 → 0.0361；s3–s4 逐秒写边界 102.4/187.8ms → 全部 ≤0ms 迟发；窗内 `pswpout` 166MB → 0。**唯一变量是释放了约 5.8GB VM 内存，失败轮的三项失败全部消失，与 Neon 对同机内存争用的判断一致。本报告仍不据此断言服务容量上限。**
+- **证据哈希（本地；未上传原日志、订单 ID 或凭据）**：`step_verdict=f59f4e43…`、`timing=da559ca3…`、`qpc=6f839994…`、`after-db=8179ed1a…`、`after-redis=6604580a…`、`after-mq=1c6c8f73…`、`inject=07a59b9a…`、`drain=8923b023…`、`quiesce=9eff8c66…`、`environment=c633e445…`、`sidecar=44cf25df…`、`postcheck=5985b07b…`、`app log=7cd0e424…`（全程未变）、`sidecar_sampler=148003f4…`（新增只读 loadgen cgroup 探针，未改任何固定业务/发压脚本）。
+- **限制**：单轮短窗（10s），只证明该档位无失效，不外推；`drain_sec` 受 broker 5s 统计缓存限制偏保守；释放旧栈为可逆 stop，未做 down/删除；本档 PASS 仅表示满足 Neon 既定晋升条件，下一步按原顺序进入正式 4k/30s（60M 段，120k 单）。
