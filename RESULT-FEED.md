@@ -961,4 +961,4 @@ Formal preflight `20261212T082013Z-preflight-165148`, exit 0, `verdict=PASS`, `r
 
 ### 六、证据哈希（本地；未上传日志、订单 ID 或凭据）
 
-`preflight.txt=bc5a0ec4…`、`threads_idle.raw=cda74679…`、`hsperfdata_1.bin`（32,768B，本地副本，仅用于确认 `sun.gc.lastCause=No GC`）。4k 原始证据哈希见上一节（`step_verdict=b1de4bd4…`、`qpc=e61bc82c…`、`sidecar=d95a7d6c…`）。
+`preflight.txt=bc5a0ec4…`、`threads_idle.raw=cda74679…`、`hsperfdata_1.bin`（32,768B，本地副本；仅确认 `sun.gc.lastCause=G1 Evacuation Pause`，**未能**读出 GC 次数/STW 累计）。4k 原始证据哈希见上一节（`step_verdict=b1de4bd4…`、`qpc=e61bc82c…`、`sidecar=d95a7d6c…`）。
