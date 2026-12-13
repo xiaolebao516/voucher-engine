@@ -1403,3 +1403,57 @@ L(t) 由同一批 `w`/`success` 事件算出，逗留时间也由同一批 `w`/`
 - **未启动、未发压**：等快审结果与口径裁定。
 - **风险提示**：内存余量偏薄（预计 6.2–6.4 GiB vs 门槛 6.0）。若实测跌破 6.0 或出现任何 `pswpout>0`，我会停在发压前，按 Neon 规则请示，**绝不自行停原栈**。
 - 未合并、未删分支、未发布部署、未动 Fin/生产/旧栈/主线。
+
+## 可审定版：`diag_sampler.py` 与脱敏 Compose 差异（未发压）
+
+**仓库可见性为 public**，按豆豆口径**不开独立诊断分支**，在此给出本地准确路径与 SHA-256。以下材料**不含 `.env`、任何凭据值或原始日志**。
+
+### 一、定版文件与哈希（`sha256sum` 实测）
+
+| 文件 | 绝对路径 | SHA-256 |
+|---|---|---|
+| 采集脚本 | `D:\wyl\voucher-openloop-ebe7ba15\prep\diag-jdk17-20261213-01\diag_sampler.py` | `b58addfc21e14aaf41347249663e86f67e0612eb66616c191fb4ab672a2cf189` |
+| 脱敏 Compose 差异 | `…\prep\diag-jdk17-20261213-01\COMPOSE_DIFF.patch` | `ffe2446d46e09d63241f7e61ab87a26e2a3cf2af3a86e3bff1105217fed19918` |
+| 完整 Compose（占位符） | `…\prep\diag-jdk17-20261213-01\compose.json` | `eb93af8344555857466d4347828a0016c3d8b9be08fee96f1dd66c6efdc06836` |
+| 准备状态说明 | `…\prep\diag-jdk17-20261213-01\DIAG_PREP_STATUS.md` | `29ff159a8f87bea4988a850dd3582e00cdaf04e27a5c6df21e28190a6d772ad3` |
+| 材料清单 | `…\prep\diag-jdk17-20261213-01\REVIEW_INDEX.md` | `e9b8c00040c755eaa2390df1bb8ff26459356ab3b44bf16e722cbea1ea27a6b4` |
+
+**`diag_sampler.py` 旧值 `cf5b61b9…` 作废**，定版为 `b58addfc…`（修正 jcmd 偏移调度中的一处恒等表达式，并补上「超出时长则标记 `skipped` 并说明原因」的边界处理）。
+
+### 二、Compose 差异全文（脱敏后仅 2 处）
+
+```diff
+--- compose.json (frozen, ve-cap-openloop-b100p200-ladder-20261213-01)
++++ compose.json (diag, ve-cap-openloop-diag-jdk17-20261213-01)
+@@ -1,5 +1,5 @@
+ {
+-  "name": "ve-cap-openloop-b100p200-ladder-20261213-01",
++  "name": "ve-cap-openloop-diag-jdk17-20261213-01",
+   "networks": {
+     "isolated": {
+       "internal": true
+@@ -45,7 +45,7 @@
+         "SPRING_RABBITMQ_VIRTUAL_HOST": "capopen",
+         "TZ": "Asia/Shanghai"
+       },
+-      "image": "eclipse-temurin:17-jre",
++      "image": "eclipse-temurin:17-jdk",
+       "networks": {
+         "isolated": {
+           "aliases": [
+```
+
+- `name` 不同是新建独立项目的必然结果；`app.image` 是**唯一实质改动**。
+- 其余 15 服务、`isolated`（`internal: true`）、三命名卷、全部环境变量与 `entrypoint` 逐字段相同。
+- 程序化校验：`published ports: none`；所有密码类环境变量均为 `${...}` 占位符，**无字面值**。
+
+### 三、采集脚本要点（只读）
+
+- `jcmd 1 Thread.print` 恰好 5 次，绝对时刻 = 窗口起点 + `{-2,+4,+9,+13,+25}s`；超出 `--duration-sec` 的采样标 `skipped`，不越界。
+- `jstat -gcutil 1 1000`、`15692/metrics` 通道计数、VM `MemAvailable`/`pswpout`、Fin `3306` ESTABLISHED：各一个**长驻** `docker exec -i` 会话，1s 一行（本机单次 exec 固定开销实测 190–220ms，逐秒轮询会污染窗口）。
+- `t=-5s` 记宿主-容器时钟偏移；每行宿主侧打 `mono_ms` + UTC `t_end_ms`；单次采集 >150ms 记入 `slow_samples_gt_150ms`。
+- 不写服务、不查 MySQL、不触碰原栈；已用真实 JDK 容器验证 `java` 作 PID 1 时 `jcmd 1`/`jstat 1` 可用。
+
+### 四、状态
+
+**未启动诊断栈、未发压**；原 EE317 四容器与 Fin 未动，五个固定脚本哈希不变。等 Neon 定口径后，将把「实际执行材料」合并交原 GPT 一次审。
