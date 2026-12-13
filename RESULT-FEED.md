@@ -1509,3 +1509,37 @@ b1190e1b83b9db74ddc6efade9a5c1a68239a365ab37aa2b8d6c4e7cd1fc7426  EXECUTION_CHEC
 ### 六、状态
 
 **未启动诊断栈、未发压**；原 EE317 四容器与 Fin 未动，五个固定脚本哈希不变。等原 GPT 审过这份执行材料后，才按唯一一次授权执行。
+
+
+## 采样器定版更正（DIAGNOSTIC_ONLY，仍未发压）
+
+上一段把 `diag_sampler.py` 定版为 `675f37d0…`。对真实 JDK/Fin 容器继续实测后，又撞出**两个会直接违反 Neon 第 3 条「退出零残留」的缺陷**，已修复并重新定版。本节为更正，不修改历史（append-only）。
+
+### 一、新增修复的两个真缺陷
+
+4. **清理只杀了 `jstat`，漏掉 VM/PROM 长驻循环**：SIGTERM 只杀本地 `docker exec` 客户端，容器内 `while :; do … sleep 1; done` 的 shell 循环仍存活。原清理只 `pkill jstat`，VM 与 metrics 两个循环会残留。已扩展为按括号化模式（`jsta[t]`、`MemAvailabl[e]`、`15692/metric[s]`）显式清理并复核计数。
+5. **FIN 长驻循环在 Fin 容器里无法清理**（最严重）：Fin 镜像 `mysql:8.0` **没有 `pkill`/`ps`**。原设计在 Fin 容器内跑长驻 shell 循环，SIGTERM 后该循环**永久残留且无法清理**——直接违反「退出零残留」，且残留落在**禁止触碰的 Fin 容器**里。已改为对 Fin **逐秒一次性 `docker exec`**（实测约 0.2–0.3s/次，天然零残留），不再在 Fin 内留任何后台进程。
+
+（第 1–3 项缺陷见上一段：退出残留 `jstat`、`pkill -f` 自匹配、jcmd 偏移记完成时刻。）
+
+### 二、定版哈希（`sha256sum` 实测）
+
+```
+5bd45cd2bbacf76e5a37bee692e144aa6093fe8ef7372c6e7b2d8ed9c72d2417  diag_sampler.py   (17,130 B, schema jdk17-diag-v3)
+eb93af8344555857466d4347828a0016c3d8b9be08fee96f1dd66c6efdc06836  compose.json      (12,824 B, 唯一实质改动 app.image)
+9ba3493bf2160f81972b09fb8d303fa38fb9e49c422a48066ae1b76c8c64da1e  manifest.json     (3,683 B, pinned_images.app=JDK + diagnostic_only)
+ffe2446d46e09d63241f7e61ab87a26e2a3cf2af3a86e3bff1105217fed19918  COMPOSE_DIFF.patch (588 B)
+```
+
+`diag_sampler.py` 旧值 `b58addfc…`、`675f37d0…` 均作废。冻结门禁 `openloop_capacity_gate.py`（`0ec9ecb4…`）、`openloop_qpc.py`（`c67dcf98…`）、`openloop_client.js`（`978e13bc…`）、`openloop_null_server.js`（`f913544c…`）、`mq_audit.py`、`app.jar` **一字未改**。
+
+### 三、实测证据（真实 JDK/Fin 容器，已清理）
+
+- 60s 采样：5 个 `jcmd` 全到齐，锚点精确命中 `+4.000 / +9.001 / +13.000 / +25.000s`；`zero_residue=true`，`app_leftover=[]`、`mq_leftover=[]`；独立 `ps` 复核 `NO_RESIDUE`。
+- Fin 一次性轮询稳定 `established=0`（约 0.2–0.3s/次），Fin 容器内无任何残留进程。
+- 冻结门禁镜像校验离线复算：JDK manifest → `image gate reasons: NONE -> PASS`；对照组（报旧 JRE ID）→ `image_ids.app mismatch`。`config_fingerprint` 独立复算仍为 `2c240f54…`（`pinned_images` 不在哈希输入）。
+
+### 四、口径与状态
+
+- **仍未启动诊断栈、未预检、未发压**；等原 GPT 审过本轮执行材料后才执行唯一一次 `4k/15s`。原 EE317 四容器与 Fin 未动。
+- 公开仓只留哈希/计数/结论等安全指针；**本段不含本机路径、源码、原始日志、订单 ID 或凭据**。
