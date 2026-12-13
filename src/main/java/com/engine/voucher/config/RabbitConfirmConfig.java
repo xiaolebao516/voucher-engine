@@ -64,7 +64,20 @@ public class RabbitConfirmConfig {
             if (id.startsWith("SECKILL:") && !delivered) {
                 String[] parts = id.split(":");
                 String orderId = parts[1], voucherId = parts[2], userId = parts[3];
-                log.error("[ALERT][SECKILL_MQ_FAIL] 秒杀消息投递失败，回滚Redis库存，orderId={}, cause={}", orderId, cause);
+                // 区分「确定未入队」与「断连不确定态」：
+                // 1) Broker 主动退回（mandatory=true -> returned!=null）或真实 basic.nack（AMQP 0-9-1 协议帧无 cause，cause==null）：
+                //    消息确定未被队列接收，立即回滚 Redis 库存与用户集合；
+                // 2) 本地连接/通道断开触发 PublisherCallbackChannelImpl.shutdownCompleted 合成 NACK（cause!=null 且 returned==null）：
+                //    Broker 可能已将消息入队且仅 ACK 帧丢失在断连 TCP 上，盲目回滚会导致已成单用户被踢出集合并多出 Redis 库存（超卖风险），
+                //    因此保留 Redis 预扣（宁可极少量安全少卖），告警交由异步对账修复。
+                boolean definiteBrokerReject = correlationData.getReturned() != null || cause == null;
+                if (!definiteBrokerReject) {
+                    log.error("[ALERT][SECKILL_MQ_AMBIGUOUS] 发布连接/通道断开导致未确认状态不确定，禁止盲回滚Redis（防超卖），交由对账修复，orderId={}, cause={}",
+                            orderId, cause);
+                    return;
+                }
+                log.error("[ALERT][SECKILL_MQ_FAIL] 秒杀消息确定投递失败，回滚Redis库存，orderId={}, returned={}, cause={}",
+                        orderId, correlationData.getReturned() != null, cause);
                 try {
                     stringRedisTemplate.execute(
                             SECKILL_ROLLBACK_SCRIPT,
