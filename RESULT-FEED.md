@@ -707,3 +707,4 @@ Formal preflight `20261212T082013Z-preflight-165148`, exit 0, `verdict=PASS`, `r
 - **证据哈希（本地；未上传原日志、订单 ID 或凭据）**：`calib_verdict=d964b76c…`、`calib_qpc=27095c76…`、`warmup step_verdict=b1de4bd4…`、`warmup qpc=49cab1a8…`、`after-db=1c377b57…`、`after-redis=cfafabdb…`、`after-mq=1c6c8f73…`、`timing=914398fb…`、`environment=c633e445…`、`manifest=4e2c4e3c…`、`compose=46a11821…`、`schema=c51c374d…`、`app log（本地）=7cd0e424…`、`derived=d8b493b9…`。
 - **限制**：单轮、单档、新 project/网络/卷；gate 因 QPC 回放规则未产出业务阈值判定，**不能作为服务见顶或容量结论**；`channelMax` 为客户端 Spring AMQP 抛出的通道资源异常，broker 无通道峰值历史，不能据此断言 broker 端上限；82 条拒单是 HTTP 200 业务回执，不是传输失败；窗内宿主/容器资源缺测，无法证明早期变慢来自内存压力、确认延迟或通道 churn 中的哪一项；两栈对比为顺序、非同时性对照，不能据此把差异唯一归因于任一环境因素。
 - **当前状态**：已按指令停线，不发新流量、不改配置/脚本/业务；新栈与全部原始证据保留供只读复核；等待 Neon 依据本 5 项证据决定 A/B/C 分支。
+- **固定链接**：[新栈 4/100/200：6k 空校准 PASS 与 2k/5s 暖机 channelMax 停线（提交 b7daae41）](https://github.com/xiaolebao516/voucher-engine/blob/b7daae4177f278cec75bdf6a9c2e8b21718cd8f0/RESULT-FEED.md#L690-L709)
