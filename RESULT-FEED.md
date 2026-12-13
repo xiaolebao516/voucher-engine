@@ -859,3 +859,106 @@ Formal preflight `20261212T082013Z-preflight-165148`, exit 0, `verdict=PASS`, `r
 - 单轮短窗（30s），且门禁未产出有效判定，**本档不构成任何容量上限结论**。
 - 未做服务端剖析（未开 trace、未装工具、未改 JVM 参数），因此 p50≈583ms 的根因**尚未定位**；本文只记录「客户端 lane 打满 + 服务时间 0.58s + 服务端资源全绿」这一组事实，不推断因果。
 - 未运行 5k/6k、未重跑本档、未改脚本；是否以其他方式复核（例如放宽门禁对 drop 轨迹的校验、或调整 lane 数单独验证）需 Neon 明确裁定。
+
+---
+
+## 4k 定位交接执行记录：只读预检发现 JVM 诊断工具缺失 → 按令停线，未发探针；用零工具只读证据把瓶颈候选收紧到 AMQP 发布通道
+
+> 依据：Neon 14:01 裁决 [Issue #4 comment 7667108328](https://github.com/xiaolebao516/voucher-engine/issues/4#issuecomment-7667108328) 第 3 节；4k 原始报告见提交 [`b6e2e12d`](https://github.com/xiaolebao516/voucher-engine/commit/b6e2e12d74f631170d65620c27c30d8b69e6a987)。
+> **本轮未发任何压测流量**：预检即发现 Neon 指定的三项工具全部不可用，按交接「若原容器内工具缺失……仅保留已有只读证据并回报最小阻塞，不换镜像、不改业务/脚本/配置、不安装东西」执行。未跑 4k/15s 探针、未跑 3.5k、未跑 5k/6k、未重跑任何档位。
+
+### 一、10 秒静态只读预检（Neon 第 3.1 项）
+
+- **栈身份**：`ve-cap-openloop-b100p200-ladder-20261213-01` 四容器全部 `Up 2 hours`，app/mysql/redis/rabbitmq 健康；4 套已停旧栈仍为 20 个 `exited`（未动）；Fin `finservice-mysql84` `Up 15 hours`，CPU **0.38%**、内存 418MiB，空闲。
+- **JVM 参数**：`java -jar /app/app.jar`，**无 `-Xmx`**；`JAVA_TOOL_OPTIONS=-Duser.timezone=Asia/Shanghai`；`JAVA_VERSION=jdk-17.0.21.1+2`（Temurin **JRE** 镜像）。cgroup `memory.max=max`（未限内存，实测 `memory.current≈1.44GB`、`memory.peak≈1.50GB`、`oom_kill=0`），`nproc=32`，各容器 `cpu.max=max`（**无 CPU 配额**）。
+- **Tomcat 参数**：镜像 `tomcat-embed-core-10.1.20` + Spring Boot 3.2.5，`application-observability.yml` 仅开 `mbeanregistry`，**无 `server.tomcat.threads.max`/`accept-count` 覆写**，故为默认 `maxThreads=200`、`acceptCount=100`。旁证：历史日志里 `http-nio-8081-exec-*` 最大编号 **198**（0 基编号，与 200 一致）。
+- **Rabbit 参数**：`publisher-confirm-type=correlated`、`publisher-returns=true`、`mandatory=true`；**未配置 `spring.rabbitmq.cache.channel.size`**，即默认 `channelCacheSize=25`、单连接。
+- **GC/线程静态基线**：`Threads=160`、`VmRSS=1,383,640kB`；G1 线程齐全（`G1 Conc#0-5`、`GC Thread#0-22`、`G1 Service`）；空闲 20 秒逐线程累计 CPU 合计仅 **28 tick = 1.4% 单核**，无忙线程。
+- **4k `s0`（前 1.5s）50ms 分桶**（Neon 要求，对比 `due→write` 与 `write→success`）：
+
+| 桶(ms) | `due→write` | `write→success` |
+|---|---:|---:|
+| <50 | 3,523 | 380 |
+| 50–100 | 108 | 318 |
+| 100–200 | 89 | 376 |
+| 200–300 | 225 | 844 |
+| 300–400 | 177 | 642 |
+| 400–500 | 178 | 1,126 |
+| 500–600 | 315 | 946 |
+| ≥600 | 641 | 624 |
+
+  s0 内 `due→write` p50=11.6ms / p99=1,072.9ms（仅 s0–s1 有爬升期迟发），`write→success` p50=405.9ms / p99=675.0ms。**即从第一秒起就是"写得出、回不来"**。
+
+### 二、工具预检：Neon 指定的三项全部缺失（最小阻塞）
+
+| 工具 | 结果 |
+|---|---|
+| `jcmd 1 Thread.print` | **MISSING** |
+| `jstack` | **MISSING** |
+| `jstat -gcutil` | **MISSING** |
+| `jmap` / `jattach` / `arthas` | MISSING |
+| `jdk.attach` / `jdk.jcmd` 模块 | **0 个**（`java --list-modules` 50 个模块中均无） |
+| 镜像内 `$JAVA_HOME/bin` | 仅 `java`、`jfr`、`jrunscript`、`keytool`、`rmiregistry` |
+| `jfr` | 只能 `print/configure/metadata/summary`，**无 `start`/`dump`，不能对运行中 JVM 取记录** |
+| Actuator | 仅 `health`（`/actuator` 链接只有 self/health），`metrics`、`prometheus` 均 404；`application-observability.yml` 未激活 |
+| 宿主 JDK | 无（`jcmd/jstack/jstat/jps` 均不在 PATH，`JAVA_HOME` 未设，无 JDK 目录） |
+| `/proc/1/task/*/stack` | `Permission denied`（容器无 CAP_SYS_ADMIN） |
+
+**结论：按令停线。** 未安装任何工具、未换镜像、未改任何配置或脚本、未重启容器。
+
+### 三、用零工具只读证据能收紧到什么程度
+
+在不新增任何测量的前提下，既有证据已能排除部分候选、并对剩余候选给出定量约束。
+
+**1. 服务端受限，发压端未受限（已确证）**
+
+| 分段（4k 稳态 t≥1.5s） | p50 | p99 |
+|---|---:|---:|
+| `due→write`（发压端排队/建链） | **2.6ms** | 13.9ms |
+| `write→success`（服务端响应） | **587.4ms** | 830.7ms |
+
+稳态总时延预算中 `due→write` 仅占 **0.58%**，`write→success` 占 **99.42%**。客户端四进程 `client_cpu=38.9–39.8%`、`event_loop_p99=4.11–4.31ms`，均未触门槛；`max_in_flight=512/512` 是**结果**（服务端慢导致槽位占满），不是原因。
+
+**2. 排除 GC 全局停顿（高置信）**
+
+- 完成事件最大间隙仅 **38.45ms**（@t=10.12s），300 个 100ms 桶**零空桶**，完成间隔 p50≈5µs、p99≈3.1ms。GC STW 会造成跨所有线程的同步空洞，实测不存在。
+- 对照：`hsperfdata` 中 `sun.gc.lastCause=G1 Evacuation Pause`（G1 年轻代常规回收，非 Full GC / 非长时间停顿）。逐线程累计 CPU 也未见 GC 线程争抢。**注：本轮无法读取 GC 次数与 STW 累计时间**（`jstat` 缺失、`hsperfdata` 条目布局无法完整解析），"无 GC 停顿"的依据是完成事件无全局空洞这一独立证据，不是 GC 计数器。
+
+**3. 排除 Redis（高置信）**
+
+- Redis 容器窗内仅 **0.35 核**（2k 时 0.22 核），每请求约 103µs；`rejected_connections=0`、`connected_clients` 正常。
+- 代码路径：限流关闭时 `tryAcquire` 直接 `return ALLOWED`（不访问 Redis）；库存扣减是单条 Lua（4 次 redis.call）；`LuaScripts` 用 `setScriptText` 规避了 `DefaultScriptExecutor.getSha1()` 的全局锁。
+- 且 2k 档执行同一 Lua、同样 1.16ms 时延——Redis 不是 4k 才出现的新增瓶颈。
+
+**4. 排除应用内锁（高置信）**
+
+`seckillByRedis` 全程无 `synchronized`/`ReentrantLock`/`Semaphore`；`ThreadPoolConfig` 只服务离线的缓存重建（core 2/max 4），不在抢券路径上。
+
+**5. 指向 AMQP 发布通道（强证据，但未做 A/B 证实因果）**
+
+本轮新取得的**零工具硬指标**：
+
+- **`rabbitmq_channels_opened_total = 66,560`、`channels_closed_total = 66,529`，而 `connections_opened_total = 1`**（broker 已运行 8,000 秒，两次间隔 6 秒读数完全静止）。即**单条 AMQP 连接上累计开了 6.6 万条通道**，净剩 31 条。
+- 与实发量对照：真实服务各档 success 合计 **159,721** 条 → 约 **0.42 次通道开/关 每条消息**。**注意：这是累计口径**——broker 侧没有逐秒 `channels_opened_total` 历史（侧车未采该指标），因此**无法把 6.6 万次精确分摊到某一档位**，也不能据此算出"4k 档每秒 900 次"。按 8,000 秒运行时长平均是 8.3 次/秒，但该均值混入了空闲期，不代表负载期速率。
+- 通道占用估算（用在线通道数/吞吐，两档同为 management API 5s 缓存读数）：2k 档在线通道 38 / 2,000 QPS ≈ **19ms**；4k 档在线通道峰值 579 / 3,378 QPS ≈ **171ms**——每条消息占用发布通道的时间约涨 9 倍，与"每请求时延 1.2ms → 583ms"方向一致。**这是量级一致性，不是因果证明**（见下条）。
+- **同源直接证据（历史窗口）**：`evidence/app-all.log`（04:20 那次 `warmup_2000_5s`，wall start `04:20:20Z`）记录了 **233 条** `AmqpResourceNotAvailableException: The channelMax limit is reached`，栈为 `CachingConnectionFactory$CachedChannelInvocationHandler → createBareChannel → createChannel`；同一 run 的 QPC 显示 **drop=6,524 / w=3,476 / success=3,394 / biz_rejected=82**。**即"通道耗尽"在该应用上已被实测触发过一次，并直接表现为 drop。**
+- 机制解释：`channelCacheSize=25` 的缓存通道在 512 并发下被用尽，`CachingConnectionFactory` 只能同步 `createChannel()`；每个新通道都要与 broker 往返 `channel.open`，并占用单连接上的共享锁。并发越高，通道创建越频繁、锁争用越重，形成正反馈——这正好解释"服务时延随并发线性增长"（并发 1–10 时 2–4ms；2,048 时 588ms）。
+- **但必须说清边界**：`channel_sum`（management API，5s 统计缓存）在 s1–s4 仍读 31，而那时时延已是 530–650ms，因此**通道数与时延的逐秒相关系数仅 r=−0.058，不能据此断言因果**。真实通道数只能由 1s 粒度的 `channels_opened_total` 增量给出，而该指标只有累计值、无历史逐秒序列（侧车未采）。
+
+### 四、我给出的定位判断与不确定性（不据单项相关性宣判上限）
+
+- **支持"服务端受限"**：稳态 99.42% 的时延发生在 `write→success`；发压端 CPU/事件循环均有大量余量。
+- **支持"AMQP 发布通道管理"为主要候选**：单连接 6.6 万次通道开关、通道占用时间随并发从 19ms 涨到 171ms、同应用曾在通道耗尽时直接 drop、且代码路径上确实只有这一处同步共享资源（`CachingConnectionFactory` 的通道缓存 + 单连接）。Redis、应用锁、GC 均已被独立排除。
+- **尚不能排除的**：Tomcat `maxThreads=200` 的请求排队。若 200 线程被 59ms 级别的持有时间占满，队列会堆在 Tomcat 的 `acceptCount=100` 或内核 accept 队列里，这与实测"约 3,378/s 天花板 + 时延随并发线性增长"同样吻合，且**本轮完全无法测量线程栈**。换言之：**数据证明的是"容量天花板约 3,350–3,460/s"，不能唯一归因到某一组件**。
+- **对上限的表述**：仅凭本轮证据，只能说未改动的 `a3f5c490` 在 `4,000 QPS` 下无法维持 SLA、实际吞吐被压在约 3,378/s；**这不足以宣称该版本的最终容量上限**，也不足以断言 RabbitMQ 是唯一根因。
+
+### 五、结论与建议（等 Neon 裁定，我不自行推进）
+
+1. 本轮按令停线，**未产生新的压测数据**，未改变任何配置/脚本/业务/镜像。
+2. 若要把根因锁死，最小代价的下一步不是再压一轮，而是**采集两个已有但未采的 1s 粒度指标**：`rabbitmq_channels_opened_total` 增量（直接量化 churn 速率）与 Tomcat 忙线程数。前者只需在侧车加一行 `15692/metrics` 抓取（不碰业务与脚本）；后者需 Actuator 暴露 `metrics`（要改配置，须另行授权）。
+3. 若授权独立诊断容器（同 JAR、仅换带 `jcmd/jfr` 的 JDK 镜像），即可直接拿到三次线程栈与 GC 序列，把"通道创建锁"与"Tomcat 排队"区分开。
+4. **本轮未跑 3.5k 夹逼档**——14:01 交接明确"不跑额外 3.5k"，14:30 后续裁决提出 3.5k，两者冲突时我按 14:01 执行；如需 3.5k 请明确授权。
+
+### 六、证据哈希（本地；未上传日志、订单 ID 或凭据）
+
+`preflight.txt=bc5a0ec4…`、`threads_idle.raw=cda74679…`、`hsperfdata_1.bin`（32,768B，本地副本，仅用于确认 `sun.gc.lastCause=No GC`）。4k 原始证据哈希见上一节（`step_verdict=b1de4bd4…`、`qpc=e61bc82c…`、`sidecar=d95a7d6c…`）。
