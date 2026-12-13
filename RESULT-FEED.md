@@ -1337,3 +1337,69 @@ L(t) 由同一批 `w`/`success` 事件算出，逗留时间也由同一批 `w`/`
 - 本节为**纸面复算**，不新增任何测量；所有数字可由 `out/step_3500_30s/qpc.json`、`out/step_4000_30s/qpc.json` 重算。
 - 未重新发压，因此**不能**凭本节判定真实服务率——正确结论恰恰是「**现有数据不足以从这条回归反推服务率**」。
 - 本轮未触碰生产、Fin、其他栈、旧版、审批或主线；未合并、未删分支、未发布部署。
+
+## 准备状态（15:52 授权 / 隔离 JDK 17 诊断栈，未发压）
+
+**阶段**：仅离线准备 + 只读资源/互斥检查。**未启动诊断栈、未发压、未改任何固定脚本/配置/业务/镜像、未触碰原 EE317 栈、Fin、生产或主线。** 原四容器仍 `Up 4 hours`，五个固定脚本哈希不变。
+
+### 一、镜像同构性：硬证明
+
+| 项 | 冻结基线 | 诊断镜像 | 结论 |
+|---|---|---|---|
+| 镜像 | `eclipse-temurin:17-jre` `d5ba8a33…` | `eclipse-temurin:17-jdk` `1d0ac6d9…` | 同发行版、同主版本 |
+| `java -version` | 17.0.21.1+2 | 17.0.21.1+2 | **完全一致** |
+| `/opt/java/openjdk/bin/java` SHA-256 | `c561f8fa…` | `c561f8fa…` | **逐字节相同** |
+| `libjvm.so` SHA-256 | `94e3812c…` | `94e3812c…` | **逐字节相同** |
+| `jcmd`/`jstat`/`jstack` | 无 | 有 | 唯一差异（诊断所需） |
+
+**要点**：JDK 与 JRE 的 JVM 二进制相同，仅多装诊断工具。这不是「近似同构」，是同一 JVM。镜像已 `docker pull` 落盘（690 MB），`pull_policy: never`。
+
+### 二、Compose 同构性：逐字段比对
+
+用 `openloop_capacity_gate.py prepare` 离线生成（`config_fingerprint=2c240f54…`，与冻结值**完全一致**），再与冻结 `compose.json` 逐字段 diff：
+
+- 15 个服务、`isolated` 网络、三个命名卷：**全部逐字段相同**。
+- **唯一改动 1 个字段**：`services.app.image` `eclipse-temurin:17-jre` → `eclipse-temurin:17-jdk`。
+- `entrypoint` 仍为 `["java","-jar","/app/app.jar"]`，`JAVA_TOOL_OPTIONS` 仍为 `-Duser.timezone=Asia/Shanghai`，无宿主端口映射。
+- `init.sql`：`df431ae3…`（与 Neon 口径一致）；生成的 `schema.sql` 归一化密码与项目名后**结构完全一致**。
+
+### 三、需独立快审的新增脚本（唯一新增文件）
+
+**`diag_sampler.py`**（SHA-256 `cf5b61b9bdcbaec6ea9da048e1f923c82db3f070c8876ec54164a3e16fac2121`）
+
+- 只读：不写任何服务、不查 MySQL、不碰原栈。
+- 严格按 Neon 采样预算：`jcmd 1 Thread.print` **恰好 5 次**（t=-2s/+4s/+9s/+13s/+25s）；`jstat -gcutil 1 1000` 1s；`15692/metrics` 通道计数 1s；Docker VM `MemAvailable`/`pswpout` 与 Fin `3306` ESTABLISHED 1s。
+- **长驻 exec 会话**而非逐秒 `docker exec` 轮询：本机单次 `docker exec` 固定开销实测 **190–220 ms**（中位 203 ms），逐秒轮询会给每个 1s tick 叠加 0.6–0.9 s 的 exec churn，直接污染被测窗口。改为每个 1s 源一个 `docker exec -i` 长驻 shell 循环，Python 侧逐行读取并在**宿主单调时钟 + UTC epoch_ms** 打点。
+- 窗口前 `t=-5s` 写一次宿主 vs 容器时钟偏移到日志头；每个 tick 记录 `t_start_ms`/`t_end_ms`/`duration_ms`；任何单次采集 >150 ms 显式标注。
+- 已对**真实 JDK 容器**验证：`java` 作 PID 1 时 `jcmd 1 Thread.print` 与 `jstat -gcutil 1` 均正常返回（探针容器 `sh` 作 PID 1 时会 attach 失败——真实诊断栈 entrypoint 是 `java -jar`，PID 1 即 JVM，已实测确认）。
+
+**复用已审同版、未改**：`openloop_capacity_gate.py`（`0ec9ecb4…`）、`openloop_qpc.py`（`c67dcf98…`）、`openloop_client.js`（`978e13bc…`）、`openloop_null_server.js`（`f913544c…`）、`mq_audit.py`（`bcb00dd6…`）、`app.jar`（`347c2082…`）。
+
+### 四、只读资源/互斥检查（当前实测）
+
+| 项 | 实测 | 门槛 | 判定 |
+|---|---|---|---|
+| Docker VM `MemAvailable` | **7.29–7.43 GiB**（3 次采样） | 双栈下 ≥6.0 GiB | 余量约 1.3–1.4 GiB |
+| 10s `pswpout` 增量 | **0** | =0 | 通过 |
+| Fin `3306` ESTABLISHED | **0** | =0 | 通过 |
+| 遗留 `sidecar_sampler`/`proc_probe` | 目标容器内 **NONE**，无 pid 锁 | 零残留 | 通过 |
+
+**内存定量**：同构空闲 4 容器栈实测约 **1.08 GiB**（app 605 MiB + mysql 356 + mq 138 + redis 5）；4k/15s 压测期 app 峰值参考 1.394 GiB。即拉起诊断栈后 `MemAvailable` 预计落在 **6.2–6.4 GiB**，**高于 6.0 门槛但余量仅 0.2–0.4 GiB**。
+
+**必须说明的背景**：本 Docker VM（29.37 GiB）当前运行 **66 个容器、实测占用约 19.95 GiB**，其中 EE317 四件套仅 2.15 GiB、Fin 0.41 GiB，其余 **17.39 GiB 属其他项目容器**（历史 Voucher 栈、comfyui 等）。这些不在本次授权范围内，我不会停止或改动它们。
+
+### 五、门禁与 JDK 镜像的冲突（需 Neon 明确口径）
+
+`openloop_capacity_gate.py` 把 `pinned_images.app` **写死**为 JRE 的 `d5ba8a33…`，且 `run-step` 的 before-gate 会校验 `image_ids.app`。**JDK 诊断栈因此无法原样通过正式门禁**——这是设计使然，不是缺陷。
+
+两种可选口径，请裁定：
+
+- **A（推荐）**：诊断轮**不跑正式门禁**，按 Neon 07:16Z 口径自建最小校验（同构 JAR/init/4-100-200、双栈内存与 swap 门槛、Fin 空闲、逐单闭环），结果标注 `DIAGNOSTIC_ONLY`，**不计入正式容量**。门禁脚本一字不改。
+- **B**：给门禁加一个显式的 `--allow-diagnostic-image` 开关放行 JDK 镜像。这会**改动已冻结门禁**，需重新审。
+
+### 六、结论与待决
+
+- **准备已完成**：镜像、Compose、采集脚本、SHA、资源基线、互斥检查均已就绪并可审。
+- **未启动、未发压**：等快审结果与口径裁定。
+- **风险提示**：内存余量偏薄（预计 6.2–6.4 GiB vs 门槛 6.0）。若实测跌破 6.0 或出现任何 `pswpout>0`，我会停在发压前，按 Neon 规则请示，**绝不自行停原栈**。
+- 未合并、未删分支、未发布部署、未动 Fin/生产/旧栈/主线。
