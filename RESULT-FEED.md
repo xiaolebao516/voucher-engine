@@ -786,3 +786,76 @@ Formal preflight `20261212T082013Z-preflight-165148`, exit 0, `verdict=PASS`, `r
 - **与 53M 档失败轮的对照（同一栈、同一脚本、同一配置，仅释放了 4 套旧栈）**：`client_delay_p99` 110.67ms → 11.19ms；`max_in_flight` 1,464 → 74；`lane_utilization` 0.7148 → 0.0361；s3–s4 逐秒写边界 102.4/187.8ms → 全部 ≤0ms 迟发；窗内 `pswpout` 166MB → 0。**唯一变量是释放了约 5.8GB VM 内存，失败轮的三项失败全部消失，与 Neon 对同机内存争用的判断一致。本报告仍不据此断言服务容量上限。**
 - **证据哈希（本地；未上传原日志、订单 ID 或凭据）**：`step_verdict=f59f4e43…`、`timing=da559ca3…`、`qpc=6f839994…`、`after-db=8179ed1a…`、`after-redis=6604580a…`、`after-mq=1c6c8f73…`、`inject=07a59b9a…`、`drain=8923b023…`、`quiesce=9eff8c66…`、`environment=c633e445…`、`sidecar=44cf25df…`、`postcheck=5985b07b…`、`app log=7cd0e424…`（全程未变）、`sidecar_sampler=148003f4…`（新增只读 loadgen cgroup 探针，未改任何固定业务/发压脚本）。
 - **限制**：单轮短窗（10s），只证明该档位无失效，不外推；`drain_sec` 受 broker 5s 统计缓存限制偏保守；释放旧栈为可逆 stop，未做 down/删除；本档 PASS 仅表示满足 Neon 既定晋升条件，下一步按原顺序进入正式 4k/30s（60M 段，120k 单）。
+
+---
+
+## 新版 P0 `a3f5c490` 新隔离栈 `4/100/200`：Step 4 正式 `4,000 QPS/30s`（60M 段，120k 槽）—— **门禁无法评分（含 drop 的 QPC 轨迹被 replay 拒绝），原始证据显示服务时延真实跃升；阶梯在此停线**
+
+> 结论先行：本档 **没有有效的容量判定**。门禁 `openloop_capacity_gate.py` 返回 `INCONCLUSIVE_MISSING_EVIDENCE` / `should_stop_ladder=true`，唯一 reason 为 `missing/invalid client fields: ['invalid raw fleet: no actual write for completion or lane saturation']`——这是 `openloop_qpc.replay()` 对「无前置 `w` 的完成/drop 事件」的既有校验（`raise ValueError("no actual write for completion or lane saturation")`），**不是服务判定**。按既定规则「任一门槛失败保留现场并回传，不改判、不硬冲」，**未运行 5k/6k，未改任何脚本/配置/业务，未重跑**。以下为原样保留的原始证据与只读复核，供 Neon 裁定。
+
+### 运行身份（与 1k/2k 同栈同脚本同配置，未做任何变更）
+
+- 项目 `ve-cap-openloop-b100p200-ladder-20261213-01`；业务 `a3f5c490ca07b08a5ff4578ffa4336f32a8bcbbf`；JAR `347c2082…`；`config_fingerprint=2c240f54…`；`fresh_isolated=true`、`single_app=true`、`no_published_ports=true`；MySQL 8.0.46 双 1 + `REPEATABLE-READ`。
+- 发压参数：`rate=4000`、`duration_sec=30`、`procs=4`、`lanes=512`（每进程 512，合计 2,048）、`user_base_offset=60,000,000`（60M/61M/62M/63M 四段，与 50M–54M 完全不交）。
+- 固定脚本摘要（全程未改）：`openloop_capacity_gate.py=0ec9ecb4…`、`openloop_qpc.py=c67dcf98…`、`openloop_client.js=978e13bc…`、`openloop_null_server.js=f913544c…`、`sidecar_sampler.py=148003f4…`。校准复用 6k/15s 空载校准（`written_qps=5999.73`），未重跑空校准。
+
+### 计划、实发、完成与丢弃（原始 QPC 事件，窗口相对时刻）
+
+- **窗口**：`05:39:52.833–05:40:22.833Z`（`window_start_epoch_ms=1797140392833`），`drain_end=05:40:30.162Z`、`drain_sec=7.330`、`verify_wait=13.112`、`settled=true`；起跑前双快照 `quiescent=true`（间隔 10.32s，db/redis/mq sha256 前后一致）。基线 `baseline_orders=58,394`。
+- **计划 120,000 槽**（4 × 30,000）；**客户端按计划发出了全部 30,000 个调度信号**（`issued` n=30,000，间隔中位数 1.034ms，无缺发）。
+- **实写 101,327**（`send_rate_ratio=101,327/120,000=0.844`）；**success 101,327**；**drop 18,673**（占计划 15.56%），四进程分别为 4,666 / 4,627 / 4,682 / 4,698——**高度对称，是 lane 耗尽的系统性结果，不是单进程偶发**。
+- **所有 18,673 个 drop 均无前置 `w`**：客户端在 `active >= lanes(512)` 时直接 `process.send([seq,'drop',null])`，请求根本没进 socket。**没有任何一条是写出后失败、5xx、超时或 unknown**：`failed_p*=0`、`uncertain_p*=0` 四个文件全为 0 字节；`cats` 仅 `{'w':101327,'success':101327,'drop':18673}`。
+- **落库**：`timing.persisted_at_drain_end=101,327`，与 written/success 精确相等（差 0）。窗内 DB 增量 98,344（样本首尾差），窗后补 2,983 至 101,327；`orders_at_inject_end=98,344`。窗内受理 99,282 单、窗内落库 98,344 单（差 938，即窗末最后约 0.28s 的在途请求）。
+
+### 真实异常：服务时延从毫秒级跃升到亚秒级
+
+用**同一口径**（success 墙钟 − 对应 `w` 墙钟，即服务时间）跨档对比：
+
+| 档位 | n | p50 | p95 | p99 | max |
+|---|---:|---:|---:|---:|---:|
+| 1k/10s | 10,000 | 1.2ms | 2.7ms | 4.8ms | 12.7ms |
+| 2k/10s（复测 54M） | 20,000 | 1.2ms | 6.4ms | 17.7ms | 60.0ms |
+| **4k/30s（本档）** | **101,327** | **582.7ms** | **754.1ms** | **827.5ms** | **939.2ms** |
+
+- **逐秒都成立**，不是突发：s0 p50=244ms（爬升期），s1–s29 每秒 p50 落在 **487–730ms**、p99 落在 **608–897ms**；只有 s23 短暂回落到 p50=424ms（该秒 drop=0、writes=3,999）。
+- **首个 drop 出现在窗口相对 +0.955s**，此后 30 个秒段中 29 个都有 drop；drop 与高时延同步出现（p50 高的秒 drop 也多，如 s21 p50=730ms / drop=1,259；s23 p50=424ms / drop=0）。
+- **吞吐被 lane×服务时间封顶**：实测每进程持续写入 848/s，与 `lanes/service_time = 512 / 0.583s ≈ 879/s` 完全吻合——即「512 条并发在途、每条 0.58s」正好给出约 3,400 总写入/s，达不到 4,000/s 的计划速率，差额只能以 drop 形式丢弃。**这是客户端 lane 被打满的表征，同时说明服务端单请求处理时间确实是 0.5–0.9s 量级。**
+- **写完成边界（按计划槽位）**：s3 起最迟写入相对计划偏差仅 9–56ms，s0–s2 因爬升出现 0.5–1.1s 偏差；**没有出现「写出后超时」**，所有 success 都在 READ_TIMEOUT 内返回。
+- **客户端自身未饱和**：四进程 `max_in_flight=512/512`（正好顶满，符合 drop 机理）、`client_cpu_pct=38.9–39.8%`（<75% 门槛）、`event_loop_p99=4.11–4.31ms`（<15ms 门槛）。即**发压端 CPU 与事件循环都不忙，卡在等待服务端响应**，不是压测端算力不足。
+
+### 同机资源：无内存/CPU/swap 瓶颈（与 53M 失败轮完全不同）
+
+- **窗内 `pswpout` 全程恒为 290,702、`SwapFree` 恒为 7,448,884kB——换出增量严格为 0**；`pswpin` 仅 +23（20,370→20,393）。Docker VM `MemAvailable` 最低 7,032,500kB = **6.71GiB**（≥6.0）；Fin 3306 `ESTABLISHED` 全 0。
+- 宿主 CPU 峰值 **35.7%**（32 核）、宿主可用内存最低 3,215MB；窗内容器 CPU 均值/峰值（核）：app 2.86/4.14、rabbitmq 4.12/6.55、mysql 0.40/0.52、redis 0.31/0.42；**全部 `nr_throttled=0`、`cpu_throttled_usec=0`**。
+- 发压容器（cgroup 实测，31 tick）：CPU 均值 1.95 / 峰值 2.82 核、内存峰值 242.6MB、`nr_throttled=0`——**排除发压端被限流**。
+- 旁路采样：240 tick、239.0s、实际间隔 1.000s（984–1014ms）、采样错误 1 次（loadgen 容器退出瞬间 `No such container`，属采样窗口尾部，非运行期）。
+
+### 服务端信号：无异常日志、无重投、无积压
+
+- **应用日志零新增**：容器日志仍为 8,095 行、sha256 `7cd0e424…`（与 500/1k/2k 完全相同，最后一行停在 04:20:27Z 那次旧事故）。**本档窗口内没有任何 `channelMax` / `AmqpResourceNotAvailableException` / WARN / ERROR / ALERT。**
+- broker 计数（1s prometheus）：`delivered_ack` 与 `acked` 各精确 **+101,327**（与 written/success/落库逐一相等）；`redelivered=0`；`unroutable returned/dropped=0`。`published`/`confirmed` 因发布通道反复重建出现 5 次计数器重置（正向增量合计 84,965 / 84,937，低于 101,327），**该两指标在本档不可用于守恒，但不影响 delivered/acked 的精确闭环**。
+- **通道数随在途请求增长**：`channel_sum` 31（空闲）→ **511 → 430 → 457 → 579 → 499 → 386 → 31**，`queue_unacked_sum` 峰值 800、`queue_ready_sum` 峰值 121，排空后全部归零。通道增长与 512 lane 并发同量级，**未触及 2,047 上限**（应用日志亦无 channelMax），但已明显高于 2k 档的 31→38。
+- 六队列起止全 0；事后双快照（间隔 15.42s）db/redis/mq sha256 完全一致。
+
+### 逐单对账（独立只读，全部通过）
+
+- confirmed 101,327 条，**订单号全局唯一 101,327**；四进程分别 25,334 / 25,373 / 25,318 / 25,302，UID 偏移严格落在 60M/61M/62M/63M 各自 30,000 号段内（无越界、无跨段、无重复）。
+- 订单表 159,721 条（新增 101,327，全部 `status=0`）；16 桶逐桶守恒，桶合计 **840,279**（840,279 + 159,721 = 1,000,000）；Redis `stock=840,279`、用户集合 159,721 与订单表完全相等、`refund=0`；`consume=0`、`pending=0`。
+- **即：尽管客户端丢弃了 18,673 个槽位，凡真正写出的 101,327 单全部端到端闭环、零重复、零错配、零残留。** 数据面完好，异常只在时延与吞吐。
+
+### 停线判定（原样保留，不自作改判）
+
+- 门禁：`verdict=INCONCLUSIVE_MISSING_EVIDENCE`、`should_stop_ladder=true`、`bottleneck_clue=MISSING_EVIDENCE`、`bottleneck_note=diagnostic_clue_only_not_causal_proof`、`threshold_policy=candidate_experimental_criteria_not_owner_approved_sla`。
+- 该判定的直接原因：`replay()` 要求每条 `success`/`drop` 都必须有同 `(proc, seq)` 的前置 `w`，而本档 18,673 个 drop 属于「未写出的 lane 耗尽」，必然没有 `w`。**同一条校验在 04:20 的 2k/5s 暖机（当时也有 drop）已触发过一次，属门禁对含 drop 轨迹的已知覆盖缺口，不是本次新引入的脚本问题；未修改脚本。**
+- 因此本档 **既不能记为 PASS，也不能记为 SATURATED/FAIL**——门禁没有给出服务容量结论。原始证据本身显示：服务时延真实跃升至 p50 583ms / p99 828ms，而 CPU、内存、swap、磁盘、broker 积压、重投、应用日志全部干净。**按「同机争用不报服务容量」「任一真实异常停线」两条既定约束，阶梯停在 4k，未进入 5k/6k。**
+- 现场完整保留：容器全部在运行、DB/Redis/队列数据未动、`out/step_4000_30s/` 与 `evidence/sidecar_4000_30s_60m/` 原样保留；未 `down`、未删卷/文件、未改配置、未重跑、未触碰其他旧栈与 Fin。
+
+### 证据哈希（本地；未上传原日志、订单 ID 或凭据）
+
+`step_verdict=b1de4bd4…`、`timing=c6a9bdb2…`、`qpc=e61bc82c…`（2,211,327 事件）、`client_p0=4f143170…`、`quiesce=54ef5c93…`、`sidecar=d95a7d6c…`（240 tick）、`postcheck=203e6a50…`、`app log=7cd0e424…`（全程未变）、`sidecar_sampler=148003f4…`、`gate=0ec9ecb4…`、`qpc_replay=c67dcf98…`、`client=978e13bc…`。
+
+### 限制与待决
+
+- 单轮短窗（30s），且门禁未产出有效判定，**本档不构成任何容量上限结论**。
+- 未做服务端剖析（未开 trace、未装工具、未改 JVM 参数），因此 p50≈583ms 的根因**尚未定位**；本文只记录「客户端 lane 打满 + 服务时间 0.58s + 服务端资源全绿」这一组事实，不推断因果。
+- 未运行 5k/6k、未重跑本档、未改脚本；是否以其他方式复核（例如放宽门禁对 drop 轨迹的校验、或调整 lane 数单独验证）需 Neon 明确裁定。
