@@ -99,4 +99,8 @@ To separate client-harness pipe limits from true service physical limits, an 8-w
 ## 5. Verification & Code Status
 
 - **Test suite:** `mvn test` against live isolated MySQL 8.0 + Redis 7 + RabbitMQ 3.13 (`TZ=Asia/Shanghai`): **49/49 tests passed (0 failures, 0 errors, 0 skipped)** across all 14 unit and `@SpringBootTest` integration test classes (including `BatchOrderAndTimeoutTest`, `StockBucketTest`, `MixedPathSeckillTest`, `SeckillConcurrencyTest`, `RedisRefundOutboxTest`, `StripedPublisherConnectionFactoryTest`, `MonotonicSnowflakeTest`).
-- **Branch discipline:** `main` and frozen `a3f5c490` were not modified. Fixes live cleanly on a local branch (`perf/p0-mq-publisher-and-bucket-fix`, commits `bd6ced6` and `255e864`) ready for owner review / PR when desired. All temporary diagnostic stacks were cleanly torn down (`down -v`).
+- **Branch & Evidence Artifacts on GitHub:**
+  - `main` and frozen `a3f5c490` were not modified.
+  - **Code Fix Branch:** [`perf/p0-mq-publisher-and-bucket-fix`](https://github.com/xiaolebao516/voucher-engine/tree/perf/p0-mq-publisher-and-bucket-fix) (commits [`bd6ced6`](https://github.com/xiaolebao516/voucher-engine/commit/bd6ced636c87648c09ad3ec1381d4bb3ee456619) + [`255e864`](https://github.com/xiaolebao516/voucher-engine/commit/255e86435fb591ee4df3bff6e8b5a20025f67ce4) atop `a3f5c490`).
+  - **Sanitized Configs, Scripts & Raw Evidence Branch:** [`report/p0-openloop-fix-ladder-20261213`](https://github.com/xiaolebao516/voucher-engine/tree/report/p0-openloop-fix-ladder-20261213) (commit [`006e41c`](https://github.com/xiaolebao516/voucher-engine/commit/006e41c2610929ecbd4a4fcba85f8ea28803a403), 68 sanitized files: `REPORT.md`, `configs/`, `scripts/`, `evidence/`).
+  - All temporary diagnostic stacks were cleanly torn down (`down -v`).
