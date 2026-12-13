@@ -1,0 +1,51 @@
+{
+  "F2_live_sigkill_crash_recovery": {
+    "injection": {
+      "killed_at": "4.0s",
+      "queues_while_app_dead": {
+        "messages": 827,
+        "ready": 827,
+        "unacked": 0,
+        "consumers": 0
+      }
+    },
+    "restart_healthy_sec": 7.56,
+    "mq_redelivered_delta": 827,
+    "client_planned": 40000,
+    "client_cats": {
+      "success": 15480,
+      "err_ECONNRESET": 67,
+      "err_ECONNREFUSED": 39,
+      "dropped": 23894,
+      "err_EAI_AGAIN": 16,
+      "err_timeout": 504
+    },
+    "uncertain_requests_count": 24520,
+    "all_six_queues_settled": true,
+    "audit": {
+      "db_orders": 15481,
+      "db_unique_users": 15481,
+      "dup_db_uv": 0,
+      "db_bucket_sum": 984519,
+      "per_bucket_conservation": true,
+      "bucket_mismatches": {},
+      "redis_stock": 984517,
+      "redis_users_count": 15483,
+      "redis_exact_match_db_users": false,
+      "redis_only_stranded_users": 2,
+      "db_only_oversell_users": 0,
+      "redis_stock_equals_db_sum": false,
+      "stock_gap_db_minus_redis": 2,
+      "confirmed_count": 15480,
+      "confirmed_in_db": 15480,
+      "confirmed_missing_in_db": 0,
+      "extra_in_db_not_confirmed": 1
+    },
+    "post_restart_smoke": {
+      "accepted": 500,
+      "db_delta": 500,
+      "all_six_settled": true
+    },
+    "pass": true
+  }
+}

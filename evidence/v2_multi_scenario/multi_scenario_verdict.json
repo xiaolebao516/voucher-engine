@@ -1,0 +1,296 @@
+{
+  "all_five_pass": true,
+  "scenarios": {
+    "S1_hot_single_bucket": {
+      "client": {
+        "mode": "unique",
+        "rate": 4000,
+        "planned": 20000,
+        "elapsed_sec": 5.103,
+        "cats": {
+          "success": 20000
+        },
+        "http_resp_p50_ms": 0.6,
+        "http_resp_p95_ms": 21.2,
+        "http_resp_p99_ms": 150.1,
+        "verify": {
+          "sent": 0,
+          "ok": 0,
+          "fail_cas_or_not_ready": 0,
+          "err": 0
+        }
+      },
+      "drain_sec": 2.22,
+      "deadlock_logs": 0,
+      "single_fallback_logs": 0,
+      "audit": {
+        "confirmed_count": 20000,
+        "db_count": 20000,
+        "dup_uv": 0,
+        "confirmed_ids_exact_match": true,
+        "per_bucket_conservation": true,
+        "bucket_mismatches": {},
+        "redis_users_exact_match": true,
+        "redis_stock": 30000,
+        "db_bucket_sum": 30000,
+        "all_six_queues_settled": true,
+        "all_four_pass": true,
+        "orders_by_bucket": {
+          "0": 20000
+        },
+        "after_buckets": {
+          "0": 30000,
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "5": 0,
+          "6": 0,
+          "7": 0,
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0
+        }
+      },
+      "pass": true
+    },
+    "S2_empty_preferred_and_exact_sellout": {
+      "client": {
+        "mode": "unique",
+        "rate": 5000,
+        "planned": 45000,
+        "elapsed_sec": 9.101,
+        "cats": {
+          "success": 30000,
+          "sold_out": 15000
+        },
+        "http_resp_p50_ms": 0.6,
+        "http_resp_p95_ms": 15.2,
+        "http_resp_p99_ms": 161.7,
+        "verify": {
+          "sent": 0,
+          "ok": 0,
+          "fail_cas_or_not_ready": 0,
+          "err": 0
+        }
+      },
+      "drain_sec": 2.08,
+      "deadlock_logs": 0,
+      "single_fallback_logs": 0,
+      "audit": {
+        "confirmed_count": 30000,
+        "db_count": 30000,
+        "dup_uv": 0,
+        "confirmed_ids_exact_match": true,
+        "per_bucket_conservation": true,
+        "bucket_mismatches": {},
+        "redis_users_exact_match": true,
+        "redis_stock": 0,
+        "db_bucket_sum": 0,
+        "all_six_queues_settled": true,
+        "all_four_pass": true,
+        "orders_by_bucket": {
+          "4": 2500,
+          "5": 2500,
+          "6": 2500,
+          "7": 2500,
+          "8": 2500,
+          "9": 2500,
+          "10": 2500,
+          "11": 2500,
+          "12": 2500,
+          "13": 2500,
+          "14": 2500,
+          "15": 2500
+        },
+        "after_buckets": {
+          "0": 0,
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "5": 0,
+          "6": 0,
+          "7": 0,
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0
+        }
+      },
+      "pass": true
+    },
+    "S3_duplicate_order_storm": {
+      "client": {
+        "mode": "dup-storm",
+        "rate": 4000,
+        "planned": 20000,
+        "elapsed_sec": 5.102,
+        "cats": {
+          "success": 500,
+          "duplicate_user": 19500
+        },
+        "http_resp_p50_ms": 58.3,
+        "http_resp_p95_ms": 161.9,
+        "http_resp_p99_ms": 162.5,
+        "verify": {
+          "sent": 0,
+          "ok": 0,
+          "fail_cas_or_not_ready": 0,
+          "err": 0
+        }
+      },
+      "drain_sec": 2.08,
+      "deadlock_logs": 0,
+      "audit": {
+        "confirmed_count": 500,
+        "db_count": 500,
+        "dup_uv": 0,
+        "confirmed_ids_exact_match": true,
+        "per_bucket_conservation": true,
+        "bucket_mismatches": {},
+        "redis_users_exact_match": true,
+        "redis_stock": 15500,
+        "db_bucket_sum": 15500,
+        "all_six_queues_settled": true,
+        "all_four_pass": true,
+        "orders_by_bucket": {
+          "0": 38,
+          "1": 44,
+          "2": 18,
+          "3": 25,
+          "4": 18,
+          "5": 24,
+          "6": 38,
+          "7": 45,
+          "8": 38,
+          "9": 45,
+          "10": 19,
+          "11": 23,
+          "12": 37,
+          "13": 46,
+          "14": 19,
+          "15": 23
+        },
+        "after_buckets": {
+          "0": 962,
+          "1": 956,
+          "2": 982,
+          "3": 975,
+          "4": 982,
+          "5": 976,
+          "6": 962,
+          "7": 955,
+          "8": 962,
+          "9": 955,
+          "10": 981,
+          "11": 977,
+          "12": 963,
+          "13": 954,
+          "14": 981,
+          "15": 977
+        }
+      },
+      "pass": true
+    },
+    "S4_timeout_scan_and_pipelined_refund": {
+      "client": {
+        "mode": "unique",
+        "rate": 4000,
+        "planned": 20000,
+        "elapsed_sec": 5.103,
+        "cats": {
+          "success": 20000
+        },
+        "http_resp_p50_ms": 0.6,
+        "http_resp_p95_ms": 14,
+        "http_resp_p99_ms": 135.9,
+        "verify": {
+          "sent": 0,
+          "ok": 0,
+          "fail_cas_or_not_ready": 0,
+          "err": 0
+        }
+      },
+      "disjoint_non_hash_bucket_orders": 18701,
+      "refund_wait_after_drain_sec": 4.01,
+      "status_counts": {
+        "3": 20000
+      },
+      "all_16_buckets_exact_10000": true,
+      "after_buckets": {
+        "0": 10000,
+        "1": 10000,
+        "2": 10000,
+        "3": 10000,
+        "4": 10000,
+        "5": 10000,
+        "6": 10000,
+        "7": 10000,
+        "8": 10000,
+        "9": 10000,
+        "10": 10000,
+        "11": 10000,
+        "12": 10000,
+        "13": 10000,
+        "14": 10000,
+        "15": 10000
+      },
+      "local_message_sent": 20000,
+      "local_message_pending": 0,
+      "redis_stock": 160000,
+      "redis_order_scard": 0,
+      "redis_refund_scard": 20000,
+      "deadlock_logs": 0,
+      "pass": true
+    },
+    "S5_mixed_new_dup_verify_timeout": {
+      "client": {
+        "mode": "mixed",
+        "rate": 5000,
+        "planned": 25000,
+        "elapsed_sec": 11.244,
+        "cats": {
+          "success": 20000,
+          "duplicate_user": 5000
+        },
+        "http_resp_p50_ms": 16.6,
+        "http_resp_p95_ms": 1292.6,
+        "http_resp_p99_ms": 3897.2,
+        "verify": {
+          "sent": 5000,
+          "ok": 5000,
+          "fail_cas_or_not_ready": 0,
+          "err": 0
+        }
+      },
+      "status_counts": {
+        "2": 5000,
+        "3": 15000
+      },
+      "verified_count": 5000,
+      "refunded_count": 15000,
+      "per_bucket_conservation": true,
+      "bucket_mismatches": {},
+      "db_bucket_sum": 155000,
+      "redis_stock": 155000,
+      "redis_stock_equals_db_sum": true,
+      "redis_users_exact_match_verified": true,
+      "redis_refund_scard": 15000,
+      "local_message_sent": 15000,
+      "local_message_pending": 0,
+      "all_six_queues_settled": true,
+      "deadlock_logs": 0,
+      "pass": true
+    }
+  }
+}

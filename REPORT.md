@@ -88,3 +88,59 @@ Because the frozen 4-worker Windows QPC harness hits its own single-pipe / 75% c
 - `configs/`: Sanitized `compose.json` and `manifest.json` for all 6 stacks (`ab_c25`, `ab_c512`, `fix_b100_15s`, `fix_ladder30_b100`, `fix_ceil_b100`, `fix_ceil_b250`). No `.env` or literal credentials.
 - `scripts/`: Portable diagnostic observer, step runner, stack preparer, and 8-worker open-loop probe scripts.
 - `evidence/`: Raw JSON verdicts (`*_verdict.json`, `*_ceil_report.json`), parsed telemetry & `jcmd` summaries, verbatim `c25 @ 5k` stack excerpt, `step_10000_30s` `drain_samples.jsonl`, MySQL `performance_schema` comparison, and 49/49 Maven test summary.
+
+---
+
+## 4. Five Reviewer Evidence Gaps Closed (2026-12-14)
+
+Following review of Phase 3–4, five remaining evidence gaps were closed end-to-end on isolated `4/250/500` stacks (zero reliability relaxation) — and during fault injection two real distributed concurrency bugs were uncovered and fixed on [`perf/p0-mq-publisher-and-bucket-fix`](https://github.com/xiaolebao516/voucher-engine/tree/perf/p0-mq-publisher-and-bucket-fix) ([`63358d0`](https://github.com/xiaolebao516/voucher-engine/commit/63358d07097ee2aa5830828638e3388e479226b3) and [`88a3d7f`](https://github.com/xiaolebao516/voucher-engine/commit/88a3d7f48dfb20f0872c0d50aabe3d6adc005598)).
+
+### 4.1 Gap 1 & Gap 2 — Sustained 3×30s @ 20k QPS + 45s @ 18k QPS (Windows-QPC Calibrated) & Full 4/4 Per-Order Reconciliation
+
+During Round 1 diagnostics, cross-clock alignment revealed that WSL2 guest `CLOCK_MONOTONIC` runs `~5.2%` slower than Windows host `QueryPerformanceCounter` (`wsl_to_qpc_scale ≈ 0.944–0.949`). `scripts/strict_openloop.js` and `scripts/run_strict_round.py` were upgraded with live per-round Windows QPC calibration (`real_window_duration_sec = 29.98–30.08s` / `45.12s`) so every rate, latency, and DB/MQ window alignment reflects true wall-clock QPC time (`evidence/v2_qpc_sustained/`):
+
+| Run (Fresh Isolated Stack, `4/250/500`) | Real QPC Window | Written / Accepted QPS (0 Err/Drop) | In-Window Persisted TPS (OLS Slope) | Post-Drain Avg TPS | HTTP P99 (Slot→HTTP P99) | Actual DB Drain | MQ Ready / Unack Max | `Accept−Persist` Max (Slope) | 4/4 Per-Order Recon (`confirmed` / `16-bucket` / `Redis SMEMBERS` / `6 queues`) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| **20k × 30s R1** (`600,000` orders) | 29.984 s | 20,010.1 / 20,009.6 | **19,915.6** (19,990.9) | 19,860.8 | 21.7 ms (26.0) | **0.226 s** | 0 / 1,765 | 4,171 (+17.5/s) | **4/4 PASS** (0 diff, 3.67s) |
+| **20k × 30s R2** (`600,000` orders) | 30.085 s | 19,942.8 / 19,940.2 | **19,849.5** (19,919.6) | 19,745.0 | 20.3 ms (25.2) | **0.303 s** | 0 / 1,540 | 5,438 (+22.5/s) | **4/4 PASS** (0 diff, 3.70s) |
+| **20k × 30s R3** (`600,000` orders) | 29.995 s | 20,002.9 / 20,002.5 | **19,285.7** (19,394.3) | 18,938.9 | 26.3 ms (33.3) | **1.686 s** | 0 / 1,504 | 20,487 (+605.6/s)* | **4/4 PASS** (0 diff, 3.73s) |
+| **20k × 30s 3-Round Median** | **29.995 s** | **20,002.9 / 20,002.5** | **19,849.5** (**19,919.6**) | **19,745.0** | **21.7 ms** (26.0) | **0.303 s** | **0 / 1,540** | **5,438 (+22.5/s)** | **3/3 PASS (1,800,000 orders)** |
+| **18k × 45s Soak** (`810,000` orders) | 45.119 s | 17,952.2 / 17,951.9 | **17,852.4** (**17,946.6**) | 17,839.4 | **13.2 ms** (15.9) | **0.286 s** | **0 / 1,391** | **4,016 (+5.6/s)** | **4/4 PASS** (0 diff, 4.62s) |
+
+*\*Honest knee observation: in R1 & R2 (2/3 rounds) `pub - ack` stayed completely flat at `~0.9k–2.1k` across all 30s. In R3 (1/3 round), `pub - ack` stayed flat at `~1.3k` for `t=0..20s`, then experienced a 6-second InnoDB checkpoint flush dip (`15.8k–18.3k/s` around 400k rows), accumulating `16.8k` in-flight (`0.84s` of load) and draining cleanly in `1.686s`. Therefore `20k QPS` is honestly characterized as the **upper sustainable knee** of dual-1 MySQL (`~19.3k–20.0k TPS`), while `18k QPS × 45s` (`810,000` orders, `accept−persist` slope `+5.6/s`, `db_drain = 0.286s`) is verified as the **conservative zero-backlog soak tier** crossing InnoDB checkpoints.*
+
+### 4.2 Gap 3 — Live Runtime Persistence & Publisher Confirm Proof (`evidence/v2_qpc_sustained/*_runtime_persistence.json`)
+
+Captured live BEFORE and AFTER every round via MySQL `SHOW VARIABLES` / `SHOW MASTER STATUS` / `SHOW BINARY LOGS` / `SHOW GLOBAL STATUS`, Redis `CONFIG GET` / `INFO persistence`, and RabbitMQ `rabbitmqctl list_queues` / `list_exchanges` / `list_channels` / `15692/metrics`:
+
+- **MySQL 8.0**: `innodb_flush_log_at_trx_commit=1`, `sync_binlog=1`, `log_bin=1`, `binlog_format=ROW`, `transaction_isolation=REPEATABLE-READ`, `innodb_doublewrite=ON`; binlog advanced **`+22.30 MiB/round`** (`+30.14 MiB` at 18k×45s); `Innodb_os_log_fsyncs` **`+3,663–3,693/round`** (`+5,353` at 18k×45s); **`Innodb_row_lock_waits = 0`**, **`Innodb_row_lock_time = 0 ms`** across all 2,610,000 formal orders.
+- **Redis 7**: `appendonly=yes`, `maxmemory-policy=noeviction`, `aof_enabled=1`, `aof_last_write_status=ok`; `aof_current_size` advanced **`+11.01–11.07 MiB/round`** (`+37.63 MiB` at 18k×45s).
+- **RabbitMQ 3.13**: All 6 queues `durable=true`, all order exchanges `durable=true`, `4` `voucher-pub-*` connections, **`32/32` publisher channels `confirm=true` (`0` non-confirm)**, **`channels_opened_delta = 0`**, **`published_delta == confirmed_delta == acked_delta`** (`600,000` exact per 20k×30s round; `810,000` exact at 18k×45s), `redelivered = 0`, `unroutable = 0`.
+
+### 4.3 Gap 4 — Real-Broker Fault Recovery, Crash Recovery & Two Real Bugs Fixed (`evidence/v2_fault_recovery/`)
+
+1. **Automated Integration Suite (`StripedPublisherFaultRecoveryTest` + full Maven **53/53 PASS**)**:
+   - `basic.return` (`mandatory=true`, `NO_ROUTE`) → `ReturnsCallback` + `ConfirmCallback(returned=true)` → immediate Redis stock & user-set rollback (**PASS**).
+   - Real Broker `basic.nack` (temp queue `x-max-length=1`, `x-overflow=reject-publish`) → `ConfirmCallback(ack=false, cause=null)` → immediate Redis rollback (**PASS**).
+   - Forced close of all 4 underlying publisher TCP connections → transparent stripe reconnect + `64/64` Broker ACK + `64/64` DB persisted (**PASS**).
+   - High-concurrency duplicate consumption (`2,000` shuffled messages = 500 unique + 500 same-`orderId` redeliveries + 500 dup-`userId` new-`orderId` + 500 second redeliveries across 4 disjoint-bucket consumers):
+     - **Real Bug #1 Caught & Fixed ([`63358d0`](https://github.com/xiaolebao516/voucher-engine/commit/63358d07097ee2aa5830828638e3388e479226b3))**: Under MySQL `REPEATABLE-READ`, `inBatchDuplicateOrders` bypass + in-tx snapshot `selectExistingIds` misclassified 26 concurrently committed winning `orderId` redeliveries as `uk_user_voucher` duplicates, over-compensating Redis stock (`1,126` vs expected `1,100`). Fixed by removing the in-memory bypass, adding post-commit `selectExistingIds` verification before Redis compensation (zero fast-path cost), and sorting conflict candidates by `(userId, orderId)` → **exact `500` DB orders, exact `1,100` DB & Redis stock, 16/16 bucket conservation, `0` retry/DLQ**.
+2. **Live Container Fault F1 — `rabbitmqctl close_connection` on all 4 `voucher-pub-*` mid-2,000 QPS × 12s**:
+   - **Real Bug #2 Caught & Fixed ([`88a3d7f`](https://github.com/xiaolebao516/voucher-engine/commit/88a3d7f48dfb20f0872c0d50aabe3d6adc005598))**: When all 4 publisher connections were forcibly severed mid-load, 14 in-flight unconfirmed messages received local synthetic shutdown NACKs (`PublisherCallbackChannelImpl.shutdownCompleted`, `cause != null`) — yet **10 of those 14 had already been enqueued by RabbitMQ and committed to MySQL** (only the `basic.ack` frame was lost on the closed socket). Original `RabbitConfirmConfig` blindly rolled back all 14 in Redis, causing `db_only_oversell_users = 10` (`redis_stock = db_sum + 10`, phantom stock / oversell risk!).
+   - Fixed `RabbitConfirmConfig` to distinguish **definite Broker reject** (`returned != null` or `cause == null` real `basic.nack` → immediate Redis rollback) vs **ambiguous connection-shutdown NACK** (`cause != null` & `returned == null` → suppress blind rollback, log `[ALERT][SECKILL_MQ_AMBIGUOUS]` for async reconciliation).
+   - **Post-fix F1 re-test (`f1_after_88a3d7f_close_connection_verdict.json`)**: All 4 `voucher-pub-*` connections closed → auto-reconnected `4` connections × `32` `confirm=true` channels (`post_recovery = 10,000/10,000`), `20` ambiguous shutdown NACKs logged cleanly (17 committed in DB, 3 safe under-sell), **`db_only_oversell_users = 0`**, `dup_db_uv = 0`, 16/16 buckets conserved, 6/6 queues settled → **PASS**.
+3. **Live Container Fault F2 — `docker kill -s SIGKILL app` mid-4,000 QPS × 10s + Restart (`f2_sigkill_crash_recovery_verdict.json`)**:
+   - While `app` was dead, durable `order.create.queue` preserved `827` in-flight messages (`ready=827, consumers=0`).
+   - Restart healthy in `7.56s` → RabbitMQ redelivered **`827` messages** → `0` duplicate orders (`dup_db_uv = 0`), `0` oversell (`db_only_oversell_users = 0`), 16/16 buckets conserved, `15,480/15,480` HTTP-200 confirmed orders persisted (`0` missing!), `1` in-flight `ECONNRESET` request recovered in DB, only `2` microsecond-window pre-MQ Redis deductions stranded (`stock_gap == stranded == 2`, safe `0.013%` under-sell recoverable by reconciliation), post-restart `500/500` smoke PASS → **PASS**.
+
+### 4.4 Gap 5 — Five-Scenario Multi-Workload Regression (`evidence/v2_multi_scenario/multi_scenario_verdict.json`)
+
+All 5 scenarios executed on isolated `4/250/500` stack (commit `88a3d7f`) — **5/5 PASS, 0 MySQL deadlocks**:
+
+| Scenario | Setup & Load | Key Result | Correctness & Conservation | Verdict |
+|---|---|---|---|---|
+| **S1: Hot Single Bucket** | `bucket 0 = 50,000`, `buckets 1..15 = 0`; `20k` unique @ `4k QPS` | All `20,000` committed in bucket 0 (`50k→30k`), `0` single-fallback, `0` deadlocks | 4/4 per-order exact match | **PASS** |
+| **S2: Empty Preferred + Exact Sellout** | `buckets 0..3 = 0`, `buckets 4..15 = 2,500` (`30k`); `45k` unique @ `5k QPS` | Exact `30,000` committed + `15,000` sold_out, `0` oversell, `0` single-fallback, `0` deadlocks | All 16 buckets = `0`, Redis = `0`, 4/4 PASS | **PASS** |
+| **S3: Duplicate-Order Storm** | `16k` stock; `500` users × `40` concurrent hits = `20k` @ `4k QPS` | Exact `500` committed + `19,500` duplicate_user, `0` dup `(user_id, voucher_id)`, `0` deadlocks | DB = Redis = `15,500`, 4/4 PASS | **PASS** |
+| **S4: Timeout Scan + Pipelined Refund** | `expire=5s`, `16×10k`; `20k` orders (`18,701` / `93.5%` in non-hash disjoint buckets) | All `20,000` expired (`status=3`) & refunded in **`4.01s`** (`~5,000/s`), `0` deadlocks | **All 16 buckets restored to exact `10,000`**, Redis `160,000`, `order=0`, `refund=20,000`, outbox `20k SENT` | **PASS** |
+| **S5: Mixed New+Dup+Verify+Timeout** | `expire=6s`, `16×10k`; `20k` new + `5k` dup + `5k` concurrent `POST /verify` | `5,000` verified (`status=2`) + `15,000` refunded (`status=3`), `0` deadlocks *(note: sync single-row DB verify elevated mixed HTTP P99 to 3.90s)* | All 16 buckets `stock + verified == 10,000`, Redis `stock == 155,000 == db_sum`, `SMEMBERS == verified users` | **PASS** |

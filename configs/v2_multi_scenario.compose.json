@@ -1,0 +1,439 @@
+{
+  "name": "ve-cap-openloop-v2-scenarios-20261214",
+  "services": {
+    "mysql": {
+      "image": "mysql:8.0",
+      "pull_policy": "never",
+      "restart": "no",
+      "networks": [
+        "isolated"
+      ],
+      "environment": {
+        "TZ": "Asia/Shanghai",
+        "MYSQL_DATABASE": "voucher_cap_openloop",
+        "MYSQL_USER": "capapp",
+        "MYSQL_PASSWORD": "${CAP_DB_PASSWORD:?synthetic only}",
+        "MYSQL_ROOT_PASSWORD": "${CAP_MYSQL_ROOT_PASSWORD:?synthetic only}"
+      },
+      "command": [
+        "--transaction-isolation=REPEATABLE-READ",
+        "--innodb-flush-log-at-trx-commit=1",
+        "--sync-binlog=1",
+        "--innodb-buffer-pool-size=268435456",
+        "--default-time-zone=+08:00",
+        "--performance-schema=ON",
+        "--performance-schema-instrument=transaction=ON",
+        "--performance-schema-consumer-events-transactions-current=ON"
+      ],
+      "volumes": [
+        "dbdata:/var/lib/mysql",
+        "./schema.sql:/docker-entrypoint-initdb.d/01-cap.sql:ro"
+      ],
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "mysqladmin",
+          "ping",
+          "-h",
+          "127.0.0.1"
+        ],
+        "interval": "2s",
+        "timeout": "3s",
+        "retries": 90
+      }
+    },
+    "redis": {
+      "image": "redis:7-alpine",
+      "pull_policy": "never",
+      "restart": "no",
+      "networks": [
+        "isolated"
+      ],
+      "environment": {
+        "TZ": "Asia/Shanghai"
+      },
+      "command": [
+        "redis-server",
+        "--appendonly",
+        "yes",
+        "--maxmemory",
+        "256mb",
+        "--maxmemory-policy",
+        "noeviction"
+      ],
+      "volumes": [
+        "redisdata:/data"
+      ],
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "redis-cli",
+          "ping"
+        ],
+        "interval": "2s",
+        "timeout": "3s",
+        "retries": 60
+      }
+    },
+    "rabbitmq": {
+      "image": "rabbitmq:3.13-management-alpine",
+      "pull_policy": "never",
+      "restart": "no",
+      "networks": [
+        "isolated"
+      ],
+      "environment": {
+        "TZ": "Asia/Shanghai",
+        "RABBITMQ_DEFAULT_USER": "capopen",
+        "RABBITMQ_DEFAULT_PASS": "${CAP_MQ_PASSWORD:?synthetic only}",
+        "RABBITMQ_DEFAULT_VHOST": "capopen"
+      },
+      "volumes": [
+        "mqdata:/var/lib/rabbitmq"
+      ],
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "rabbitmq-diagnostics",
+          "-q",
+          "ping"
+        ],
+        "interval": "60s",
+        "timeout": "5s",
+        "retries": 60,
+        "start_period": "25s",
+        "start_interval": "3s"
+      }
+    },
+    "app": {
+      "image": "eclipse-temurin:17-jdk",
+      "pull_policy": "never",
+      "restart": "no",
+      "networks": {
+        "isolated": {
+          "aliases": [
+            "cap-openloop-app"
+          ]
+        }
+      },
+      "environment": {
+        "TZ": "Asia/Shanghai",
+        "JAVA_TOOL_OPTIONS": "-Duser.timezone=Asia/Shanghai -Xlog:gc*:file=/tmp/gc.log:time,uptime,level,tags",
+        "SPRING_DATASOURCE_URL": "jdbc:mysql://mysql:3306/voucher_cap_openloop?useSSL=false&allowPublicKeyRetrieval=true&rewriteBatchedStatements=true&serverTimezone=Asia/Shanghai",
+        "SPRING_DATASOURCE_USERNAME": "capapp",
+        "SPRING_DATASOURCE_PASSWORD": "${CAP_DB_PASSWORD:?synthetic only}",
+        "SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE": "10",
+        "SPRING_DATASOURCE_HIKARI_TRANSACTION_ISOLATION": "TRANSACTION_REPEATABLE_READ",
+        "SPRING_DATA_REDIS_HOST": "redis",
+        "SPRING_DATA_REDIS_PORT": "6379",
+        "SPRING_RABBITMQ_HOST": "rabbitmq",
+        "SPRING_RABBITMQ_PORT": "5672",
+        "SPRING_RABBITMQ_USERNAME": "capopen",
+        "SPRING_RABBITMQ_PASSWORD": "${CAP_MQ_PASSWORD:?synthetic only}",
+        "SPRING_RABBITMQ_VIRTUAL_HOST": "capopen",
+        "SECKILL_RATE_LIMIT_ENABLED": "false",
+        "SECKILL_ORDER_CONSUMER_CONCURRENCY": "4",
+        "SECKILL_ORDER_CONSUMER_BATCH_SIZE": "250",
+        "SECKILL_ORDER_CONSUMER_PREFETCH": "500",
+        "SECKILL_ORDER_CONSUMER_RECEIVE_TIMEOUT_MS": "10",
+        "SERVER_PORT": "8081",
+        "SPRING_PROFILES_ACTIVE": "observability"
+      },
+      "depends_on": {
+        "mysql": {
+          "condition": "service_healthy"
+        },
+        "redis": {
+          "condition": "service_healthy"
+        },
+        "rabbitmq": {
+          "condition": "service_healthy"
+        }
+      },
+      "entrypoint": [
+        "java",
+        "-jar",
+        "/app/app.jar"
+      ],
+      "volumes": [
+        "./app.jar:/app/app.jar:ro"
+      ]
+    },
+    "null-server": {
+      "image": "node:20-alpine",
+      "pull_policy": "never",
+      "restart": "no",
+      "networks": {
+        "isolated": {
+          "aliases": [
+            "cap-openloop-null"
+          ]
+        }
+      },
+      "environment": {
+        "TZ": "Asia/Shanghai",
+        "NULL_SERVER_PORT": "8099"
+      },
+      "profiles": [
+        "calib"
+      ],
+      "entrypoint": [
+        "node",
+        "/work/openloop_null_server.js"
+      ],
+      "volumes": [
+        "./openloop_null_server.js:/work/openloop_null_server.js:ro"
+      ]
+    },
+    "warmup": {
+      "image": "python:3.12-slim",
+      "pull_policy": "never",
+      "restart": "no",
+      "networks": [
+        "isolated"
+      ],
+      "environment": {
+        "TZ": "Asia/Shanghai"
+      },
+      "profiles": [
+        "setup"
+      ],
+      "entrypoint": [
+        "python",
+        "-c",
+        "import urllib.request; opener=urllib.request.build_opener(urllib.request.ProxyHandler({})); req=urllib.request.Request('http://cap-openloop-app:8081/api/voucher/1/warmup',method='POST'); resp=opener.open(req,timeout=10); assert resp.status==200; resp.close()"
+      ],
+      "volumes": [
+        "./out:/out:ro"
+      ]
+    },
+    "calib-loadgen": {
+      "image": "node:20-alpine",
+      "pull_policy": "never",
+      "restart": "no",
+      "networks": [
+        "isolated"
+      ],
+      "environment": {
+        "TZ": "Asia/Shanghai",
+        "TARGET_HOST": "cap-openloop-null",
+        "TARGET_PORT": "8099"
+      },
+      "profiles": [
+        "calib"
+      ],
+      "entrypoint": [
+        "node",
+        "/work/openloop_client.js"
+      ],
+      "volumes": [
+        "./openloop_client.js:/work/openloop_client.js:ro",
+        "./manifest.json:/work/manifest.json:ro",
+        "./out:/out"
+      ]
+    },
+    "loadgen": {
+      "image": "node:20-alpine",
+      "pull_policy": "never",
+      "restart": "no",
+      "networks": [
+        "isolated"
+      ],
+      "environment": {
+        "TZ": "Asia/Shanghai",
+        "TARGET_HOST": "cap-openloop-app",
+        "TARGET_PORT": "8081"
+      },
+      "profiles": [
+        "load"
+      ],
+      "entrypoint": [
+        "node",
+        "/work/openloop_client.js"
+      ],
+      "volumes": [
+        "./openloop_client.js:/work/openloop_client.js:ro",
+        "./manifest.json:/work/manifest.json:ro",
+        "./out:/out"
+      ]
+    },
+    "db-audit": {
+      "image": "mysql:8.0",
+      "pull_policy": "never",
+      "restart": "no",
+      "networks": [
+        "isolated"
+      ],
+      "environment": {
+        "TZ": "Asia/Shanghai",
+        "MYSQL_PWD": "${CAP_AUDIT_PASSWORD:?synthetic only}"
+      },
+      "profiles": [
+        "audit"
+      ],
+      "entrypoint": [
+        "mysql",
+        "--host=mysql",
+        "--user=capaudit",
+        "--database=voucher_cap_openloop",
+        "--batch",
+        "--raw",
+        "--skip-column-names",
+        "--execute",
+        "SET TRANSACTION READ ONLY;START TRANSACTION WITH CONSISTENT SNAPSHOT;SELECT 'marker',run_id FROM cap_openloop_marker;SELECT 'bucket',bucket_id,stock FROM tb_voucher_stock_bucket WHERE voucher_id=1 ORDER BY bucket_id;SELECT 'order',id,user_id,voucher_id,stock_bucket_id,status FROM tb_voucher_order ORDER BY id;SELECT 'pending',COUNT(*) FROM tb_local_message;SELECT 'consume',COUNT(*) FROM tb_mq_consume_log;COMMIT"
+      ]
+    },
+    "db-count": {
+      "image": "mysql:8.0",
+      "pull_policy": "never",
+      "restart": "no",
+      "networks": [
+        "isolated"
+      ],
+      "environment": {
+        "TZ": "Asia/Shanghai",
+        "MYSQL_PWD": "${CAP_AUDIT_PASSWORD:?synthetic only}"
+      },
+      "profiles": [
+        "audit"
+      ],
+      "entrypoint": [
+        "mysql",
+        "--host=mysql",
+        "--user=capaudit",
+        "--database=voucher_cap_openloop",
+        "--batch",
+        "--raw",
+        "--skip-column-names",
+        "--execute",
+        "SELECT COUNT(*) FROM tb_voucher_order"
+      ]
+    },
+    "metrics-audit": {
+      "image": "mysql:8.0",
+      "pull_policy": "never",
+      "restart": "no",
+      "networks": [
+        "isolated"
+      ],
+      "environment": {
+        "TZ": "Asia/Shanghai",
+        "MYSQL_PWD": "${CAP_AUDIT_PASSWORD:?synthetic only}"
+      },
+      "profiles": [
+        "audit"
+      ],
+      "entrypoint": [
+        "mysql",
+        "--host=mysql",
+        "--user=capaudit",
+        "--database=voucher_cap_openloop",
+        "--batch",
+        "--raw",
+        "--skip-column-names",
+        "--execute",
+        "SELECT 'server',VERSION(),@@global.performance_schema,@@global.time_zone,@@session.time_zone,@@global.transaction_isolation,@@session.transaction_isolation;SELECT 'instrument',NAME,ENABLED,TIMED FROM performance_schema.setup_instruments WHERE NAME='transaction';SELECT 'consumer',NAME,ENABLED FROM performance_schema.setup_consumers WHERE NAME IN ('global_instrumentation','thread_instrumentation','events_transactions_current') ORDER BY NAME;SELECT 'questions',COUNT(*),COALESCE(SUM(CAST(VARIABLE_VALUE AS UNSIGNED)),0) FROM performance_schema.status_by_account WHERE USER='capapp' AND VARIABLE_NAME='Questions';SELECT 'transactions',COUNT(*),COALESCE(SUM(COUNT_STAR),0) FROM performance_schema.events_transactions_summary_by_account_by_event_name WHERE USER='capapp' AND EVENT_NAME='transaction';SELECT 'app_session',t.PROCESSLIST_ID,v.VARIABLE_NAME,v.VARIABLE_VALUE FROM performance_schema.threads t JOIN performance_schema.variables_by_thread v ON v.THREAD_ID=t.THREAD_ID WHERE t.PROCESSLIST_USER='capapp' AND v.VARIABLE_NAME IN ('transaction_isolation','time_zone') ORDER BY t.PROCESSLIST_ID,v.VARIABLE_NAME;SELECT 'app_transaction',t.PROCESSLIST_ID,e.EVENT_ID,e.STATE,e.ISOLATION_LEVEL,e.AUTOCOMMIT FROM performance_schema.threads t JOIN performance_schema.events_transactions_current e ON e.THREAD_ID=t.THREAD_ID WHERE t.PROCESSLIST_USER='capapp' ORDER BY t.PROCESSLIST_ID"
+      ]
+    },
+    "redis-audit": {
+      "image": "redis:7-alpine",
+      "pull_policy": "never",
+      "restart": "no",
+      "networks": [
+        "isolated"
+      ],
+      "environment": {
+        "TZ": "Asia/Shanghai"
+      },
+      "profiles": [
+        "audit"
+      ],
+      "entrypoint": [
+        "sh",
+        "-ec",
+        "printf 'stock\\t'; redis-cli -h redis --raw GET seckill:stock:1; printf 'aof\\t'; redis-cli -h redis --raw CONFIG GET appendonly | tail -n 1; printf 'maxmemory\\t'; redis-cli -h redis --raw CONFIG GET maxmemory | tail -n 1; printf 'policy\\t'; redis-cli -h redis --raw CONFIG GET maxmemory-policy | tail -n 1; printf 'refund\\t'; redis-cli -h redis --raw SCARD seckill:refund:1; printf 'users\\n'; redis-cli -h redis --raw SMEMBERS seckill:order:1"
+      ]
+    },
+    "db-stream": {
+      "image": "mysql:8.0",
+      "pull_policy": "never",
+      "restart": "no",
+      "networks": [
+        "isolated"
+      ],
+      "environment": {
+        "TZ": "Asia/Shanghai",
+        "MYSQL_PWD": "${CAP_AUDIT_PASSWORD:?synthetic only}"
+      },
+      "profiles": [
+        "audit"
+      ],
+      "entrypoint": [
+        "mysql",
+        "--host=mysql",
+        "--user=capaudit",
+        "--database=voucher_cap_openloop",
+        "--batch",
+        "--raw",
+        "--skip-column-names",
+        "--unbuffered"
+      ]
+    },
+    "mq-audit": {
+      "image": "python:3.12-slim",
+      "pull_policy": "never",
+      "restart": "no",
+      "networks": [
+        "isolated"
+      ],
+      "environment": {
+        "TZ": "Asia/Shanghai",
+        "CAP_MQ_PASSWORD": "${CAP_MQ_PASSWORD:?synthetic only}"
+      },
+      "profiles": [
+        "audit"
+      ],
+      "entrypoint": [
+        "python",
+        "/work/mq_audit.py"
+      ],
+      "volumes": [
+        "./mq_audit.py:/work/mq_audit.py:ro"
+      ]
+    },
+    "mq-stream": {
+      "image": "python:3.12-slim",
+      "pull_policy": "never",
+      "restart": "no",
+      "networks": [
+        "isolated"
+      ],
+      "environment": {
+        "TZ": "Asia/Shanghai",
+        "CAP_MQ_PASSWORD": "${CAP_MQ_PASSWORD:?synthetic only}"
+      },
+      "profiles": [
+        "audit"
+      ],
+      "entrypoint": [
+        "python",
+        "-u",
+        "/work/mq_audit.py",
+        "--stream"
+      ],
+      "volumes": [
+        "./mq_audit.py:/work/mq_audit.py:ro"
+      ]
+    }
+  },
+  "networks": {
+    "isolated": {
+      "internal": true
+    }
+  },
+  "volumes": {
+    "dbdata": {},
+    "redisdata": {},
+    "mqdata": {}
+  }
+}

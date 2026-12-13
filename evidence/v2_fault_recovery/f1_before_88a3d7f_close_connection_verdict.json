@@ -1,0 +1,50 @@
+{
+  "F1_live_close_connection": {
+    "conns_before_count": 4,
+    "channels_before": {
+      "pub_confirm_true": 32,
+      "pub_confirm_false": 0,
+      "consumer_channels": 6
+    },
+    "injection": {
+      "closed_connections_count": 4,
+      "t_injected": "4.0s"
+    },
+    "conns_after_count": 4,
+    "channels_after": {
+      "pub_confirm_true": 32,
+      "pub_confirm_false": 0,
+      "consumer_channels": 6
+    },
+    "mq_connections_opened_delta": 4,
+    "mq_channels_opened_delta": 32,
+    "client_planned": 24000,
+    "client_cats": {
+      "success": 24000
+    },
+    "post_recovery_sec7_to_12_accepted": 10000,
+    "post_recovery_sec7_to_12_expected": 10000,
+    "app_fault_rollback_log_hits": 14,
+    "all_six_queues_settled": true,
+    "audit": {
+      "db_orders": 23996,
+      "db_unique_users": 23996,
+      "dup_db_uv": 0,
+      "db_bucket_sum": 976004,
+      "per_bucket_conservation": true,
+      "bucket_mismatches": {},
+      "redis_stock": 976014,
+      "redis_users_count": 23986,
+      "redis_exact_match_db_users": false,
+      "redis_only_stranded_users": 0,
+      "db_only_oversell_users": 10,
+      "redis_stock_equals_db_sum": false,
+      "stock_gap_db_minus_redis": -10,
+      "confirmed_count": 24000,
+      "confirmed_in_db": 23996,
+      "confirmed_missing_in_db": 4,
+      "extra_in_db_not_confirmed": 0
+    },
+    "pass": false
+  }
+}
