@@ -141,11 +141,11 @@ class SeckillRecoveryAndReconciliationTest {
         // 等待 Broker Confirm 回调入队并主动 flush
         waitCondition(5, () -> {
             pendingOrderTracker.flushNow();
-            Long zc = redis.opsForZSet().zCard(PendingOrderTracker.pendingKey(VOUCHER));
-            return zc == null || zc == 0L;
+            Long hl = redis.opsForHash().size(PendingOrderTracker.pendingKey(VOUCHER));
+            return hl == null || hl == 0L;
         });
 
-        Assertions.assertEquals(0L, redis.opsForZSet().zCard(PendingOrderTracker.pendingKey(VOUCHER)),
+        Assertions.assertEquals(0L, redis.opsForHash().size(PendingOrderTracker.pendingKey(VOUCHER)),
                 "正常快路径 Confirm 后 seckill:pending 必须清空");
         Assertions.assertEquals(n, dbOrders());
         Assertions.assertEquals(INITIAL_STOCK - n, dbStock());
@@ -191,7 +191,7 @@ class SeckillRecoveryAndReconciliationTest {
         SeckillPendingRecoveryTask.RecoveryStats s2 = pendingRecoveryTask.recoverVoucherOnce(VOUCHER, System.currentTimeMillis() + 30_000L);
         Assertions.assertEquals(1, s2.alreadyCommittedCleared());
         Assertions.assertEquals(0, s2.republished());
-        Assertions.assertEquals(0L, redis.opsForZSet().zCard(PendingOrderTracker.pendingKey(VOUCHER)));
+        Assertions.assertEquals(0L, redis.opsForHash().size(PendingOrderTracker.pendingKey(VOUCHER)));
         Assertions.assertEquals(INITIAL_STOCK - 1, dbStock());
         Assertions.assertEquals(String.valueOf(INITIAL_STOCK - 1), redis.opsForValue().get("seckill:stock:" + VOUCHER));
 
@@ -227,7 +227,7 @@ class SeckillRecoveryAndReconciliationTest {
         waitCondition(10, () -> dbOrders() == 5);
         SeckillPendingRecoveryTask.RecoveryStats s2 = pendingRecoveryTask.recoverVoucherOnce(VOUCHER, System.currentTimeMillis() + 30_000L);
         Assertions.assertEquals(2, s2.alreadyCommittedCleared());
-        Assertions.assertEquals(0L, redis.opsForZSet().zCard(PendingOrderTracker.pendingKey(VOUCHER)));
+        Assertions.assertEquals(0L, redis.opsForHash().size(PendingOrderTracker.pendingKey(VOUCHER)));
 
         Assertions.assertEquals(5, dbOrders());
         Assertions.assertEquals(INITIAL_STOCK - 5, dbStock());
@@ -267,7 +267,7 @@ class SeckillRecoveryAndReconciliationTest {
         SeckillPendingRecoveryTask.RecoveryStats stats = pendingRecoveryTask.recoverVoucherOnce(VOUCHER, syntheticTs + 1_000L);
         Assertions.assertEquals(1, stats.compensated(), "Case A 应精确补偿 1 笔");
         Assertions.assertEquals(1, stats.alreadyCommittedCleared(), "Case B 同用户已成单应仅清 pending 不补偿");
-        Assertions.assertEquals(0L, redis.opsForZSet().zCard(pendingKey));
+        Assertions.assertEquals(0L, redis.opsForHash().size(pendingKey));
         Assertions.assertEquals(Boolean.FALSE, redis.opsForSet().isMember("seckill:order:" + VOUCHER, String.valueOf(uidA)));
         Assertions.assertEquals(Boolean.TRUE, redis.opsForSet().isMember("seckill:order:" + VOUCHER, String.valueOf(uidB)));
         Assertions.assertEquals(String.valueOf(INITIAL_STOCK - 1), redis.opsForValue().get("seckill:stock:" + VOUCHER));
@@ -280,7 +280,7 @@ class SeckillRecoveryAndReconciliationTest {
         String pendingKey = PendingOrderTracker.pendingKey(VOUCHER);
 
         // 先放 1 条 pending 验证护栏：对账必须跳过，绝不与在途请求竞争
-        redis.opsForZSet().add(pendingKey, "9805000099:88500099", System.currentTimeMillis());
+        redis.opsForHash().put(pendingKey, "9805000099:88500099", Long.toString(System.currentTimeMillis()));
         SeckillReconciliationTask.ReconciliationReport guarded = reconciliationTask.reconcileVoucher(VOUCHER, true);
         Assertions.assertFalse(guarded.executed());
         Assertions.assertTrue(guarded.skipReason().startsWith("pending_non_empty"));
@@ -322,13 +322,13 @@ class SeckillRecoveryAndReconciliationTest {
                         + "VALUES (?,?,?,?,3,DATE_SUB(NOW(), INTERVAL 120 SECOND),NOW())",
                 oid, uid, VOUCHER, 0);
         long syntheticTs = System.currentTimeMillis() + 60_000L;
-        redis.opsForZSet().add(pendingKey, PendingOrderTracker.member(oid, uid), (double) syntheticTs);
+        redis.opsForHash().put(pendingKey, PendingOrderTracker.member(oid, uid), Long.toString(syntheticTs));
 
         SeckillPendingRecoveryTask.RecoveryStats stats = pendingRecoveryTask.recoverVoucherOnce(VOUCHER, syntheticTs + 1_000L);
         Assertions.assertEquals(1, stats.alreadyCommittedCleared());
         Assertions.assertEquals(0, stats.republished());
         Assertions.assertEquals(0, stats.compensated());
-        Assertions.assertEquals(0L, redis.opsForZSet().zCard(pendingKey));
+        Assertions.assertEquals(0L, redis.opsForHash().size(pendingKey));
         Assertions.assertEquals(String.valueOf(INITIAL_STOCK), redis.opsForValue().get("seckill:stock:" + VOUCHER));
     }
 }

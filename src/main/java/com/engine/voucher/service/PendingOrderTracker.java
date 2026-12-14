@@ -33,9 +33,10 @@ public class PendingOrderTracker implements DisposableBean {
 
     public static final String PENDING_KEY_PREFIX = "seckill:pending:";
     public static final String PENDING_RETRY_PREFIX = "seckill:pending:retry:";
-    private static final int BATCH_SIZE = 500;
+    // 使用 O(1) Redis Hash + 小批 100 / 20ms 合并 HDEL，避免大批量 ZREM 造成单线程 Redis 毫秒级抖动
+    private static final int BATCH_SIZE = 100;
     private static final int MAX_REQUEUE_DEPTH = 50_000;
-    private static final long FLUSH_INTERVAL_MS = 50L;
+    private static final long FLUSH_INTERVAL_MS = 20L;
 
     private final StringRedisTemplate stringRedisTemplate;
     private final ConcurrentHashMap<Long, VoucherBuffer> buffers = new ConcurrentHashMap<>();
@@ -120,7 +121,7 @@ public class PendingOrderTracker implements DisposableBean {
                 return;
             }
             try {
-                stringRedisTemplate.opsForZSet().remove(key, batch.toArray());
+                stringRedisTemplate.opsForHash().delete(key, batch.toArray());
             } catch (Exception e) {
                 log.warn("[PENDING_FLUSH_WARN] 批量清理已确认 pending 凭据失败，交由恢复任务按 DB 状态幂等清理，voucherId={}, batchSize={}",
                         voucherId, batch.size(), e);

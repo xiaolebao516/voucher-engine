@@ -141,7 +141,7 @@ public class SeckillReconciliationTask {
 
         // 护栏 2：存在待恢复 pending 凭据时跳过，等待 SeckillPendingRecoveryTask 先行收敛
         String pendingKey = PendingOrderTracker.pendingKey(voucherId);
-        Long pendingCount = stringRedisTemplate.opsForZSet().zCard(pendingKey);
+        Long pendingCount = stringRedisTemplate.opsForHash().size(pendingKey);
         if (pendingCount != null && pendingCount > 0) {
             return ReconciliationReport.skipped(voucherId, "pending_non_empty:" + pendingCount);
         }
@@ -199,7 +199,7 @@ public class SeckillReconciliationTask {
         if (!bypassQuiescence && voucherMetrics.getLastActivityEpochMs() != watermarkBefore) {
             return ReconciliationReport.skipped(voucherId, "activity_changed_during_scan");
         }
-        Long pendingAfterScan = stringRedisTemplate.opsForZSet().zCard(pendingKey);
+        Long pendingAfterScan = stringRedisTemplate.opsForHash().size(pendingKey);
         if (pendingAfterScan != null && pendingAfterScan > 0) {
             return ReconciliationReport.skipped(voucherId, "pending_arrived_during_scan");
         }

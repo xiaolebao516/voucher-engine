@@ -15,6 +15,8 @@ import org.redisson.api.RedissonClient;
 import org.springframework.amqp.rabbit.connection.CorrelationData;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.core.Cursor;
+import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -126,29 +128,50 @@ public class SeckillPendingRecoveryTask {
         }
     }
 
-    /** 供定时任务与测试调用：按指定 cutoff 时间戳扫描并处理单券最多一个批次的待恢复凭据。 */
+    /** 供定时任务与测试调用：按指定 cutoff 时间戳扫描并处理单券最多一个批次的待恢复凭据（Redis Hash HSCAN，零跳表开销）。 */
     public RecoveryStats recoverVoucherOnce(long voucherId, long cutoffEpochMs) {
         String pendingKey = PendingOrderTracker.pendingKey(voucherId);
-        Set<String> rawMembers = stringRedisTemplate.opsForZSet()
-                .rangeByScore(pendingKey, Double.NEGATIVE_INFINITY, (double) cutoffEpochMs, 0, batchSize);
-        if (rawMembers == null || rawMembers.isEmpty()) {
+        Long totalLen = stringRedisTemplate.opsForHash().size(pendingKey);
+        if (totalLen == null || totalLen == 0L) {
             return new RecoveryStats(0, 0, 0, 0);
         }
 
-        List<ParsedPending> valid = new ArrayList<>(rawMembers.size());
+        List<ParsedPending> valid = new ArrayList<>();
         List<String> malformed = new ArrayList<>();
-        for (String m : rawMembers) {
-            ParsedPending parsed = parseMember(m);
-            if (parsed == null) {
-                malformed.add(m);
-            } else {
-                valid.add(parsed);
+        try (Cursor<Map.Entry<Object, Object>> cursor = stringRedisTemplate.opsForHash().scan(
+                pendingKey, ScanOptions.scanOptions().count(Math.max(batchSize, 200)).build())) {
+            while (cursor.hasNext() && (valid.size() + malformed.size()) < batchSize) {
+                Map.Entry<Object, Object> e = cursor.next();
+                String field = e.getKey() != null ? e.getKey().toString() : null;
+                String valStr = e.getValue() != null ? e.getValue().toString() : null;
+                long ts;
+                try {
+                    ts = Long.parseLong(valStr);
+                } catch (Exception ex) {
+                    if (field != null) {
+                        malformed.add(field);
+                    }
+                    continue;
+                }
+                if (ts > cutoffEpochMs) {
+                    continue;
+                }
+                ParsedPending parsed = parseMember(field);
+                if (parsed == null) {
+                    malformed.add(field);
+                } else {
+                    valid.add(parsed);
+                }
             }
+        }
+
+        if (valid.isEmpty() && malformed.isEmpty()) {
+            return new RecoveryStats(0, 0, 0, 0);
         }
 
         if (!malformed.isEmpty()) {
             log.warn("[PENDING_RECOVERY_MALFORMED] 清理非法 pending 凭据，voucherId={}, count={}", voucherId, malformed.size());
-            stringRedisTemplate.opsForZSet().remove(pendingKey, malformed.toArray());
+            stringRedisTemplate.opsForHash().delete(pendingKey, malformed.toArray());
         }
         if (valid.isEmpty()) {
             return new RecoveryStats(0, 0, 0, malformed.size());
@@ -170,7 +193,7 @@ public class SeckillPendingRecoveryTask {
         String retryKey = PendingOrderTracker.pendingRetryKey(voucherId);
         if (!committedMembers.isEmpty()) {
             Object[] arr = committedMembers.toArray();
-            stringRedisTemplate.opsForZSet().remove(pendingKey, arr);
+            stringRedisTemplate.opsForHash().delete(pendingKey, arr);
             stringRedisTemplate.opsForHash().delete(retryKey, arr);
             voucherMetrics.recordPendingAlreadyCommitted(committedMembers.size());
             log.info("[PENDING_RECOVERY_CLEARED] 查库确认已落库，批量清理 pending 凭据，voucherId={}, count={}",
@@ -195,8 +218,8 @@ public class SeckillPendingRecoveryTask {
                 boolean sent = republishOrder(voucherId, item);
                 stringRedisTemplate.opsForHash().increment(retryKey, item.member(), 1L);
                 stringRedisTemplate.expire(retryKey, RETRY_HASH_TTL_DAYS, TimeUnit.DAYS);
-                // 推迟 score 做退避，给消费者落库窗口，避免下一秒立即重复扫描
-                stringRedisTemplate.opsForZSet().add(pendingKey, item.member(), (double) (nowMs + retryBackoffMs));
+                // 推迟时间戳做退避，给消费者落库窗口，避免下一秒立即重复扫描
+                stringRedisTemplate.opsForHash().put(pendingKey, item.member(), Long.toString(nowMs + retryBackoffMs));
                 if (sent) {
                     republished++;
                 }
@@ -204,7 +227,7 @@ public class SeckillPendingRecoveryTask {
                 // 超过最大重试次数或券已下架：按 (user_id, voucher_id) 二次确认确实无单再原子补偿 Redis
                 int existingByUser = voucherOrderMapper.countByUserAndVoucher(item.userId(), voucherId);
                 if (existingByUser > 0) {
-                    stringRedisTemplate.opsForZSet().remove(pendingKey, item.member());
+                    stringRedisTemplate.opsForHash().delete(pendingKey, item.member());
                     stringRedisTemplate.opsForHash().delete(retryKey, item.member());
                     extraCommitted++;
                     voucherMetrics.recordPendingAlreadyCommitted(1);
