@@ -76,10 +76,13 @@ seckill:
     retry-backoff-ms: 3000
     fixed-delay-ms: 1000
   reconcile:
-    # 静默期最终对账闭环（严格要求 pending=0、MQ队列=0、无在途退款、超过静默期后才以 CAS 对齐）
+    # 静默期最终对账闭环（全 6 队列 ready+unacked=0、pending=0、无在途退款、乐观栅栏原子提交）
     enabled: true
     auto-repair: true
-    quiescence-ms: 5000
+    quiescence-ms: 6000
+    fence-ttl-ms: 30000
+    require-management-unacked-check: true
+    rabbitmq-management-port: 15672
     fixed-delay-ms: 30000
   rate-limit:
     # 压测开关：关闭后限流直接放行，用于「开启/关闭限流」两轮对照压测

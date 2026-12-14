@@ -9,6 +9,7 @@ import com.engine.voucher.constant.TraceConstant;
 import com.engine.voucher.entity.VoucherOrder;
 import com.engine.voucher.mapper.StockBucketMapper;
 import com.engine.voucher.mapper.VoucherOrderMapper;
+import com.engine.voucher.service.PendingOrderTracker;
 import com.engine.voucher.service.StockBucketService;
 import com.rabbitmq.client.Channel;
 import lombok.RequiredArgsConstructor;
@@ -115,6 +116,15 @@ public class OrderCreateConsumer {
         if (messages == null || messages.isEmpty()) {
             return;
         }
+        voucherMetrics.beginOrderConsumeBatch();
+        try {
+            handleOrderCreateBatchInternal(messages, channel);
+        } finally {
+            voucherMetrics.endOrderConsumeBatch();
+        }
+    }
+
+    private void handleOrderCreateBatchInternal(List<Message> messages, Channel channel) throws IOException {
         long lastDeliveryTag = messages.get(messages.size() - 1).getMessageProperties().getDeliveryTag();
 
         // 1. 解析批次、隔离毒消息，并在内存内做同 orderId 批内去重
@@ -452,7 +462,11 @@ public class OrderCreateConsumer {
         try {
             Long compResult = stringRedisTemplate.execute(
                     COMPENSATE_STOCK_SCRIPT,
-                    Arrays.asList(SECKILL_STOCK_PREFIX + dup.voucherId(), SECKILL_COMP_PREFIX + dup.orderId()),
+                    Arrays.asList(
+                            SECKILL_STOCK_PREFIX + dup.voucherId(),
+                            SECKILL_COMP_PREFIX + dup.orderId(),
+                            PendingOrderTracker.reconcileFenceKey(dup.voucherId())
+                    ),
                     "604800"
             );
             if (Long.valueOf(0L).equals(compResult)) {

@@ -92,7 +92,12 @@ public class RabbitConfirmConfig {
                 try {
                     stringRedisTemplate.execute(
                             SECKILL_ROLLBACK_SCRIPT,
-                            Arrays.asList("seckill:stock:" + voucherId, "seckill:order:" + voucherId, PendingOrderTracker.PENDING_KEY_PREFIX + voucherId),
+                            Arrays.asList(
+                                    "seckill:stock:" + voucherId,
+                                    "seckill:order:" + voucherId,
+                                    PendingOrderTracker.PENDING_KEY_PREFIX + voucherId,
+                                    PendingOrderTracker.RECONCILE_FENCE_PREFIX + voucherId
+                            ),
                             userId, pendingMember
                     );
                 } catch (Exception e) {

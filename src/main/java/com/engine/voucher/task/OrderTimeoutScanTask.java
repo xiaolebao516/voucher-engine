@@ -2,6 +2,7 @@ package com.engine.voucher.task;
 
 import cn.hutool.core.util.IdUtil;
 import cn.hutool.json.JSONUtil;
+import com.engine.voucher.config.VoucherMetrics;
 import com.engine.voucher.entity.LocalMessage;
 import com.engine.voucher.entity.VoucherOrder;
 import com.engine.voucher.mapper.LocalMessageMapper;
@@ -47,6 +48,7 @@ public class OrderTimeoutScanTask {
     private final VoucherOrderService voucherOrderService;
     private final TransactionTemplate transactionTemplate;
     private final RedissonClient redissonClient;
+    private final VoucherMetrics voucherMetrics;
 
     @Value("${seckill.timeout-scan.enabled:true}")
     private boolean enabled;
@@ -137,6 +139,7 @@ public class OrderTimeoutScanTask {
         });
 
         if (Boolean.TRUE.equals(batchCommitted)) {
+            voucherMetrics.recordActivity();
             log.info("超时扫表批量退库完成，count={}", expired.size());
             return expired.size();
         }

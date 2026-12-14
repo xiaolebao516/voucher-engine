@@ -124,10 +124,11 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         long nowMs = System.currentTimeMillis();
         String pendingKey = PendingOrderTracker.pendingKey(voucherId);
         String pendingMember = PendingOrderTracker.member(orderId, userId);
+        String fenceKey = PendingOrderTracker.reconcileFenceKey(voucherId);
 
-        // 执行 Lua 脚本（原子预扣库存 + 用户去重 + 写入持久化 pending 凭据）
+        // 执行 Lua 脚本（原子预扣库存 + 用户去重 + 写入持久化 pending 凭据 + 若存在对账栅栏则原子击碎）
         Long result = stringRedisTemplate.execute(SECKILL_SCRIPT,
-                Arrays.asList("seckill:stock:" + voucherId, "seckill:order:" + voucherId, pendingKey),
+                Arrays.asList("seckill:stock:" + voucherId, "seckill:order:" + voucherId, pendingKey, fenceKey),
                 userId.toString(), Long.toString(orderId), Long.toString(nowMs));
 
         // 根据 Lua 脚本的返回值判断结果
@@ -162,7 +163,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                 // 同步发送异常时消息尚未离开本机或写帧失败，立即原子回滚库存、用户集合与 pending 凭据
                 try {
                     stringRedisTemplate.execute(SECKILL_SCRIPT_ROLLBACK,
-                            Arrays.asList("seckill:stock:" + voucherId, "seckill:order:" + voucherId, pendingKey),
+                            Arrays.asList("seckill:stock:" + voucherId, "seckill:order:" + voucherId, pendingKey, fenceKey),
                             userId.toString(), pendingMember);
                 } catch (Exception redisEx) {
                     log.error("MQ投递失败后，Redis回滚也异常，交由 pending 恢复与最终对账闭环修复，orderId={}, userId={}, voucherId={}", orderId, userId, voucherId, redisEx);

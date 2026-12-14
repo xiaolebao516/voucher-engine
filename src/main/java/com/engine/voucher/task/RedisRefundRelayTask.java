@@ -3,8 +3,10 @@ package com.engine.voucher.task;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.engine.voucher.config.LuaScripts;
+import com.engine.voucher.config.VoucherMetrics;
 import com.engine.voucher.entity.LocalMessage;
 import com.engine.voucher.mapper.LocalMessageMapper;
+import com.engine.voucher.service.PendingOrderTracker;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.redisson.api.RLock;
@@ -40,6 +42,7 @@ public class RedisRefundRelayTask {
     private final LocalMessageMapper localMessageMapper;
     private final StringRedisTemplate redis;
     private final RedissonClient redissonClient;
+    private final VoucherMetrics voucherMetrics;
 
     @Value("${seckill.refund-relay.batch-size:500}")
     private int batchSize;
@@ -156,6 +159,7 @@ public class RedisRefundRelayTask {
 
         if (!succeededIds.isEmpty()) {
             localMessageMapper.batchMarkSent(succeededIds);
+            voucherMetrics.recordActivity();
         }
         return batch.size();
     }
@@ -167,10 +171,11 @@ public class RedisRefundRelayTask {
                 byte[] stockKey = ("seckill:stock:" + item.voucherId()).getBytes(StandardCharsets.UTF_8);
                 byte[] orderKey = ("seckill:order:" + item.voucherId()).getBytes(StandardCharsets.UTF_8);
                 byte[] refundKey = ("seckill:refund:" + item.voucherId()).getBytes(StandardCharsets.UTF_8);
+                byte[] fenceKey = PendingOrderTracker.reconcileFenceKey(item.voucherId()).getBytes(StandardCharsets.UTF_8);
                 byte[] userArg = item.userId().toString().getBytes(StandardCharsets.UTF_8);
                 byte[] orderArg = item.orderId().toString().getBytes(StandardCharsets.UTF_8);
-                connection.scriptingCommands().evalSha(sha1, ReturnType.INTEGER, 3,
-                        stockKey, orderKey, refundKey, userArg, orderArg);
+                connection.scriptingCommands().evalSha(sha1, ReturnType.INTEGER, 4,
+                        stockKey, orderKey, refundKey, fenceKey, userArg, orderArg);
             }
             return null;
         });
@@ -199,7 +204,8 @@ public class RedisRefundRelayTask {
                 Long result = redis.execute(REFUND_SCRIPT,
                         List.of("seckill:stock:" + item.voucherId(),
                                 "seckill:order:" + item.voucherId(),
-                                "seckill:refund:" + item.voucherId()),
+                                "seckill:refund:" + item.voucherId(),
+                                PendingOrderTracker.reconcileFenceKey(item.voucherId())),
                         item.userId().toString(), item.orderId().toString());
                 if (Long.valueOf(0L).equals(result) || Long.valueOf(1L).equals(result)) {
                     succeededIds.add(item.msg().getId());
@@ -223,6 +229,7 @@ public class RedisRefundRelayTask {
         }
         if (!succeededIds.isEmpty()) {
             localMessageMapper.batchMarkSent(succeededIds);
+            voucherMetrics.recordActivity();
         }
     }
 

@@ -257,8 +257,9 @@ public class VoucherServiceImpl extends ServiceImpl<VoucherMapper, Voucher> impl
             return;
         }
 
-        // 2. 立刻删库存 Key，第一时间截断直接调秒杀接口的请求
+        // 2. 立刻删库存 Key 与对账栅栏，第一时间截断直接调秒杀接口的请求与并发对账写入
         stringRedisTemplate.delete("seckill:stock:" + id);
+        stringRedisTemplate.delete(PendingOrderTracker.reconcileFenceKey(id));
 
         // 3. 尝试抢同一把重建锁，等正在跑的异步重建结束再删详情 Key（双保险）
         RLock lock = redissonClient.getLock("lock:voucher:" + id);

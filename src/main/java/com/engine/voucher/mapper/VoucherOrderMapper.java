@@ -71,9 +71,32 @@ public interface VoucherOrderMapper extends BaseMapper<VoucherOrder> {
             """)
     int batchTimeoutOrders(@Param("ids") List<Long> ids);
 
-    /** 最终对账用：查询该券所有有效占库存订单（待核销/锁定/已核销，不含已退还 status=3）的用户集合。 */
+    /** 最终对账用：查询该券所有有效占库存订单（待核销/锁定/已核销，不含已退还 status=3 及已补偿作废墓碑 status=4）的用户集合。 */
     @Select("SELECT user_id FROM tb_voucher_order WHERE voucher_id = #{voucherId} AND status IN (0, 1, 2)")
     List<Long> selectActiveUserIdsByVoucher(@Param("voucherId") Long voucherId);
+
+    /** 恢复任务区分「真实业务单(0/1/2/3)」与「中断的补偿作废墓碑(4)」用。 */
+    @Select("""
+            <script>
+            SELECT id, status FROM tb_voucher_order WHERE id IN
+            <foreach collection="ids" item="id" open="(" separator="," close=")">
+                #{id}
+            </foreach>
+            </script>
+            """)
+    List<VoucherOrder> selectIdAndStatusByIds(@Param("ids") List<Long> ids);
+
+    /**
+     * 补偿线性化围栏（status=4 已补偿作废墓碑，不扣 DB 库存）：
+     * 在执行 Redis 退库前先在 MySQL 原子抢占 PRIMARY(id) 与 uk_user_voucher(user_id, voucher_id)：
+     * - 返回 1：占位成功，任何迟到/滞留的同 orderId MQ 消息后续在 OrderCreateConsumer 中均会被主键拦截并幂等跳过，彻底杜绝补偿后又落库超卖；
+     * - 返回 0：并发消费者已先提交同 orderId 或同用户有效单（或上轮补偿中断已写下墓碑），必须由调用方复核状态，严禁盲目回滚！
+     */
+    @Insert("INSERT IGNORE INTO tb_voucher_order (id, user_id, voucher_id, stock_bucket_id, status, create_time, refund_time) " +
+            "VALUES (#{orderId}, #{userId}, #{voucherId}, NULL, 4, NOW(), NOW())")
+    int insertCancelledTombstone(@Param("orderId") Long orderId,
+                                 @Param("userId") Long userId,
+                                 @Param("voucherId") Long voucherId);
 
     /** 兜底补偿前按业务唯一键二次确认，防止同用户换单号已成单却被误补偿。 */
     @Select("SELECT COUNT(*) FROM tb_voucher_order WHERE user_id = #{userId} AND voucher_id = #{voucherId}")

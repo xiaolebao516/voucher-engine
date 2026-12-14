@@ -5,9 +5,11 @@ import com.engine.voucher.config.LuaScripts;
 import com.engine.voucher.config.RabbitMqConfig;
 import com.engine.voucher.config.VoucherMetrics;
 import com.engine.voucher.entity.Voucher;
+import com.engine.voucher.entity.VoucherOrder;
 import com.engine.voucher.mapper.VoucherMapper;
 import com.engine.voucher.mapper.VoucherOrderMapper;
 import com.engine.voucher.service.PendingOrderTracker;
+import com.engine.voucher.service.RabbitQueueInspector;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.redisson.api.RLock;
@@ -25,29 +27,34 @@ import org.springframework.stereotype.Component;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 /**
  * 初始下单链路持久化恢复任务（对应 seckill:pending:{voucherId}）：
- * 闭环解决两类异常窗口：
+ * 闭环解决两类异常窗口，并彻底消除「补偿竞态（补偿退库后迟到 MQ 消息又落库超卖）」：
  * 1. MQ 断连导致 Publisher Confirm 出现本地合成 NACK（状态不确定，Broker 可能已入队也可能未入队）；
  * 2. Redis Lua 预扣完成后、MQ 发送前应用进程被 SIGKILL 强杀崩溃。
  *
- * 恢复策略：
- * - 正常快路径在 Broker ACK 后 50ms 内由 PendingOrderTracker 批量 ZREM，本任务扫描空集合，零额外热路径开销；
- * - 超过 grace-ms 仍留在 seckill:pending:{v} 的凭据，批量查 MySQL tb_voucher_order.id：
- *   A) 已落库（无论待核销/已核销/已退还）-> 批量 ZREM + 清理重试计数，零重复投递；
- *   B) 未落库且未超最大重试次数（券仍在架）-> 以原 orderId 安全幂等重投 RabbitMQ，并推迟 score 做退避；
- *   C) 超过最大重试次数或券已下架且按 (user_id, voucher_id) 确认无单 -> 原子执行 seckill_rollback.lua 兜底补偿并告警。
+ * 恢复与防竞态状态机：
+ * - A) MySQL 已存在真实业务订单（status IN 0/1/2/3）-> 批量 HDEL + 清重试计数，零重复投递、绝不退库；
+ * - B) MySQL 已存在上轮中断写下的补偿墓碑（status == 4）-> 幂等补完 seckill_rollback.lua 并清 pending/retry；
+ * - C) MySQL 无单且未超最大重试次数（券仍在架）-> 携带原 orderId 安全幂等重投 RabbitMQ，并推迟时间戳退避；
+ * - D) 超过最大重试次数或券已下架，准备兜底补偿前强制经过两道线性化围栏：
+ *      1) 积压延迟护栏：通过 RabbitQueueInspector 检查下单/重试/死信队列的 ready + unacked 与本机在途消费批次，
+ *         只要仍有未消费/未确认消息在途（含 30s 重试队列），拒绝提前作废补偿，仅延后退避等待消费收敛；
+ *      2) MySQL 原子墓碑围栏：先执行 INSERT IGNORE INTO tb_voucher_order(..., status=4) 抢占 PRIMARY(id)+uk_user_voucher；
+ *         - 占位成功(1)：此后任何迟到/滞留/手工重放的同 orderId MQ 消息在 OrderCreateConsumer 中均会被主键拦截并幂等跳过，
+ *           0 DB 扣库、0 重复补 Redis，随后安全执行 seckill_rollback.lua；
+ *         - 占位失败(0)：并发消费者已抢先提交真实订单（或存在上轮 status=4 墓碑），按实查状态分流，绝不盲目回滚！
  */
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class SeckillPendingRecoveryTask {
+
+    public static final int STATUS_COMPENSATED_CANCELLED = 4;
 
     private static final String RECOVERY_LOCK_KEY = "lock:seckill:pending_recovery";
     private static final int MAX_ROUNDS_PER_VOUCHER = 10;
@@ -59,6 +66,7 @@ public class SeckillPendingRecoveryTask {
     private final VoucherOrderMapper voucherOrderMapper;
     private final StringRedisTemplate stringRedisTemplate;
     private final RabbitTemplate rabbitTemplate;
+    private final RabbitQueueInspector rabbitQueueInspector;
     private final RedissonClient redissonClient;
     private final VoucherMetrics voucherMetrics;
 
@@ -77,7 +85,16 @@ public class SeckillPendingRecoveryTask {
     @Value("${seckill.pending-recovery.retry-backoff-ms:3000}")
     private long retryBackoffMs;
 
-    public record RecoveryStats(int alreadyCommittedCleared, int republished, int compensated, int malformedCleared) {
+    @Value("${seckill.reconcile.require-management-unacked-check:true}")
+    private boolean requireManagementUnackedCheck;
+
+    public record RecoveryStats(
+            int alreadyCommittedCleared,
+            int republished,
+            int compensated,
+            int deferred,
+            int malformedCleared
+    ) {
         public int totalProcessed() {
             return alreadyCommittedCleared + republished + compensated + malformedCleared;
         }
@@ -133,7 +150,7 @@ public class SeckillPendingRecoveryTask {
         String pendingKey = PendingOrderTracker.pendingKey(voucherId);
         Long totalLen = stringRedisTemplate.opsForHash().size(pendingKey);
         if (totalLen == null || totalLen == 0L) {
-            return new RecoveryStats(0, 0, 0, 0);
+            return new RecoveryStats(0, 0, 0, 0, 0);
         }
 
         List<ParsedPending> valid = new ArrayList<>();
@@ -166,7 +183,7 @@ public class SeckillPendingRecoveryTask {
         }
 
         if (valid.isEmpty() && malformed.isEmpty()) {
-            return new RecoveryStats(0, 0, 0, 0);
+            return new RecoveryStats(0, 0, 0, 0, 0);
         }
 
         if (!malformed.isEmpty()) {
@@ -174,23 +191,36 @@ public class SeckillPendingRecoveryTask {
             stringRedisTemplate.opsForHash().delete(pendingKey, malformed.toArray());
         }
         if (valid.isEmpty()) {
-            return new RecoveryStats(0, 0, 0, malformed.size());
+            return new RecoveryStats(0, 0, 0, 0, malformed.size());
         }
 
         List<Long> orderIds = valid.stream().map(ParsedPending::orderId).toList();
-        Set<Long> existingIds = new HashSet<>(voucherOrderMapper.selectExistingIds(orderIds));
+        List<VoucherOrder> existingRows = voucherOrderMapper.selectIdAndStatusByIds(orderIds);
+        Map<Long, Integer> existingStatusById = new HashMap<>(existingRows.size() * 2);
+        for (VoucherOrder row : existingRows) {
+            if (row != null && row.getId() != null) {
+                existingStatusById.put(row.getId(), row.getStatus());
+            }
+        }
 
         List<String> committedMembers = new ArrayList<>();
+        List<ParsedPending> interruptedTombstones = new ArrayList<>();
         List<ParsedPending> missingInDb = new ArrayList<>();
         for (ParsedPending item : valid) {
-            if (existingIds.contains(item.orderId())) {
-                committedMembers.add(item.member());
+            if (existingStatusById.containsKey(item.orderId())) {
+                Integer st = existingStatusById.get(item.orderId());
+                if (Integer.valueOf(STATUS_COMPENSATED_CANCELLED).equals(st)) {
+                    interruptedTombstones.add(item);
+                } else {
+                    committedMembers.add(item.member());
+                }
             } else {
                 missingInDb.add(item);
             }
         }
 
         String retryKey = PendingOrderTracker.pendingRetryKey(voucherId);
+        String fenceKey = PendingOrderTracker.reconcileFenceKey(voucherId);
         if (!committedMembers.isEmpty()) {
             Object[] arr = committedMembers.toArray();
             stringRedisTemplate.opsForHash().delete(pendingKey, arr);
@@ -200,16 +230,27 @@ public class SeckillPendingRecoveryTask {
                     voucherId, committedMembers.size());
         }
 
+        int compensated = 0;
+        for (ParsedPending tomb : interruptedTombstones) {
+            Long rb = executeRollbackWithFence(voucherId, pendingKey, fenceKey, tomb);
+            stringRedisTemplate.opsForHash().delete(retryKey, tomb.member());
+            compensated++;
+            voucherMetrics.recordPendingCompensated(1);
+            log.warn("[PENDING_RECOVERY_RESUME_COMPENSATION] 续完上轮中断的补偿墓碑回滚，voucherId={}, orderId={}, userId={}, rollbackCode={}",
+                    voucherId, tomb.orderId(), tomb.userId(), rb);
+        }
+
         if (missingInDb.isEmpty()) {
-            return new RecoveryStats(committedMembers.size(), 0, 0, malformed.size());
+            return new RecoveryStats(committedMembers.size(), 0, compensated, 0, malformed.size());
         }
 
         Voucher voucher = voucherMapper.selectById(voucherId);
         boolean voucherOnline = voucher != null && Integer.valueOf(1).equals(voucher.getStatus());
         long nowMs = System.currentTimeMillis();
         int republished = 0;
-        int compensated = 0;
+        int deferred = 0;
         int extraCommitted = 0;
+        RabbitQueueInspector.QueueAuditSnapshot cachedMqSnap = null;
 
         for (ParsedPending item : missingInDb) {
             int currentRetries = readRetryCount(retryKey, item.member());
@@ -224,26 +265,56 @@ public class SeckillPendingRecoveryTask {
                     republished++;
                 }
             } else {
-                // 超过最大重试次数或券已下架：按 (user_id, voucher_id) 二次确认确实无单再原子补偿 Redis
-                int existingByUser = voucherOrderMapper.countByUserAndVoucher(item.userId(), voucherId);
-                if (existingByUser > 0) {
-                    stringRedisTemplate.opsForHash().delete(pendingKey, item.member());
-                    stringRedisTemplate.opsForHash().delete(retryKey, item.member());
-                    extraCommitted++;
-                    voucherMetrics.recordPendingAlreadyCommitted(1);
-                    log.info("[PENDING_RECOVERY_USER_COMMITTED] 同用户已存在有效订单，清理 pending 凭据不回滚库存，voucherId={}, orderId={}, userId={}",
-                            voucherId, item.orderId(), item.userId());
-                } else {
-                    Long rb = stringRedisTemplate.execute(
-                            SECKILL_ROLLBACK_SCRIPT,
-                            Arrays.asList("seckill:stock:" + voucherId, "seckill:order:" + voucherId, pendingKey),
-                            Long.toString(item.userId()), item.member()
-                    );
+                // 围栏 1（积压延迟护栏）：检查下单/重试/死信队列 ready + unacked 与本机在途批次，
+                // 只要 MQ 仍有在途消息或无法确认 unacked 为 0，拒绝提前作废补偿，避免误杀慢消费/30s 重试中的有效单
+                if (cachedMqSnap == null) {
+                    cachedMqSnap = rabbitQueueInspector.inspect();
+                }
+                int inFlightBatches = voucherMetrics.getInFlightOrderBatches();
+                boolean mqUnsafeForComp = !cachedMqSnap.amqpVerified()
+                        || (requireManagementUnackedCheck && !cachedMqSnap.managementVerified())
+                        || cachedMqSnap.orderPipelineTotal() > 0
+                        || inFlightBatches > 0;
+                if (mqUnsafeForComp) {
+                    stringRedisTemplate.opsForHash().put(pendingKey, item.member(), Long.toString(nowMs + retryBackoffMs));
+                    deferred++;
+                    log.warn("[PENDING_RECOVERY_DEFER_COMPENSATION] MQ 下单/重试队列仍有在途消息或无法确认 unacked=0，延后补偿等待消费收敛，"
+                                    + "voucherId={}, orderId={}, orderReady={}, orderUnacked={}, inFlightBatches={}, mgmtVerified={}, err={}",
+                            voucherId, item.orderId(), cachedMqSnap.orderPipelineReady(), cachedMqSnap.orderPipelineUnacked(),
+                            inFlightBatches, cachedMqSnap.managementVerified(), cachedMqSnap.errorReason());
+                    continue;
+                }
+
+                // 围栏 2（MySQL 原子墓碑线性化围栏）：退还 Redis 库存前先在 MySQL 原子占位 status=4
+                // InnoDB PRIMARY(id) + uk_user_voucher 锁严格串行化「恢复补偿」与「迟到 MQ 消费」
+                int tombInserted = voucherOrderMapper.insertCancelledTombstone(item.orderId(), item.userId(), voucherId);
+                if (tombInserted == 1) {
+                    Long rb = executeRollbackWithFence(voucherId, pendingKey, fenceKey, item);
                     stringRedisTemplate.opsForHash().delete(retryKey, item.member());
                     compensated++;
                     voucherMetrics.recordPendingCompensated(1);
-                    log.error("[ALERT][SECKILL_PENDING_COMPENSATED] 待恢复订单超过重试上限或券已下架，已原子补偿Redis并清理pending，voucherId={}, orderId={}, userId={}, voucherOnline={}, retries={}, rollbackCode={}",
+                    log.error("[ALERT][SECKILL_PENDING_COMPENSATED] 已写入 MySQL status=4 作废墓碑并原子补偿 Redis，后续迟到 MQ 消息将被主键幂等拦截，"
+                                    + "voucherId={}, orderId={}, userId={}, voucherOnline={}, retries={}, rollbackCode={}",
                             voucherId, item.orderId(), item.userId(), voucherOnline, currentRetries, rb);
+                } else {
+                    // 占位返回 0：复核是「并发真实成单」还是「上轮中断的 status=4 墓碑」
+                    VoucherOrder existing = voucherOrderMapper.selectById(item.orderId());
+                    if (existing != null && Integer.valueOf(STATUS_COMPENSATED_CANCELLED).equals(existing.getStatus())) {
+                        Long rb = executeRollbackWithFence(voucherId, pendingKey, fenceKey, item);
+                        stringRedisTemplate.opsForHash().delete(retryKey, item.member());
+                        compensated++;
+                        voucherMetrics.recordPendingCompensated(1);
+                        log.warn("[PENDING_RECOVERY_RESUME_COMPENSATION] 检测到已有 status=4 墓碑，幂等补完 Redis 回滚，voucherId={}, orderId={}, rollbackCode={}",
+                                voucherId, item.orderId(), rb);
+                    } else {
+                        stringRedisTemplate.opsForHash().delete(pendingKey, item.member());
+                        stringRedisTemplate.opsForHash().delete(retryKey, item.member());
+                        extraCommitted++;
+                        voucherMetrics.recordPendingAlreadyCommitted(1);
+                        log.info("[PENDING_RECOVERY_USER_COMMITTED] 墓碑占位被真实业务单拦截（并发已成单），直接清理 pending 不回滚库存，"
+                                        + "voucherId={}, orderId={}, userId={}",
+                                voucherId, item.orderId(), item.userId());
+                    }
                 }
             }
         }
@@ -251,7 +322,21 @@ public class SeckillPendingRecoveryTask {
         if (republished > 0) {
             voucherMetrics.recordPendingRepublished(republished);
         }
-        return new RecoveryStats(committedMembers.size() + extraCommitted, republished, compensated, malformed.size());
+        return new RecoveryStats(
+                committedMembers.size() + extraCommitted,
+                republished,
+                compensated,
+                deferred,
+                malformed.size()
+        );
+    }
+
+    private Long executeRollbackWithFence(long voucherId, String pendingKey, String fenceKey, ParsedPending item) {
+        return stringRedisTemplate.execute(
+                SECKILL_ROLLBACK_SCRIPT,
+                Arrays.asList("seckill:stock:" + voucherId, "seckill:order:" + voucherId, pendingKey, fenceKey),
+                Long.toString(item.userId()), item.member()
+        );
     }
 
     private boolean republishOrder(long voucherId, ParsedPending item) {

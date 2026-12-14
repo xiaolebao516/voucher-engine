@@ -1,5 +1,6 @@
 -- KEYS[1] = seckill:stock:<voucherId>, KEYS[2] = seckill:order:<voucherId>
 -- KEYS[3] = seckill:refund:<voucherId> (已补偿订单ID集合，不自动过期)
+-- KEYS[4] = (可选) seckill:reconcile:fence:<voucherId> (最终对账乐观栅栏)
 -- ARGV[1] = userId, ARGV[2] = orderId，均按字符串传递
 -- 0: 已补偿，1: 本次补偿成功，2: 库存缺失，3: 用户记录缺失，4: 库存格式非法
 -- 先验证类型、成员及库存，避免可预见的运行时错误留下部分写入。
@@ -29,4 +30,7 @@ if type(incremented) == 'table' and incremented.err then
     return redis.error_reply(incremented.err)
 end
 redis.call('SREM', KEYS[2], ARGV[1])
+if KEYS[4] ~= nil and redis.call('EXISTS', KEYS[4]) == 1 then
+    redis.call('DEL', KEYS[4])
+end
 return 1

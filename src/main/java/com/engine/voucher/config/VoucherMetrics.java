@@ -4,6 +4,8 @@ import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.stereotype.Component;
 
+import java.util.concurrent.atomic.AtomicInteger;
+
 /**
  * 单进程遥测计数器与活跃时间水印（用于对账任务静默期保护），不作为订单对账依据。
  * 固定指标名，不使用 userId、orderId 等高基数标签。
@@ -17,6 +19,7 @@ public class VoucherMetrics {
     private final Counter pendingCompensated;
     private final Counter reconcileRepaired;
     private volatile long lastActivityEpochMs = 0L;
+    private final AtomicInteger inFlightOrderBatches = new AtomicInteger(0);
 
     public VoucherMetrics(MeterRegistry registry) {
         accepted = Counter.builder("voucher.seckill.accepted")
@@ -81,6 +84,24 @@ public class VoucherMetrics {
         if (count > 0) {
             reconcileRepaired.increment(count);
         }
+    }
+
+    public void recordActivity() {
+        this.lastActivityEpochMs = System.currentTimeMillis();
+    }
+
+    public void beginOrderConsumeBatch() {
+        inFlightOrderBatches.incrementAndGet();
+        this.lastActivityEpochMs = System.currentTimeMillis();
+    }
+
+    public void endOrderConsumeBatch() {
+        this.lastActivityEpochMs = System.currentTimeMillis();
+        inFlightOrderBatches.decrementAndGet();
+    }
+
+    public int getInFlightOrderBatches() {
+        return Math.max(0, inFlightOrderBatches.get());
     }
 
     public long getLastActivityEpochMs() {
