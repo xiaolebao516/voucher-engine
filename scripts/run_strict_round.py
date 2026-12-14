@@ -586,9 +586,10 @@ def main():
             bucket_mismatches[b] = {"before": before_buckets[b], "delta_orders": delta_by_bucket[b], "expected": expected, "actual": actual}
     per_bucket_conserved = (len(bucket_mismatches) == 0)
 
-    # 3) Redis exact user set bidirectional match + stock exact match
+    # 3) Redis exact user set bidirectional match + stock exact match + pending ZSET drained
     red_stock_after = int(redis_cmd(proj, "GET", "seckill:stock:1").strip())
     red_refund_scard = int(redis_cmd(proj, "SCARD", "seckill:refund:1").strip())
+    red_pending_zcard = int(redis_cmd(proj, "HLEN", "seckill:pending:1").strip() or "0")
     red_users_raw = redis_cmd(proj, "SMEMBERS", "seckill:order:1", timeout=60)
     red_users = {int(x) for x in red_users_raw.splitlines() if x.strip().isdigit()}
     red_missing = len(all_db_users - red_users)
@@ -597,6 +598,7 @@ def main():
         red_missing == 0 and red_extra == 0
         and red_stock_after == sum(after_buckets.values())
         and red_refund_scard == 0
+        and red_pending_zcard == 0
     )
 
     # 4) All 6 queues settled
@@ -717,6 +719,7 @@ def main():
                 "dup_db_uv": dup_db_uv, "bucket_mismatches": bucket_mismatches,
                 "redis_missing": red_missing, "redis_extra": red_extra,
                 "redis_stock": red_stock_after, "db_bucket_sum": sum(after_buckets.values()),
+                "redis_pending_zcard": red_pending_zcard,
                 "recon_wall_sec": recon_sec,
             },
         },

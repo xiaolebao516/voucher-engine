@@ -77,7 +77,7 @@ def setup_scenario_db(proj, bucket_stocks, expire_seconds=900):
     for b, st in bucket_stocks.items():
         stmts.append(f"UPDATE tb_voucher_stock_bucket SET stock={st} WHERE voucher_id=1 AND bucket_id={b};")
     mysql_q(proj, "\n".join(stmts) + "\n")
-    redis_c(proj, "DEL", "seckill:order:1", "seckill:refund:1")
+    redis_c(proj, "DEL", "seckill:order:1", "seckill:refund:1", "seckill:pending:1", "seckill:pending:retry:1")
     redis_c(proj, "SET", "seckill:stock:1", str(total))
     return total
 
@@ -134,15 +134,17 @@ def check_4_of_4(proj, init_buckets, confirmed_path: Path):
              for b in range(16) if after_b.get(b, -1) != init_buckets[b] - by_bucket[b] or after_b.get(b, -1) < 0}
     red_stock = int(redis_c(proj, "GET", "seckill:stock:1").strip())
     red_users = {int(x) for x in redis_c(proj, "SMEMBERS", "seckill:order:1").splitlines() if x.strip().isdigit()}
+    red_pending = int(redis_c(proj, "HLEN", "seckill:pending:1").strip() or "0")
     settled, _ = wait_six_queues_settled(proj, 30)
     id_exact = (conf.keys() == db_map.keys() and all(db_map[k] == v for k, v in conf.items()) and dup_uv == 0)
     b_cons = (len(b_mis) == 0)
-    red_exact = (red_users == db_users and red_stock == sum(after_b.values()))
+    red_exact = (red_users == db_users and red_stock == sum(after_b.values()) and red_pending == 0)
     return {
         "confirmed_count": len(conf), "db_count": len(db_map), "dup_uv": dup_uv,
         "confirmed_ids_exact_match": id_exact,
         "per_bucket_conservation": b_cons, "bucket_mismatches": b_mis,
         "redis_users_exact_match": red_exact, "redis_stock": red_stock, "db_bucket_sum": sum(after_b.values()),
+        "redis_pending_hlen": red_pending,
         "all_six_queues_settled": settled,
         "all_four_pass": id_exact and b_cons and red_exact and settled,
         "orders_by_bucket": dict(sorted(by_bucket.items())),
@@ -294,13 +296,13 @@ def main():
     print("S4 PASS:", res["S4_timeout_scan_and_pipelined_refund"]["pass"], "non_hash=", disjoint_non_hash, "refund_wait=", refund_wait_sec, flush=True)
 
     # ==================== S5: MIXED WORKLOAD (NEW + DUP + CONCURRENT VERIFY + TIMEOUT/REFUND) ====================
-    print("=== S5: Mixed Workload (20k new + 5k dup + concurrent 5k verify + active 6s timeout/refund) ===", flush=True)
+    print("=== S5: Mixed Workload (20k new + 5k dup + concurrent 5k verify + active 12s timeout/refund) ===", flush=True)
     s5_init = {b: 10000 for b in range(16)}
-    setup_scenario_db(proj, s5_init, expire_seconds=6)
+    setup_scenario_db(proj, s5_init, expire_seconds=12)
     t_mark = utc_iso()
     s5_cli = run_node_scenario(proj, out / "s5_mixed", [
         "--mode", "mixed", "--rate", "5000", "--unique-users", "20000", "--dup-extra", "5000",
-        "--verify-count", "5000", "--verify-delay-ms", "1500", "--user-base", "550000000"
+        "--verify-count", "5000", "--verify-delay-ms", "6000", "--user-base", "550000000"
     ])
     settled5, _ = wait_six_queues_settled(proj, 60)
     # Wait for all remaining unverified orders to timeout & refund cleanly

@@ -1,0 +1,29 @@
+Maven Test Verification on branch perf/p0-mq-publisher-and-bucket-fix (commits 08a4508 & e57226b)
+Environment: maven:3.9.9-eclipse-temurin-17 (TZ=Asia/Shanghai, JAVA_TOOL_OPTIONS=-Duser.timezone=Asia/Shanghai)
+Connected to live isolated MySQL 8.0 (dual-1, REPEATABLE-READ) + Redis 7 (AOF) + RabbitMQ 3.13
+
+Test Classes Executed (16 classes, 59 tests total):
+- com.engine.voucher.BatchOrderAndTimeoutTest                     : 2/2 PASS
+- com.engine.voucher.HttpDuplicateOrderTest                       : 2/2 PASS
+- com.engine.voucher.MixedPathSeckillTest                         : 2/2 PASS
+- com.engine.voucher.RateLimiterTest                              : 11/11 PASS
+- com.engine.voucher.RedisRefundOutboxTest                        : 4/4 PASS
+- com.engine.voucher.SeckillByDbTest                              : 4/4 PASS
+- com.engine.voucher.SeckillConcurrencyTest                       : 2/2 PASS
+- com.engine.voucher.SeckillRecoveryAndReconciliationTest         : 6/6 PASS (NEW)
+  1) normalSeckillWritesPendingAndClearsAfterBrokerAck            : PASS (HSET in seckill.lua -> Confirm ACK -> batched HDEL -> HLEN=0)
+  2) ambiguousDisconnectOrderAlreadyInDbIsCleanedWithoutRollback  : PASS (ambiguous NACK where DB already committed -> pending cleared, no rollback)
+  3) preMqCrashPendingOrderIsRepublishedAndPersistedIdempotently  : PASS (Redis Lua committed + MQ never sent -> republish with original orderId -> DB persisted & HLEN=0)
+  4) exhaustedPendingOrderWithNoDbRowIsCompensatedAtomically      : PASS (offline voucher / retries exhausted & confirmed no DB row -> atomic seckill_rollback.lua)
+  5) reconciliationSkipsWhenActiveAndRepairsDriftWhenQuiescent    : PASS (5-layer quiescence guard skips active traffic; quiescent CAS repairs redisOnly/dbOnly + stock drift)
+  6) pendingRecoveryDoesNotDoubleDeductOnConcurrentReplay         : PASS (concurrent recovery + duplicate MQ replay remains idempotent on original orderId)
+- com.engine.voucher.StockBucketTest                              : 5/5 PASS
+- com.engine.voucher.StripedPublisherFaultRecoveryTest            : 4/4 PASS
+- com.engine.voucher.config.LuaScriptsTest                        : 2/2 PASS
+- com.engine.voucher.config.StripedPublisherConnectionFactoryTest : 3/3 PASS
+- com.engine.voucher.mq.OrderCreateConsumerFallbackBatchTest      : 2/2 PASS
+- com.engine.voucher.service.DuplicateOrderClassifierTest         : 4/4 PASS
+- com.engine.voucher.service.StockBucketServiceBatchTest          : 5/5 PASS
+- com.engine.voucher.util.MonotonicSnowflakeTest                  : 1/1 PASS
+
+Full Suite Results (Hash build e57226b): Tests run: 59, Failures: 0, Errors: 0, Skipped: 0 — BUILD SUCCESS

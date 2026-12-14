@@ -5,7 +5,7 @@ from pathlib import Path
 
 SCRATCH = Path(__file__).resolve().parent
 JAR = "target/voucher-engine-1.0.0.jar"
-SHA = "255e86435fb591ee4df3bff6e8b5a20025f67ce4"
+SHA = "e57226b7a2d510e48fabb863df631d3934281e47"
 RUNS_ROOT = Path("runs")
 
 

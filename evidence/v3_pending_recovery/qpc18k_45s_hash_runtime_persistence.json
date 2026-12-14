@@ -1,0 +1,303 @@
+{
+  "before": {
+    "wall_ms": 1797221569928,
+    "mysql": {
+      "variables": {
+        "innodb_flush_log_at_trx_commit": "1",
+        "sync_binlog": "1",
+        "log_bin": "1",
+        "binlog_format": "ROW",
+        "transaction_isolation": "REPEATABLE-READ",
+        "innodb_doublewrite": "ON"
+      },
+      "master_status": {
+        "file": "binlog.000002",
+        "position": 751192
+      },
+      "binlog_files_count": 2,
+      "binlog_total_bytes": 3760243,
+      "status": {
+        "Binlog_cache_disk_use": 0,
+        "Binlog_cache_use": 100,
+        "Com_commit": 100,
+        "Com_insert": 100,
+        "Com_update": 100,
+        "Innodb_data_fsyncs": 904,
+        "Innodb_os_log_fsyncs": 257,
+        "Innodb_row_lock_time": 0,
+        "Innodb_row_lock_waits": 0
+      }
+    },
+    "redis": {
+      "config": {
+        "appendonly": "yes",
+        "appendfsync": "everysec",
+        "maxmemory": "268435456",
+        "maxmemory-policy": "noeviction"
+      },
+      "persistence": {
+        "aof_enabled": 1,
+        "aof_rewrite_in_progress": 0,
+        "aof_last_bgrewrite_status": "ok",
+        "aof_last_write_status": "ok",
+        "aof_current_size": 5192787,
+        "aof_base_size": 0
+      }
+    },
+    "rabbitmq": {
+      "queues": {
+        "order.retry.5s.queue": {
+          "durable": true,
+          "messages": 0,
+          "ready": 0,
+          "unacked": 0,
+          "consumers": 0
+        },
+        "order.timeout.dlq": {
+          "durable": true,
+          "messages": 0,
+          "ready": 0,
+          "unacked": 0,
+          "consumers": 1
+        },
+        "order.delay.queue": {
+          "durable": true,
+          "messages": 0,
+          "ready": 0,
+          "unacked": 0,
+          "consumers": 0
+        },
+        "order.retry.30s.queue": {
+          "durable": true,
+          "messages": 0,
+          "ready": 0,
+          "unacked": 0,
+          "consumers": 0
+        },
+        "order.create.queue": {
+          "durable": true,
+          "messages": 0,
+          "ready": 0,
+          "unacked": 0,
+          "consumers": 4
+        },
+        "order.dlq.queue": {
+          "durable": true,
+          "messages": 0,
+          "ready": 0,
+          "unacked": 0,
+          "consumers": 1
+        }
+      },
+      "order_exchanges": {
+        "order.retry.exchange": {
+          "type": "direct",
+          "durable": true
+        },
+        "order.dlx.exchange": {
+          "type": "direct",
+          "durable": true
+        },
+        "order.direct.exchange": {
+          "type": "direct",
+          "durable": true
+        },
+        "order.delay.exchange": {
+          "type": "direct",
+          "durable": true
+        }
+      },
+      "channels_total": 39,
+      "channels_confirm_true": 39,
+      "channels_confirm_false": 0,
+      "publisher_channels_confirm_true": 33,
+      "publisher_channels_confirm_false": 0,
+      "consumer_channels_total": 6,
+      "connections_total": 5,
+      "voucher_pub_connections": 4,
+      "prom_metrics": {
+        "rabbitmq_channels_opened_total": 39,
+        "rabbitmq_channels_closed_total": 0,
+        "rabbitmq_connections_opened_total": 5,
+        "rabbitmq_channels": 39,
+        "rabbitmq_connections": 5,
+        "rabbitmq_channel_messages_published_total": 19999,
+        "rabbitmq_channel_messages_confirmed_total": 19999,
+        "rabbitmq_channel_messages_delivered_ack_total": 19999,
+        "rabbitmq_channel_messages_acked_total": 19999,
+        "rabbitmq_channel_messages_redelivered_total": 0,
+        "rabbitmq_channel_messages_unroutable_returned_total": 0,
+        "rabbitmq_queue_messages_ready": 0,
+        "rabbitmq_queue_messages_unacked": 0
+      }
+    }
+  },
+  "after": {
+    "wall_ms": 1797221636643,
+    "mysql": {
+      "variables": {
+        "innodb_flush_log_at_trx_commit": "1",
+        "sync_binlog": "1",
+        "log_bin": "1",
+        "binlog_format": "ROW",
+        "transaction_isolation": "REPEATABLE-READ",
+        "innodb_doublewrite": "ON"
+      },
+      "master_status": {
+        "file": "binlog.000002",
+        "position": 30880298
+      },
+      "binlog_files_count": 2,
+      "binlog_total_bytes": 33889349,
+      "status": {
+        "Binlog_cache_disk_use": 0,
+        "Binlog_cache_use": 3544,
+        "Com_commit": 3544,
+        "Com_insert": 3544,
+        "Com_update": 3544,
+        "Innodb_data_fsyncs": 16372,
+        "Innodb_os_log_fsyncs": 5422,
+        "Innodb_row_lock_time": 0,
+        "Innodb_row_lock_waits": 0
+      }
+    },
+    "redis": {
+      "config": {
+        "appendonly": "yes",
+        "appendfsync": "everysec",
+        "maxmemory": "268435456",
+        "maxmemory-policy": "noeviction"
+      },
+      "persistence": {
+        "aof_enabled": 1,
+        "aof_rewrite_in_progress": 0,
+        "aof_last_bgrewrite_status": "ok",
+        "aof_last_write_status": "ok",
+        "aof_current_size": 18597896,
+        "aof_base_size": 5535319
+      }
+    },
+    "rabbitmq": {
+      "queues": {
+        "order.retry.5s.queue": {
+          "durable": true,
+          "messages": 0,
+          "ready": 0,
+          "unacked": 0,
+          "consumers": 0
+        },
+        "order.timeout.dlq": {
+          "durable": true,
+          "messages": 0,
+          "ready": 0,
+          "unacked": 0,
+          "consumers": 1
+        },
+        "order.delay.queue": {
+          "durable": true,
+          "messages": 0,
+          "ready": 0,
+          "unacked": 0,
+          "consumers": 0
+        },
+        "order.retry.30s.queue": {
+          "durable": true,
+          "messages": 0,
+          "ready": 0,
+          "unacked": 0,
+          "consumers": 0
+        },
+        "order.create.queue": {
+          "durable": true,
+          "messages": 0,
+          "ready": 0,
+          "unacked": 0,
+          "consumers": 4
+        },
+        "order.dlq.queue": {
+          "durable": true,
+          "messages": 0,
+          "ready": 0,
+          "unacked": 0,
+          "consumers": 1
+        }
+      },
+      "order_exchanges": {
+        "order.retry.exchange": {
+          "type": "direct",
+          "durable": true
+        },
+        "order.dlx.exchange": {
+          "type": "direct",
+          "durable": true
+        },
+        "order.direct.exchange": {
+          "type": "direct",
+          "durable": true
+        },
+        "order.delay.exchange": {
+          "type": "direct",
+          "durable": true
+        }
+      },
+      "channels_total": 39,
+      "channels_confirm_true": 39,
+      "channels_confirm_false": 0,
+      "publisher_channels_confirm_true": 33,
+      "publisher_channels_confirm_false": 0,
+      "consumer_channels_total": 6,
+      "connections_total": 5,
+      "voucher_pub_connections": 4,
+      "prom_metrics": {
+        "rabbitmq_channels_opened_total": 39,
+        "rabbitmq_channels_closed_total": 0,
+        "rabbitmq_connections_opened_total": 5,
+        "rabbitmq_channels": 39,
+        "rabbitmq_connections": 5,
+        "rabbitmq_channel_messages_published_total": 829999,
+        "rabbitmq_channel_messages_confirmed_total": 829999,
+        "rabbitmq_channel_messages_delivered_ack_total": 829999,
+        "rabbitmq_channel_messages_acked_total": 829999,
+        "rabbitmq_channel_messages_redelivered_total": 0,
+        "rabbitmq_channel_messages_unroutable_returned_total": 0,
+        "rabbitmq_queue_messages_ready": 0,
+        "rabbitmq_queue_messages_unacked": 0
+      }
+    }
+  },
+  "deltas": {
+    "mysql_dual1_verified": true,
+    "mysql_binlog_before": {
+      "file": "binlog.000002",
+      "position": 751192
+    },
+    "mysql_binlog_after": {
+      "file": "binlog.000002",
+      "position": 30880298
+    },
+    "mysql_binlog_bytes_advanced": 30129106,
+    "mysql_innodb_os_log_fsyncs_delta": 5165,
+    "mysql_innodb_row_lock_waits_delta": 0,
+    "mysql_innodb_row_lock_time_delta_ms": 0,
+    "mysql_com_commit_delta": 3444,
+    "redis_aof_verified": true,
+    "redis_aof_size_before": 5192787,
+    "redis_aof_size_after": 18597896,
+    "redis_aof_size_delta_bytes": 13405109,
+    "mq_all_six_queues_durable": true,
+    "mq_all_order_exchanges_durable": true,
+    "mq_voucher_pub_connections": 4,
+    "mq_channels_confirm_true": 39,
+    "mq_channels_confirm_false": 0,
+    "mq_publisher_channels_confirm_true": 33,
+    "mq_publisher_channels_confirm_false": 0,
+    "mq_consumer_channels_total": 6,
+    "mq_published_delta": 810000,
+    "mq_confirmed_delta": 810000,
+    "mq_acked_delta": 810000,
+    "mq_redelivered_delta": 0,
+    "mq_unroutable_delta": 0,
+    "mq_channels_opened_delta": 0,
+    "mq_channels_closed_delta": 0
+  }
+}
