@@ -118,28 +118,31 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
             throw new RateLimitedException("接口繁忙，请稍后重试", "GLOBAL");
         }
 
-        // 继续执行库存预扣
-        // 执行 Lua 脚本
+        // 预先在纯 CPU 生成单调雪花订单号（~50ns，零 I/O），与库存预扣、用户集合在同一次 Lua（同条 Redis AOF）
+        // 原子写入 seckill:pending:{voucherId}，作为崩溃/断连不确定态的持久化恢复依据（零额外 RTT）。
+        long orderId = MonotonicSnowflake.nextId();
+        long nowMs = System.currentTimeMillis();
+        String pendingKey = PendingOrderTracker.pendingKey(voucherId);
+        String pendingMember = PendingOrderTracker.member(orderId, userId);
+
+        // 执行 Lua 脚本（原子预扣库存 + 用户去重 + 写入持久化 pending 凭据）
         Long result = stringRedisTemplate.execute(SECKILL_SCRIPT,
-                Arrays.asList("seckill:stock:" + voucherId, "seckill:order:" + voucherId),
-                userId.toString());
+                Arrays.asList("seckill:stock:" + voucherId, "seckill:order:" + voucherId, pendingKey),
+                userId.toString(), Long.toString(orderId), Long.toString(nowMs));
 
         // 根据 Lua 脚本的返回值判断结果
         if (Long.valueOf(1L).equals(result)) return "手慢了，优惠券已抢光";
         if (Long.valueOf(2L).equals(result)) return "每人限领一张，请勿重复抢购";
         if (Long.valueOf(0L).equals(result)) {
-            long orderId = -1L;
             try {
-                // 1. 单调时钟雪花算法生成全局唯一订单ID（免疫宿主机/WSL2/NTP 墙钟回拨）
-                orderId = MonotonicSnowflake.nextId();
-                // 2. 组装消息体（纳入 Redis 回滚保护，防止任何异常泄漏 Redis 库存）
+                // 1. 组装消息体（纳入 Redis 回滚保护，防止任何异常泄漏 Redis 库存与 pending 凭据）
                 Map<String, Object> msgMap = new HashMap<>(4);
                 msgMap.put("orderId", orderId);
                 msgMap.put("userId", userId);
                 msgMap.put("voucherId", voucherId);
                 String msgJson = JSONUtil.toJsonStr(msgMap);
 
-                // 3. 发送到 RabbitMQ 异步下单队列
+                // 2. 发送到 RabbitMQ 异步下单队列
                 String traceId = MDC.get(TraceConstant.TRACE_ID_KEY);
                 rabbitTemplate.convertAndSend(
                         RabbitMqConfig.ORDER_EXCHANGE,
@@ -155,19 +158,19 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                 );
             }
             catch (Exception mqRx) {
-                log.error("抢券消息投递mq失败，准备回滚Redis库存，orderId={}", orderId, mqRx);
-                // srem userid + incr voucher stock lua
+                log.error("抢券消息投递mq失败，准备回滚Redis库存与pending凭据，orderId={}", orderId, mqRx);
+                // 同步发送异常时消息尚未离开本机或写帧失败，立即原子回滚库存、用户集合与 pending 凭据
                 try {
                     stringRedisTemplate.execute(SECKILL_SCRIPT_ROLLBACK,
-                            Arrays.asList("seckill:stock:" + voucherId, "seckill:order:" + voucherId ),
-                            userId.toString());
+                            Arrays.asList("seckill:stock:" + voucherId, "seckill:order:" + voucherId, pendingKey),
+                            userId.toString(), pendingMember);
                 } catch (Exception redisEx) {
-                    log.error("MQ投递失败后，Redis回滚也异常，需要依赖定时对账修复，orderId={}, userId={}, voucherId={}", orderId, userId, voucherId, redisEx);
+                    log.error("MQ投递失败后，Redis回滚也异常，交由 pending 恢复与最终对账闭环修复，orderId={}, userId={}, voucherId={}", orderId, userId, voucherId, redisEx);
                 }
                 return "系统繁忙，抢券结果待确认，请稍后查询";
             }
 
-            voucherMetrics.recordAccepted();
+            voucherMetrics.recordAccepted(nowMs);
             return "抢券成功，订单号：" + orderId;
         }
         return "系统异常";

@@ -70,4 +70,12 @@ public interface VoucherOrderMapper extends BaseMapper<VoucherOrder> {
             </script>
             """)
     int batchTimeoutOrders(@Param("ids") List<Long> ids);
+
+    /** 最终对账用：查询该券所有有效占库存订单（待核销/锁定/已核销，不含已退还 status=3）的用户集合。 */
+    @Select("SELECT user_id FROM tb_voucher_order WHERE voucher_id = #{voucherId} AND status IN (0, 1, 2)")
+    List<Long> selectActiveUserIdsByVoucher(@Param("voucherId") Long voucherId);
+
+    /** 兜底补偿前按业务唯一键二次确认，防止同用户换单号已成单却被误补偿。 */
+    @Select("SELECT COUNT(*) FROM tb_voucher_order WHERE user_id = #{userId} AND voucher_id = #{voucherId}")
+    int countByUserAndVoucher(@Param("userId") Long userId, @Param("voucherId") Long voucherId);
 }

@@ -1,8 +1,15 @@
 -- KEYS[1]: 库存 key, 例如 seckill:stock:1
 -- KEYS[2]: 已购用户集合 key, 例如 seckill:order:1
+-- KEYS[3]: (可选) 待确认/待恢复有序集合 key, 例如 seckill:pending:1
 -- ARGV[1]: 用户 ID
+-- ARGV[2]: (可选) pending member，格式 "orderId:userId"
 
--- 如果用户不在集合里，直接退出，确认在集合里才继续，防止多扣库存导致少卖
+-- 无论用户是否仍在集合内，若传入 pendingKey+member 先原子移除 pending 凭据
+if (KEYS[3] ~= nil and ARGV[2] ~= nil) then
+    redis.call('zrem', KEYS[3], ARGV[2])
+end
+
+-- 如果用户不在集合里，直接退出，确认在集合里才继续，防止多扣/多补库存
 if (redis.call('sismember', KEYS[2], ARGV[1]) == 0) then
     return 0
 end

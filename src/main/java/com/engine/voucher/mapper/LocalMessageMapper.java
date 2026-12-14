@@ -106,4 +106,8 @@ public interface LocalMessageMapper extends BaseMapper<LocalMessage> {
     """)
     List<LocalMessage> selectAbandonedSince(@Param("since") LocalDateTime since,
                                             @Param("limit") int limit);
+
+    /** 最终对账静默期护栏：确认无在途 REDIS_REFUND 补偿任务尚未同步到 Redis。 */
+    @Select("SELECT COUNT(*) FROM tb_local_message WHERE biz_type = 'REDIS_REFUND' AND status = 0")
+    int countPendingRedisRefunds();
 }

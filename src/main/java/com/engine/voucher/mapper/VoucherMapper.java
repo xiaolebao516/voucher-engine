@@ -28,4 +28,10 @@ public interface VoucherMapper extends BaseMapper<Voucher> {
 
     @Update("UPDATE tb_voucher SET stock = stock + #{delta} WHERE id = #{id}")
     int refundStockByDelta(@Param("id") Long id, @Param("delta") int delta);
+
+    @Select("SELECT id FROM tb_voucher")
+    java.util.List<Long> selectAllIds();
+
+    @Select("SELECT id, stock, stock_bucket_count, status FROM tb_voucher WHERE status = 1")
+    java.util.List<Voucher> selectOnlineVouchers();
 }
