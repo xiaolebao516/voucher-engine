@@ -1,0 +1,140 @@
+{
+  "F1_live_close_connection_auto_recovery": {
+    "injection": {
+      "closed_connections_count": 4,
+      "t_injected": "4.0s"
+    },
+    "conns_after_count": 4,
+    "channels_after": {
+      "pub_confirm_true": 32,
+      "pub_confirm_false": 0,
+      "consumer_channels": 6
+    },
+    "mq_connections_opened_delta": 4,
+    "mq_channels_opened_delta": 32,
+    "recovery_converged_sec": 5.45,
+    "pending_after": 0,
+    "app_ambiguous_log_hits": 21,
+    "app_republish_log_hits": 7,
+    "app_cleared_log_hits": 4,
+    "recovery_metrics_delta": {
+      "voucher_pending_republished_total": 7,
+      "voucher_pending_already_committed_total": 21,
+      "voucher_reconcile_repaired_total": 0,
+      "voucher_pending_compensated_total": 0
+    },
+    "post_recovery_sec7_to_12_accepted": 9997,
+    "reconcile_endpoint_report": {
+      "voucherId": 1,
+      "executed": true,
+      "skipReason": null,
+      "dbStock": 976000,
+      "redisStockBefore": 976000,
+      "redisStockAfter": 976000,
+      "dbActiveUsers": 24000,
+      "redisUsersBefore": 24000,
+      "redisOnlyFound": 0,
+      "dbOnlyFound": 0,
+      "repairedRedisOnly": 0,
+      "repairedDbOnly": 0,
+      "stockCasAligned": false,
+      "consistentAfter": true
+    },
+    "all_six_queues_settled": true,
+    "audit": {
+      "db_orders": 24000,
+      "db_unique_users": 24000,
+      "dup_db_uv": 0,
+      "db_bucket_sum": 976000,
+      "per_bucket_conservation": true,
+      "bucket_mismatches": {},
+      "redis_stock": 976000,
+      "redis_users_count": 24000,
+      "pending_zcard": 0,
+      "redis_exact_match_db_users": true,
+      "redis_only_stranded_users": 0,
+      "db_only_oversell_users": 0,
+      "redis_stock_equals_db_sum": true,
+      "stock_gap_db_minus_redis": 0,
+      "confirmed_count": 24000,
+      "confirmed_in_db": 24000,
+      "confirmed_missing_in_db": 0,
+      "extra_in_db_not_confirmed": 0
+    },
+    "pass": true
+  },
+  "F2_live_sigkill_auto_recovery": {
+    "injection": {
+      "killed_at": "4.0s",
+      "queues_while_app_dead": {
+        "messages": 428,
+        "ready": 428,
+        "unacked": 0,
+        "consumers": 0
+      },
+      "pending_zcard_while_app_dead": 98
+    },
+    "restart_healthy_sec": 6.89,
+    "recovery_converged_sec": 9.2,
+    "pending_after": 0,
+    "mq_redelivered_delta": 428,
+    "recovery_metrics_after_restart": {
+      "voucher_pending_compensated_total": 0,
+      "voucher_pending_already_committed_total": 98,
+      "voucher_reconcile_repaired_total": 0,
+      "voucher_pending_republished_total": 1
+    },
+    "client_cats": {
+      "success": 15107,
+      "err_ECONNRESET": 52,
+      "err_ECONNREFUSED": 80,
+      "dropped": 24241,
+      "err_EAI_AGAIN": 16,
+      "err_timeout": 504
+    },
+    "reconcile_endpoint_report": {
+      "voucherId": 1,
+      "executed": true,
+      "skipReason": null,
+      "dbStock": 984892,
+      "redisStockBefore": 984892,
+      "redisStockAfter": 984892,
+      "dbActiveUsers": 15108,
+      "redisUsersBefore": 15108,
+      "redisOnlyFound": 0,
+      "dbOnlyFound": 0,
+      "repairedRedisOnly": 0,
+      "repairedDbOnly": 0,
+      "stockCasAligned": false,
+      "consistentAfter": true
+    },
+    "all_six_queues_settled": true,
+    "audit": {
+      "db_orders": 15108,
+      "db_unique_users": 15108,
+      "dup_db_uv": 0,
+      "db_bucket_sum": 984892,
+      "per_bucket_conservation": true,
+      "bucket_mismatches": {},
+      "redis_stock": 984892,
+      "redis_users_count": 15108,
+      "pending_zcard": 0,
+      "redis_exact_match_db_users": true,
+      "redis_only_stranded_users": 0,
+      "db_only_oversell_users": 0,
+      "redis_stock_equals_db_sum": true,
+      "stock_gap_db_minus_redis": 0,
+      "confirmed_count": 15107,
+      "confirmed_in_db": 15107,
+      "confirmed_missing_in_db": 0,
+      "extra_in_db_not_confirmed": 1
+    },
+    "post_restart_smoke": {
+      "accepted": 500,
+      "db_delta": 500,
+      "settled": true,
+      "pending": 0
+    },
+    "pass": true
+  }
+}

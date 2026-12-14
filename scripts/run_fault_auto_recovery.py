@@ -67,9 +67,17 @@ def app_recovery_metrics(proj):
     return out
 
 
-def call_reconcile_endpoint(proj):
-    raw = docker_exec(f"{proj}-app-1", ["curl", "-sf", "-X", "POST", "http://127.0.0.1:8081/api/voucher/1/reconcile?bypassQuiescence=true"])
-    return json.loads(raw)
+def call_reconcile_endpoint(proj, wait_mgmt_s=10):
+    t0 = time.monotonic()
+    last = None
+    while True:
+        raw = docker_exec(f"{proj}-app-1", ["curl", "-sf", "-X", "POST", "http://127.0.0.1:8081/api/voucher/1/reconcile?bypassQuiescence=true"])
+        last = json.loads(raw)
+        if last.get("executed") or time.monotonic() - t0 >= wait_mgmt_s:
+            return last
+        if not str(last.get("skipReason", "")).startswith("mq_backlog_non_empty"):
+            return last
+        time.sleep(1.0)
 
 
 def mq_queues(proj):

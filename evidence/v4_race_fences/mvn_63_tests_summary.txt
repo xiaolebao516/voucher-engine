@@ -1,0 +1,19 @@
+Maven Test Verification on branch perf/p0-mq-publisher-and-bucket-fix (commit a5755ed)
+Environment: maven:3.9.9-eclipse-temurin-17 (TZ=Asia/Shanghai, JAVA_TOOL_OPTIONS=-Duser.timezone=Asia/Shanghai)
+Connected to live isolated MySQL 8.0 (dual-1, REPEATABLE-READ) + Redis 7 (AOF) + RabbitMQ 3.13 (management API 15672)
+
+Test Classes Executed (16 classes, 63 tests total):
+- com.engine.voucher.SeckillRecoveryAndReconciliationTest         : 10/10 PASS (+4 NEW adversarial concurrency tests)
+  1) normalFastPathCreatesAndClearsPendingAtomically                              : PASS
+  2) crashBetweenRedisLuaAndMqSendAutoRecoversOrder                               : PASS
+  3) ambiguousDisconnectMixedCommittedAndLostOrdersAutoConverge                   : PASS
+  4) unrecoverablePendingAfterMaxRetriesSafelyCompensatesRedis (with status=4)    : PASS
+  5) finalReconciliationRepairsRedisOnlyDbOnlyAndStockDriftWithQuiescenceGuard    : PASS
+  6) timedOutRefundedOrderInPendingIsClearedWithoutRepublishOrDoubleRefund        : PASS
+  7) lateZombieMqMessageAfterCompensationIsFencedByStatus4Tombstone               : PASS (NEW: zombie MQ msg after compensation -> 0 DB deduct, 0 active order, 0 Redis double-refund)
+  8) exhaustedRetriesDeferCompensationWhileOrderRetryQueueHasInFlightMessage      : PASS (NEW: retries=5 with order.retry.30s msg -> deferred=1, compensated=0)
+  9) reconciliationSkipsWhenAnyOfSixQueuesHasUnackedMessageEvenWithZeroReady      : PASS (NEW: order.delay.queue ready=0, unacked=1 -> skipped with unacked reason; converges after ACK)
+  10) reconciliationAbortsAtomicallyWithZeroWritesOnConcurrentTrafficAndAba       : PASS (NEW: concurrent seckill + ABA restore mid-scan -> fence shattered, -1 abort, 0 writes)
+- All other 15 test classes (53 tests)                                            : 53/53 PASS
+
+Full Suite Results (commit a5755ed): Tests run: 63, Failures: 0, Errors: 0, Skipped: 0 — BUILD SUCCESS
