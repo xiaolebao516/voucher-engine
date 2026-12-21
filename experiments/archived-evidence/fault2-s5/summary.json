@@ -1,0 +1,90 @@
+{
+  "scenario": "s5-restart",
+  "verdict": "INVALID",
+  "recovery_evidence_ok": false,
+  "evidence_scope": "normal_restart_backlog_recovery",
+  "redelivery_proven": false,
+  "orders_before_restart": 87129,
+  "confirmed_order_integrity": true,
+  "stock_full_parity": true,
+  "window_hit": {
+    "orders_now": 50948,
+    "queue_snap": {
+      "error": null,
+      "fields_complete": true,
+      "ready": 0,
+      "unacked": 967,
+      "consumers": 4,
+      "messages": 967,
+      "durable": true,
+      "stats_present": true,
+      "publish": 43021,
+      "deliver_get": 42751,
+      "ack": 42106,
+      "redeliver": 0,
+      "redeliver_field_present": true
+    },
+    "ts": "2026-12-12T07:40:26.638819+00:00"
+  },
+  "post_stop_queue_snap": "<omitted>",
+  "post_stop_pending": "<omitted>",
+  "app_before": {
+    "version": "p0",
+    "container_id": "98fff48a76b4eceb40fb907f91fd6bd6b497fa50ea97cf430067b0cde254848f",
+    "image": {
+      "expected": "eclipse-temurin:17-jre",
+      "expected_image_id": null,
+      "config_image": "eclipse-temurin:17-jre",
+      "image_id": "sha256:d5ba8a33c5ed157816c148ec3010926438430d197cd435324c9ef17fd86df75f",
+      "repo_tags": [
+        "eclipse-temurin:17-jre"
+      ],
+      "repo_digests": [
+        "eclipse-temurin@sha256:d5ba8a33c5ed157816c148ec3010926438430d197cd435324c9ef17fd86df75f"
+      ]
+    },
+    "network_and_mounts": {
+      "networks": [
+        "ve-p0vfault2-net"
+      ],
+      "network_id": "7c8c5ceb169f6c8f38bbbef7d0177bb9ad0dadb522a02852abea16a60df1d7e8",
+      "ip_address": "172.31.0.6",
+      "volumes": [],
+      "mounts": {
+        "count": 1
+      }
+    },
+    "jar_host_sha256": "6b4eb9230afb5c48919dd4128377391ff4b8c540e3cb890f07f0c74289515cb8",
+    "jar_container_sha256": "6b4eb9230afb5c48919dd4128377391ff4b8c540e3cb890f07f0c74289515cb8",
+    "host_pid": 5390,
+    "consumers": 4,
+    "expected_consumers": 4,
+    "cmd_redacted": "<omitted>",
+    "top": "<omitted>"
+  },
+  "app_after": {
+    "container_id": "98fff48a76b4eceb40fb907f91fd6bd6b497fa50ea97cf430067b0cde254848f",
+    "same_app_restarted": true
+  },
+  "redeliver_delta": 0,
+  "db_orders": 87129,
+  "ok_ledger_count": 87129,
+  "uncertain_user_count": 0,
+  "missing_confirmed_count": 0,
+  "unexplained_extra_order_count": 0,
+  "unexplained_extra_order_ids": [],
+  "dup_pairs": 0,
+  "neg_buckets": 0,
+  "db_stock": 912871,
+  "redis_stock": 912871,
+  "redis_db_gap": 0,
+  "redis_only_user_count": 0,
+  "unexplained_redis_only_count": 0,
+  "db_only_user_count": 0,
+  "dlq_count": 0,
+  "load_rc": 0,
+  "fault_hash": {
+    "fault_harness_sha256": "5032c1fdad5aac82dbee18685ff998b7eb78f2b6935a9fc5f7922480d5b02ecf",
+    "expected_fault_harness_sha256": "5032c1fdad5aac82dbee18685ff998b7eb78f2b6935a9fc5f7922480d5b02ecf"
+  }
+}

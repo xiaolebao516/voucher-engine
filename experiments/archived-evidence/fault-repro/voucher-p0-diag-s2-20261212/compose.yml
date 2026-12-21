@@ -1,0 +1,110 @@
+name: ve-p0v-diag-20261212
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: ve-p0vdiag-mysql
+    labels:
+      p0v.run: ve-p0v-diag-20261212
+    ports:
+      - "127.0.0.1:13337:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: e3e253b729cdeea08096505c2aff285c
+      MYSQL_DATABASE: voucher_p0vdiag
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --innodb-buffer-pool-size=256M
+      - --innodb-flush-log-at-trx-commit=1
+      - --sync-binlog=1
+    volumes:
+      - ve-p0vdiag-mysql-data:/var/lib/mysql
+      - ./init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    networks: [diag]
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+  redis:
+    image: redis:7-alpine
+    container_name: ve-p0vdiag-redis
+    labels:
+      p0v.run: ve-p0v-diag-20261212
+    ports:
+      - "127.0.0.1:16399:6379"
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy noeviction
+    volumes:
+      - ve-p0vdiag-redis-data:/data
+    networks: [diag]
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: ve-p0vdiag-mq
+    labels:
+      p0v.run: ve-p0v-diag-20261212
+    ports:
+      - "127.0.0.1:15693:5672"
+      - "127.0.0.1:25693:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: p0vdiag
+      RABBITMQ_DEFAULT_PASS: a2367d02d91141981cf4af5aa49b878c
+      RABBITMQ_DEFAULT_VHOST: p0vdiag
+    volumes:
+      - ve-p0vdiag-mq-data:/var/lib/rabbitmq
+      - ./rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+    networks: [diag]
+  app:
+    image: eclipse-temurin:17-jre
+    container_name: ve-p0vdiag-app
+    labels:
+      p0v.run: ve-p0v-diag-20261212
+    depends_on:
+      mysql:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:18101:8081"
+    environment:
+      TZ: Asia/Shanghai
+      JAVA_TOOL_OPTIONS: -Duser.timezone=Asia/Shanghai
+    volumes:
+      - ./jars/diag-39a2056.jar:/app/app.jar:ro
+    networks: [diag]
+    command:
+      - java
+      - -jar
+      - /app/app.jar
+      - --server.port=8081
+      - --spring.datasource.url=jdbc:mysql://ve-p0vdiag-mysql:3306/voucher_p0vdiag?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&rewriteBatchedStatements=true
+      - --spring.datasource.username=root
+      - --spring.datasource.password=e3e253b729cdeea08096505c2aff285c
+      - --spring.datasource.hikari.maximum-pool-size=10
+      - --spring.data.redis.host=ve-p0vdiag-redis
+      - --spring.data.redis.port=6379
+      - --spring.rabbitmq.host=ve-p0vdiag-mq
+      - --spring.rabbitmq.port=5672
+      - --spring.rabbitmq.username=p0vdiag
+      - --spring.rabbitmq.password=a2367d02d91141981cf4af5aa49b878c
+      - --spring.rabbitmq.virtual-host=p0vdiag
+      - --seckill.rate-limit.enabled=false
+      - --seckill.order-consumer.concurrency=4
+      - --seckill.order-consumer.batch-size=250
+      - --seckill.order-consumer.prefetch=500
+      - --seckill.order-consumer.receive-timeout-ms=10
+  probe:
+    image: python:3.12-slim
+    container_name: ve-p0vdiag-probe
+    labels:
+      p0v.run: ve-p0v-diag-20261212
+    volumes:
+      - .:/work
+    networks: [diag]
+    command: ["sleep", "infinity"]
+networks:
+  diag:
+    name: ve-p0vdiag-net
+volumes:
+  ve-p0vdiag-mysql-data:
+    name: ve-p0v-diag-20261212-mysql
+  ve-p0vdiag-redis-data:
+    name: ve-p0v-diag-20261212-redis
+  ve-p0vdiag-mq-data:
+    name: ve-p0v-diag-20261212-mq

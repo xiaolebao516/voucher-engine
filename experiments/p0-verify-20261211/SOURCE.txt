@@ -1,0 +1,1 @@
+Copied from D:\wyl\voucher-engine-p0-verify\runs\p0-verify-20261211 on 2026-12-21. Large raw runs/m2/jars omitted; reproducible bench scripts already exist in sibling bench/.

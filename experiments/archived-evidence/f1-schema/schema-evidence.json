@@ -1,0 +1,48 @@
+{
+  "mysql_version": "8.0.46",
+  "image_id": "sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b",
+  "image_match": true,
+  "published_ports": {},
+  "port_bindings": {},
+  "network_internal": true,
+  "network_name": "ve-f1normal-schema-net",
+  "old_claim_column_count": 0,
+  "new_init_claim_column": "bigint\tYES\tNULL",
+  "upgrade_claim_column": "bigint\tYES\tNULL",
+  "historical_rows_before": [
+    "910001\t810001\t1\t0\t0",
+    "910002\t810002\t1\t3\t0",
+    "910003\t810003\t1\t15\t0"
+  ],
+  "historical_rows_after": [
+    [
+      "910001",
+      "810001",
+      "1",
+      "0",
+      "0"
+    ],
+    [
+      "910002",
+      "810002",
+      "1",
+      "3",
+      "0"
+    ],
+    [
+      "910003",
+      "810003",
+      "1",
+      "15",
+      "0"
+    ]
+  ],
+  "historical_claim_tokens": [
+    "NULL",
+    "NULL",
+    "NULL"
+  ],
+  "indexes_unchanged": true,
+  "fast_path_insert_claim_token": "NULL",
+  "migration_returncode": 0
+}

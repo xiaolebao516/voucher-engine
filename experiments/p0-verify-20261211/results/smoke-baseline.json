@@ -1,0 +1,104 @@
+{
+  "version": "baseline",
+  "scenario": "unique",
+  "concurrency": 16,
+  "seconds": 8,
+  "stock": 200000,
+  "inject_sec": 8.71,
+  "drain_sec": 180.72,
+  "drain_capped": true,
+  "http_cats": {
+    "success": 39691,
+    "error": 388
+  },
+  "entry_success_qps": 4556.27,
+  "orders_at_inject_end": 1507,
+  "orders_persisted": 39691,
+  "persisted_tps": 209.52,
+  "drain_only_tps": 211.29,
+  "ttfb_p50_ms": 2.5,
+  "ttfb_p99_ms": 10.1,
+  "client_delay_p50_ms": null,
+  "client_delay_p99_ms": null,
+  "client_procs": 1,
+  "mq_ready_max": 35905,
+  "mq_unacked_max": 2000,
+  "tx_commit_delta": 38596,
+  "probe_statements": 83,
+  "tx_per_order": 0.9703,
+  "row_lock_waits": 6803,
+  "row_lock_time_ms": 111623,
+  "deadlocks_delta": 0,
+  "io_write_mb": 1041.72,
+  "io_write_ops": 90505,
+  "mysql_cpu_ms": 77788.7,
+  "docker_stats": [
+    "ve-p0v-mysql\t38.15%\t592.5MiB / 29.37GiB",
+    "ve-p0v-redis\t0.27%\t10.63MiB / 29.37GiB",
+    "ve-p0v-mq\t14.29%\t274.3MiB / 29.37GiB",
+    "ve-p0v-app\t27.50%\t884.4MiB / 29.37GiB",
+    "ve-p0v-mysql\t36.65%\t594.2MiB / 29.37GiB",
+    "ve-p0v-redis\t0.26%\t10.67MiB / 29.37GiB",
+    "ve-p0v-mq\t12.65%\t272.7MiB / 29.37GiB",
+    "ve-p0v-app\t25.08%\t884.6MiB / 29.37GiB",
+    "ve-p0v-mysql\t50.57%\t594.5MiB / 29.37GiB",
+    "ve-p0v-redis\t0.35%\t10.68MiB / 29.37GiB",
+    "ve-p0v-mq\t13.20%\t276.5MiB / 29.37GiB",
+    "ve-p0v-app\t32.55%\t884.9MiB / 29.37GiB"
+  ],
+  "reconcile": {
+    "confirmed_ids": 39691,
+    "unique_confirmed_ids": 39691,
+    "duplicate_confirmed_ids": 0,
+    "uncertain_responses": 388,
+    "missing_confirmed": 0,
+    "orders": 39691,
+    "extra_orders": 0,
+    "extra_orders_not_uncertain": 0,
+    "duplicate_pairs": 0,
+    "negative_buckets": 0,
+    "db_stock": 160309,
+    "redis_stock": 160309,
+    "stock_conserved": true,
+    "confirmed_persisted": true
+  },
+  "queue_samples_tail": [
+    {
+      "ready": 2076,
+      "unacked": 2000,
+      "consumers": 8,
+      "messages": 4076,
+      "t": 1796989517.365
+    },
+    {
+      "ready": 1060,
+      "unacked": 2000,
+      "consumers": 8,
+      "messages": 3060,
+      "t": 1796989521.046
+    },
+    {
+      "ready": 1060,
+      "unacked": 2000,
+      "consumers": 8,
+      "messages": 3060,
+      "t": 1796989522.654
+    },
+    {
+      "ready": 1060,
+      "unacked": 2000,
+      "consumers": 8,
+      "messages": 3060,
+      "t": 1796989524.273
+    },
+    {
+      "ready": 32,
+      "unacked": 2000,
+      "consumers": 8,
+      "messages": 2032,
+      "t": 1796989527.959
+    }
+  ],
+  "consistency": "match",
+  "rate_limited": 0
+}

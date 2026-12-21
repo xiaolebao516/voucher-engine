@@ -1,0 +1,476 @@
+{
+  "kind": "fault2-s5-invalid-readonly-archive",
+  "scene": "ve-p0v-fault2-20261212",
+  "batch": "20261212T073847Z-s5-restart-163504",
+  "copied": {
+    "SCENE_HOLD": {
+      "source_bytes": 5852,
+      "archive_bytes": 5852,
+      "source_sha256": "d948b1333408f13e3147dccf5802aa3a8ae38c2af1c737b240cb20224126a41b",
+      "archive_sha256": "d948b1333408f13e3147dccf5802aa3a8ae38c2af1c737b240cb20224126a41b",
+      "match": true
+    },
+    "s5-restart-console.txt": {
+      "source_bytes": 1712,
+      "archive_bytes": 1712,
+      "source_sha256": "d41f88ccecd1ce7eac65bb907f5f049fa598c74850e0de812b5d8eee26d556da",
+      "archive_sha256": "d41f88ccecd1ce7eac65bb907f5f049fa598c74850e0de812b5d8eee26d556da",
+      "match": true
+    },
+    "batch/SCENE_HOLD.json": {
+      "source_bytes": 5852,
+      "archive_bytes": 5852,
+      "source_sha256": "d948b1333408f13e3147dccf5802aa3a8ae38c2af1c737b240cb20224126a41b",
+      "archive_sha256": "d948b1333408f13e3147dccf5802aa3a8ae38c2af1c737b240cb20224126a41b",
+      "match": true
+    },
+    "batch/results/s5-restart.json": {
+      "source_bytes": 5444,
+      "archive_bytes": 5444,
+      "source_sha256": "f90b725ed8130a665c25497d96676a9fb4ac68db15b4caa8bcaffb5a7f37f38d",
+      "archive_sha256": "f90b725ed8130a665c25497d96676a9fb4ac68db15b4caa8bcaffb5a7f37f38d",
+      "match": true
+    },
+    "batch/results/summary-meta.json": {
+      "source_bytes": 1369,
+      "archive_bytes": 1369,
+      "source_sha256": "7d3a0c37bf4d6238925218ae8cb33260adec6f3b68b1dd553f917d4dcfabf5e8",
+      "archive_sha256": "7d3a0c37bf4d6238925218ae8cb33260adec6f3b68b1dd553f917d4dcfabf5e8",
+      "match": true
+    },
+    "batch/results/preflight.json": {
+      "source_bytes": 11793,
+      "archive_bytes": 11793,
+      "source_sha256": "a868e7797ba46c1f37cdabf5314e923014e4efa02276f49c5544c4b1867483c0",
+      "archive_sha256": "a868e7797ba46c1f37cdabf5314e923014e4efa02276f49c5544c4b1867483c0",
+      "match": true
+    },
+    "batch/ledgers/s5_http_ok.csv": {
+      "source_bytes": 1742580,
+      "archive_bytes": 1742580,
+      "source_sha256": "c6897bf5347bd9b1edb95432c76c444b59a1d4dc7bbf95b04abfaa358c412f2b",
+      "archive_sha256": "c6897bf5347bd9b1edb95432c76c444b59a1d4dc7bbf95b04abfaa358c412f2b",
+      "match": true
+    },
+    "batch/ledgers/s5_uncertain.csv": {
+      "source_bytes": 0,
+      "archive_bytes": 0,
+      "source_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "archive_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "match": true
+    },
+    "batch/logs/app-p0-start.json": {
+      "source_bytes": 3365,
+      "archive_bytes": 3365,
+      "source_sha256": "9e5bcb4d6d514d34013935b013633dd1e626b075021bdfc59bb9e5091f0d9ced",
+      "archive_sha256": "9e5bcb4d6d514d34013935b013633dd1e626b075021bdfc59bb9e5091f0d9ced",
+      "match": true
+    },
+    "s0/preflight.json": {
+      "source_bytes": 11798,
+      "archive_bytes": 11798,
+      "source_sha256": "a63b60553a59d0f2ff65eb63aedc4939e724f18002cbcd5198652c5fcc21bb85",
+      "archive_sha256": "a63b60553a59d0f2ff65eb63aedc4939e724f18002cbcd5198652c5fcc21bb85",
+      "match": true
+    },
+    "compose.yml": {
+      "source_bytes": 2656,
+      "archive_bytes": 2656,
+      "source_sha256": "c249f881e7cf659b0eae7c9e942667f2155909e7fd502a48b937b2339bdfbd8a",
+      "archive_sha256": "c249f881e7cf659b0eae7c9e942667f2155909e7fd502a48b937b2339bdfbd8a",
+      "match": true
+    },
+    "init.sql": {
+      "source_bytes": 3164,
+      "archive_bytes": 3164,
+      "source_sha256": "6e903e0dfd09de9bb9992531415ae8a3087a4691908d9825adfd555a626dcb24",
+      "archive_sha256": "6e903e0dfd09de9bb9992531415ae8a3087a4691908d9825adfd555a626dcb24",
+      "match": true
+    },
+    "fault2-identity.json": {
+      "source_sha256": "beb886839915d4ab34d167a35cde9157505c4e6a18ece72846c7eb9218f2ab1d",
+      "archive_sha256": "beb886839915d4ab34d167a35cde9157505c4e6a18ece72846c7eb9218f2ab1d",
+      "match": true
+    }
+  },
+  "live_hashes": {
+    "p0v_harness.py": {
+      "bytes": 108830,
+      "sha256": "d4601d2b6f2a28cbc73afbe45abd54d5e0efa5c0c4210984b910197a493071ac"
+    },
+    "p0v_fault_harness.py": {
+      "bytes": 46647,
+      "sha256": "5032c1fdad5aac82dbee18685ff998b7eb78f2b6935a9fc5f7922480d5b02ecf"
+    },
+    "load_ids.py": {
+      "bytes": 10565,
+      "sha256": "7130beb6ba6f70971bb32c72f7501da4d1ddf44fa3d2f4bf1552124ab78c6576"
+    },
+    "compose.yml": {
+      "bytes": 2656,
+      "sha256": "c249f881e7cf659b0eae7c9e942667f2155909e7fd502a48b937b2339bdfbd8a"
+    },
+    "init.sql": {
+      "bytes": 3164,
+      "sha256": "6e903e0dfd09de9bb9992531415ae8a3087a4691908d9825adfd555a626dcb24"
+    },
+    "jars/p0-a3f5c490.jar": {
+      "bytes": 58496653,
+      "sha256": "6b4eb9230afb5c48919dd4128377391ff4b8c540e3cb890f07f0c74289515cb8"
+    }
+  },
+  "identity_check": {
+    "network_match": true,
+    "protected_mysql_running": true,
+    "protected_mysql_on_fault2_net": false,
+    "protected_mysql_id_match": true,
+    "containers": {
+      "ve-p0vfault2-mysql": {
+        "id_match": true,
+        "image_match": true,
+        "status": "running"
+      },
+      "ve-p0vfault2-redis": {
+        "id_match": true,
+        "image_match": true,
+        "status": "running"
+      },
+      "ve-p0vfault2-mq": {
+        "id_match": true,
+        "image_match": true,
+        "status": "running"
+      },
+      "ve-p0vfault2-probe": {
+        "id_match": true,
+        "image_match": true,
+        "status": "running"
+      }
+    },
+    "members": [
+      "ve-p0vfault2-app",
+      "ve-p0vfault2-mq",
+      "ve-p0vfault2-mysql",
+      "ve-p0vfault2-probe",
+      "ve-p0vfault2-redis"
+    ]
+  },
+  "inspect": {
+    "ve-p0vfault2-mysql": {
+      "id": "064a10caba8f1e58d8780f9e4bc2f4e59b88c04e8250b359bac136a4dede78be",
+      "image": "sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b",
+      "status": "running",
+      "started_at": "2026-12-12T07:22:00.024080029Z",
+      "finished_at": "0001-01-01T00:00:00Z",
+      "exit_code": 0,
+      "oom": false,
+      "networks": [
+        "ve-p0vfault2-net"
+      ],
+      "port_bindings": {},
+      "published_ports": {},
+      "volumes": [
+        "ve-p0v-fault2-20261212-mysql"
+      ]
+    },
+    "ve-p0vfault2-redis": {
+      "id": "0becc2fc5aba5d4c47d8e2f8ee4dd1bcf5f6a5d9a4734417950a51148bd2a208",
+      "image": "sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe",
+      "status": "running",
+      "started_at": "2026-12-12T07:21:59.365221222Z",
+      "finished_at": "0001-01-01T00:00:00Z",
+      "exit_code": 0,
+      "oom": false,
+      "networks": [
+        "ve-p0vfault2-net"
+      ],
+      "port_bindings": {},
+      "published_ports": {},
+      "volumes": [
+        "ve-p0v-fault2-20261212-redis"
+      ]
+    },
+    "ve-p0vfault2-mq": {
+      "id": "df9556a030822c5521d05cc6a754a82a09d7eac5030721fc0fc48dba8fd341a5",
+      "image": "sha256:606d8c0d6b3c18d1da9afc53bc7cdb2a8d5486df91b5a9830e9e07626c9ae281",
+      "status": "running",
+      "started_at": "2026-12-12T07:21:59.567243726Z",
+      "finished_at": "0001-01-01T00:00:00Z",
+      "exit_code": 0,
+      "oom": false,
+      "networks": [
+        "ve-p0vfault2-net"
+      ],
+      "port_bindings": {
+        "15672/tcp": [
+          {
+            "HostIp": "127.0.0.1",
+            "HostPort": "25743"
+          }
+        ]
+      },
+      "published_ports": {
+        "15672/tcp": [
+          {
+            "HostIp": "127.0.0.1",
+            "HostPort": "25743"
+          }
+        ]
+      },
+      "volumes": [
+        "ve-p0v-fault2-20261212-mq"
+      ]
+    },
+    "ve-p0vfault2-probe": {
+      "id": "051818ca4b0a294ea667625335eb4b92ca67825983365785a5aa5a9994accc5a",
+      "image": "sha256:2f17fc044b579bab302c2e8054d3a686e2cb9a83de48e70534b94cd8ebbe06a9",
+      "status": "running",
+      "started_at": "2026-12-12T07:21:59.799326569Z",
+      "finished_at": "0001-01-01T00:00:00Z",
+      "exit_code": 0,
+      "oom": false,
+      "networks": [
+        "ve-p0vfault2-net"
+      ],
+      "port_bindings": {},
+      "published_ports": {},
+      "volumes": []
+    },
+    "ve-p0vfault2-app": {
+      "id": "98fff48a76b4eceb40fb907f91fd6bd6b497fa50ea97cf430067b0cde254848f",
+      "image": "sha256:d5ba8a33c5ed157816c148ec3010926438430d197cd435324c9ef17fd86df75f",
+      "status": "running",
+      "started_at": "2026-12-12T07:40:35.36687311Z",
+      "finished_at": "2026-12-12T07:40:28.441637021Z",
+      "exit_code": 0,
+      "oom": false,
+      "networks": [
+        "ve-p0vfault2-net"
+      ],
+      "port_bindings": {
+        "8081/tcp": [
+          {
+            "HostIp": "127.0.0.1",
+            "HostPort": "18131"
+          }
+        ]
+      },
+      "published_ports": {
+        "8081/tcp": [
+          {
+            "HostIp": "127.0.0.1",
+            "HostPort": "18131"
+          }
+        ]
+      },
+      "volumes": []
+    }
+  },
+  "db": {
+    "orders": 87129,
+    "orders_v1": 87129,
+    "stock": 912871,
+    "neg": 0,
+    "outbox": 0,
+    "consume_log": 0,
+    "flush": 1,
+    "sync_binlog": 1,
+    "buffer_pool": 268435456,
+    "dup_pairs": 0,
+    "bucket_columns": [
+      "bucket_id",
+      "stock",
+      "voucher_id"
+    ],
+    "buckets": [
+      [
+        0,
+        57054
+      ],
+      [
+        1,
+        57054
+      ],
+      [
+        2,
+        57054
+      ],
+      [
+        3,
+        57054
+      ],
+      [
+        4,
+        57054
+      ],
+      [
+        5,
+        57054
+      ],
+      [
+        6,
+        57054
+      ],
+      [
+        7,
+        57054
+      ],
+      [
+        8,
+        57054
+      ],
+      [
+        9,
+        57055
+      ],
+      [
+        10,
+        57055
+      ],
+      [
+        11,
+        57055
+      ],
+      [
+        12,
+        57055
+      ],
+      [
+        13,
+        57055
+      ],
+      [
+        14,
+        57055
+      ],
+      [
+        15,
+        57055
+      ]
+    ],
+    "order_bitxor_id": "2131655405293871121",
+    "order_sum_id": "185729000614258756468137",
+    "order_bitxor_user": "50087128",
+    "order_sum_user": "4360245687756"
+  },
+  "redis": {
+    "GET seckill:stock:1": "912871",
+    "SCARD seckill:order:1": "87129",
+    "SCARD seckill:refund:1": "0",
+    "DBSIZE": "105",
+    "CONFIG GET appendonly": "appendonly\nno",
+    "CONFIG GET maxmemory": "maxmemory\n0",
+    "CONFIG GET maxmemory-policy": "maxmemory-policy\nnoeviction"
+  },
+  "queues": [
+    {
+      "name": "order.create.queue",
+      "durable": true,
+      "messages": 0,
+      "ready": 0,
+      "unacked": 0,
+      "consumers": 4,
+      "publish": 87429,
+      "deliver_get": 87429,
+      "ack": 87429,
+      "redeliver": 0
+    },
+    {
+      "name": "order.delay.queue",
+      "durable": true,
+      "messages": 0,
+      "ready": 0,
+      "unacked": 0,
+      "consumers": 0,
+      "publish": null,
+      "deliver_get": null,
+      "ack": null,
+      "redeliver": null
+    },
+    {
+      "name": "order.dlq.queue",
+      "durable": true,
+      "messages": 0,
+      "ready": 0,
+      "unacked": 0,
+      "consumers": 1,
+      "publish": null,
+      "deliver_get": null,
+      "ack": null,
+      "redeliver": null
+    },
+    {
+      "name": "order.retry.30s.queue",
+      "durable": true,
+      "messages": 0,
+      "ready": 0,
+      "unacked": 0,
+      "consumers": 0,
+      "publish": null,
+      "deliver_get": null,
+      "ack": null,
+      "redeliver": null
+    },
+    {
+      "name": "order.retry.5s.queue",
+      "durable": true,
+      "messages": 0,
+      "ready": 0,
+      "unacked": 0,
+      "consumers": 0,
+      "publish": null,
+      "deliver_get": null,
+      "ack": null,
+      "redeliver": null
+    },
+    {
+      "name": "order.timeout.dlq",
+      "durable": true,
+      "messages": 0,
+      "ready": 0,
+      "unacked": 0,
+      "consumers": 1,
+      "publish": null,
+      "deliver_get": null,
+      "ack": null,
+      "redeliver": null
+    }
+  ],
+  "logs": {
+    "ve-p0vfault2-app": {
+      "bytes": 9636,
+      "sha256": "9eabdb02bc1aea9bacd68e2dc62eaa6bedbfc44826e9a77b90a511c4265f7cf4",
+      "excerpt_lines": 14,
+      "excerpt_sha256": "c7768dc8c7453c12452ba6b3ae032a8c3c88bdd3a13d2f9414c07dbf32f3ae58"
+    },
+    "ve-p0vfault2-mq": {
+      "bytes": 1604,
+      "sha256": "47fce8e651556e709d92bc1bc6ca5bb7248e4d19a2d54609a3104132d2a85e85",
+      "excerpt_lines": 5,
+      "excerpt_sha256": "6579e4d710f4a496aea8409e84a3e82052141a6f56964943f516ab480e2da56f"
+    }
+  },
+  "ledger_counts": {
+    "s5_http_ok.csv": {
+      "lines": 87129,
+      "sha256": "c6897bf5347bd9b1edb95432c76c444b59a1d4dc7bbf95b04abfaa358c412f2b"
+    },
+    "s5_uncertain.csv": {
+      "lines": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  },
+  "db_returncode": 0,
+  "dup_returncode": 0,
+  "shutdown": {
+    "literal_sigterm_in_app_log": false,
+    "workers_waiting": "2026-12-12T07:40:27.569Z",
+    "workers_finished": "2026-12-12T07:40:28.353Z",
+    "amqp_connection_closed": "2026-12-12T07:40:28.371648Z",
+    "hikari_shutdown_completed": "2026-12-12T07:40:28.394Z",
+    "finished_at": "2026-12-12T07:40:28.441637021Z",
+    "started_at": "2026-12-12T07:40:35.36687311Z",
+    "tomcat_started_after_restart": "2026-12-12T07:40:42.292Z",
+    "amqp_reconnected": "2026-12-12T07:40:42.320Z"
+  },
+  "reconciliation_sha256": "4b9b6a44f0580ef311daeb1cfacf1615906f3c8eda96d683b68c14b33a543138"
+}

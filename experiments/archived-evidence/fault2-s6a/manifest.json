@@ -1,0 +1,122 @@
+{
+  "scene": "ve-p0v-fault2-20261212",
+  "batch": "20261212T082654Z-s6a-timeout-batch-168820",
+  "copied": {
+    "SCENE_HOLD": {
+      "source_bytes": 1988,
+      "source_sha256": "9b668560bad2efc894a73407301a6463cfaf7e5dd41ff83743ef7d6b37b3981e",
+      "archive_sha256": "9b668560bad2efc894a73407301a6463cfaf7e5dd41ff83743ef7d6b37b3981e",
+      "bytes_match": true,
+      "reread_match": true
+    },
+    "batch/SCENE_HOLD.json": {
+      "source_bytes": 1988,
+      "source_sha256": "9b668560bad2efc894a73407301a6463cfaf7e5dd41ff83743ef7d6b37b3981e",
+      "archive_sha256": "9b668560bad2efc894a73407301a6463cfaf7e5dd41ff83743ef7d6b37b3981e",
+      "bytes_match": true,
+      "reread_match": true
+    },
+    "batch/preflight.json": {
+      "source_bytes": 11814,
+      "source_sha256": "392f443a0556150eb17c13928b493af0c6b00d173b82cb70950421a7f1a7983c",
+      "archive_sha256": "392f443a0556150eb17c13928b493af0c6b00d173b82cb70950421a7f1a7983c",
+      "bytes_match": true,
+      "reread_match": true
+    },
+    "console_redacted": {
+      "source_bytes": 143,
+      "source_sha256": "a6e3c8bafe8831ec4d992d646a7e9783fcbd5e418d86e90f03ed1097a7e48ac4",
+      "archive_sha256": "ebb2cd245739122e44f45d52413c1a8bb240d45fa527ae1d6cfcd175cc2ee518",
+      "bytes_match": false,
+      "reread_match": true
+    }
+  },
+  "hashes": {
+    "p0v_harness.py": "d4601d2b6f2a28cbc73afbe45abd54d5e0efa5c0c4210984b910197a493071ac",
+    "p0v_fault_harness.py": "a4306e367589068f9147698d659a26595e0f0bb507322144ca334b3e94c57d8c",
+    "load_ids.py": "7130beb6ba6f70971bb32c72f7501da4d1ddf44fa3d2f4bf1552124ab78c6576",
+    "compose.yml": "c80ca2d0e2c0bcd7988ac47891feed9f5a4c34a2063b935fe69f9763ff1ae29e",
+    "init.sql": "6e903e0dfd09de9bb9992531415ae8a3087a4691908d9825adfd555a626dcb24",
+    "SCENE_HOLD": "9b668560bad2efc894a73407301a6463cfaf7e5dd41ff83743ef7d6b37b3981e",
+    "jars/p0-a3f5c490.jar": "6b4eb9230afb5c48919dd4128377391ff4b8c540e3cb890f07f0c74289515cb8",
+    "s5_batch_hold_present": true,
+    "s5_batch_hold_sha256": "d948b1333408f13e3147dccf5802aa3a8ae38c2af1c737b240cb20224126a41b",
+    "s6a_batch_hold_sha256": "9b668560bad2efc894a73407301a6463cfaf7e5dd41ff83743ef7d6b37b3981e"
+  },
+  "hold_cleared": false,
+  "scenario_rerun": false,
+  "readonly": {
+    "db": {
+      "orders": 0,
+      "stock": 0,
+      "outbox": 0,
+      "consume_log": 0
+    },
+    "redis": {
+      "CONFIG GET appendonly": "appendonly\nyes",
+      "CONFIG GET maxmemory": "maxmemory\n268435456",
+      "CONFIG GET maxmemory-policy": "maxmemory-policy\nnoeviction",
+      "GET seckill:stock:1": "0",
+      "SCARD seckill:order:1": "0"
+    },
+    "queues": [
+      {
+        "name": "order.create.queue",
+        "messages": 0,
+        "ready": 0,
+        "unacked": 0,
+        "consumers": 0
+      },
+      {
+        "name": "order.delay.queue",
+        "messages": 0,
+        "ready": 0,
+        "unacked": 0,
+        "consumers": 0
+      },
+      {
+        "name": "order.dlq.queue",
+        "messages": 0,
+        "ready": 0,
+        "unacked": 0,
+        "consumers": 0
+      },
+      {
+        "name": "order.retry.30s.queue",
+        "messages": 0,
+        "ready": 0,
+        "unacked": 0,
+        "consumers": 0
+      },
+      {
+        "name": "order.retry.5s.queue",
+        "messages": 0,
+        "ready": 0,
+        "unacked": 0,
+        "consumers": 0
+      },
+      {
+        "name": "order.timeout.dlq",
+        "messages": 0,
+        "ready": 0,
+        "unacked": 0,
+        "consumers": 0
+      }
+    ],
+    "app_status": "absent",
+    "mysql_redis_published": false,
+    "network_match": true,
+    "protected": {
+      "running": true,
+      "on_fault2_net": false,
+      "id_match": true
+    },
+    "members": [
+      "ve-p0vfault2-mq",
+      "ve-p0vfault2-mysql",
+      "ve-p0vfault2-probe",
+      "ve-p0vfault2-redis"
+    ],
+    "identity_ok": true
+  }
+}

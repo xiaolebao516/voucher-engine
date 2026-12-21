@@ -1,0 +1,23 @@
+{
+  "scope": "P0 scenario=unique, concurrency 16, three rounds each, serial. No hot-bucket, fallback, or fault injection.",
+  "tool_commit": "5c453ec2a5100709be545085bc152ac75a436b4a",
+  "code_commit": "50c1161a1de792558b82577b7520551d72c91d63",
+  "consumers": 4,
+  "batch_size": 250,
+  "stock": 1000000,
+  "rate_limit": "disabled",
+  "tomcat_diag_env": null,
+  "latency_field": "resp_p99_ms",
+  "latency_meaning": "full response body",
+  "persisted_tps_denominator": "orders_persisted / (inject_sec + drain_sec). drain_sec is 0 because no orders arrived after inject.",
+  "persisted_tps_including_verify_denominator": "orders_persisted / (inject_sec + drain_verify_sec)",
+  "pure_drain_tps": "not applicable",
+  "rounds": [
+    {"file": "results-neon-ab-5c453ec/single/p0/ignore-close-c0016-r1.json", "arm": "ignore-close", "rep": 1, "inject_sec": 20.78, "drain_sec": 0.0, "drain_verify_sec": 12.19, "requests": 116621, "success": 115475, "err_eof": 1146, "reconnects": 0, "success_qps": 5556.39, "p99_ms": 8.6, "persisted_tps": 5556.39, "persisted_tps_including_verify": 3502.2, "confirmed_ids": 115475, "missing_confirmed": 0, "duplicate_pairs": 0, "negative_buckets": 0, "extra_orders": 0, "uncertain_responses": 1146, "db_stock": 884525, "redis_stock": 884525, "mq_ready_max": 0, "mq_unacked_max": 1086, "row_lock_waits": 507, "row_lock_time_ms": 17792, "deadlocks_delta": 0},
+    {"file": "results-neon-ab-5c453ec/single/p0/ignore-close-c0016-r2.json", "arm": "ignore-close", "rep": 2, "inject_sec": 20.82, "drain_sec": 0.0, "drain_verify_sec": 9.98, "requests": 121091, "success": 119902, "err_eof": 1189, "reconnects": 0, "success_qps": 5759.55, "p99_ms": 7.5, "persisted_tps": 5759.55, "persisted_tps_including_verify": 3893.16, "confirmed_ids": 119902, "missing_confirmed": 0, "duplicate_pairs": 0, "negative_buckets": 0, "extra_orders": 0, "uncertain_responses": 1189, "db_stock": 880098, "redis_stock": 880098, "mq_ready_max": 0, "mq_unacked_max": 861, "row_lock_waits": 496, "row_lock_time_ms": 15622, "deadlocks_delta": 0},
+    {"file": "results-neon-ab-5c453ec/single/p0/ignore-close-c0016-r3.json", "arm": "ignore-close", "rep": 3, "inject_sec": 20.73, "drain_sec": 0.0, "drain_verify_sec": 10.03, "requests": 120933, "success": 119743, "err_eof": 1190, "reconnects": 0, "success_qps": 5777.63, "p99_ms": 7.6, "persisted_tps": 5777.63, "persisted_tps_including_verify": 3893.2, "confirmed_ids": 119743, "missing_confirmed": 0, "duplicate_pairs": 0, "negative_buckets": 0, "extra_orders": 0, "uncertain_responses": 1190, "db_stock": 880257, "redis_stock": 880257, "mq_ready_max": 0, "mq_unacked_max": 1005, "row_lock_waits": 492, "row_lock_time_ms": 17431, "deadlocks_delta": 0},
+    {"file": "results-neon-ab-5c453ec/single/p0/respect-close-c0016-r1.json", "arm": "respect-close", "rep": 1, "inject_sec": 20.81, "drain_sec": 0.0, "drain_verify_sec": 12.15, "requests": 113825, "success": 113825, "err_eof": 0, "reconnects": 1132, "success_qps": 5469.05, "p99_ms": 8.6, "persisted_tps": 5469.05, "persisted_tps_including_verify": 3452.95, "confirmed_ids": 113825, "missing_confirmed": 0, "duplicate_pairs": 0, "negative_buckets": 0, "extra_orders": 0, "uncertain_responses": 0, "db_stock": 886175, "redis_stock": 886175, "mq_ready_max": 0, "mq_unacked_max": 699, "row_lock_waits": 493, "row_lock_time_ms": 16672, "deadlocks_delta": 0},
+    {"file": "results-neon-ab-5c453ec/single/p0/respect-close-c0016-r2.json", "arm": "respect-close", "rep": 2, "inject_sec": 20.78, "drain_sec": 0.0, "drain_verify_sec": 7.82, "requests": 119163, "success": 119163, "err_eof": 0, "reconnects": 1185, "success_qps": 5735.16, "p99_ms": 7.6, "persisted_tps": 5735.16, "persisted_tps_including_verify": 4166.48, "confirmed_ids": 119163, "missing_confirmed": 0, "duplicate_pairs": 0, "negative_buckets": 0, "extra_orders": 0, "uncertain_responses": 0, "db_stock": 880837, "redis_stock": 880837, "mq_ready_max": 0, "mq_unacked_max": 1035, "row_lock_waits": 487, "row_lock_time_ms": 17686, "deadlocks_delta": 0},
+    {"file": "results-neon-ab-5c453ec/single/p0/respect-close-c0016-r3.json", "arm": "respect-close", "rep": 3, "inject_sec": 20.75, "drain_sec": 0.0, "drain_verify_sec": 9.94, "requests": 118776, "success": 118776, "err_eof": 0, "reconnects": 1180, "success_qps": 5725.02, "p99_ms": 7.6, "persisted_tps": 5725.02, "persisted_tps_including_verify": 3870.62, "confirmed_ids": 118776, "missing_confirmed": 0, "duplicate_pairs": 0, "negative_buckets": 0, "extra_orders": 0, "uncertain_responses": 0, "db_stock": 881224, "redis_stock": 881224, "mq_ready_max": 0, "mq_unacked_max": 736, "row_lock_waits": 527, "row_lock_time_ms": 17221, "deadlocks_delta": 0}
+  ]
+}

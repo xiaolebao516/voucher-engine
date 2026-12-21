@@ -1,0 +1,23 @@
+{
+  "command": "mvn -B test",
+  "jvm": "eclipse-temurin 17.0.15 inside maven:3.9.9-eclipse-temurin-17",
+  "timezone": "Asia/Shanghai",
+  "datasource": "jdbc:mysql://mysql:3306/voucher_p0v on ve-p0v-net",
+  "default_schedule": {
+    "tests_run": 38,
+    "failures": 1,
+    "errors": 0,
+    "failed_test": "BatchOrderAndTimeoutTest.batchTimeoutScanAndPipelinedRedisRefund",
+    "assertion": "relayOneBatch expected 10 but was 0",
+    "scan_log": "超时扫表批量退库完成，count=10",
+    "relay_error_log": false
+  },
+  "scheduler_delayed_600000ms": {
+    "command_env": "SECKILL_REFUND_RELAY_FIXED_DELAY_MS=600000",
+    "test": "BatchOrderAndTimeoutTest",
+    "tests_run": 2,
+    "failures": 0,
+    "finished": "2026-12-11T19:29:13+08:00"
+  },
+  "interpretation": "The scan committed 10 refunds. With the default 500ms RedisRefundRelayTask schedule, the manual relayOneBatch in the test observed an empty pending set. Delaying only that schedule made the same test return 10 and pass. Business code was not changed."
+}

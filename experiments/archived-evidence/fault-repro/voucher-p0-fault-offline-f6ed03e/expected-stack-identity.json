@@ -1,0 +1,32 @@
+{
+  "protected_mysql_id": "4802a63d4c8f1d86e21f43ed70afcbd0633eea0e2b0b7866ffa1e6e18d415be2",
+  "network_id": "02cd71f3a7d9d3bc6707c74ae13646a165b9c96e7c7bf507a702e28e262b68f8",
+  "containers": {
+    "ve-p0vfault-mysql": {
+      "id": "6fd9ce5c6eba812a227c865ee09707e4ceb7c115045314509fdc96ac5262e91b",
+      "image_id": "sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b",
+      "volumes": [
+        "ve-p0v-fault-20261212-mysql"
+      ]
+    },
+    "ve-p0vfault-redis": {
+      "id": "76bdb0a5e62af9f6444b732739ad1dfe6e61abcd78690361d3ecb2c2632e3614",
+      "image_id": "sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe",
+      "volumes": [
+        "ve-p0v-fault-20261212-redis"
+      ]
+    },
+    "ve-p0vfault-mq": {
+      "id": "883a2f88e4e380e565e95d4b680c1da1850057dca40cd4a843b3af30824bea87",
+      "image_id": "sha256:606d8c0d6b3c18d1da9afc53bc7cdb2a8d5486df91b5a9830e9e07626c9ae281",
+      "volumes": [
+        "ve-p0v-fault-20261212-mq"
+      ]
+    },
+    "ve-p0vfault-probe": {
+      "id": "862f8edf418d73b82ce8b54ede5aa71493a5805b2a5f6e288e43fcdd2976b866",
+      "image_id": "sha256:2f17fc044b579bab302c2e8054d3a686e2cb9a83de48e70534b94cd8ebbe06a9",
+      "volumes": []
+    }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "reason": "Interrupted/failed after scene mutation in s6a-timeout-batch: FileNotFoundError: [WinError 206] 文件名或扩展名太长。",
+  "batch_id": "20261212T082654Z-s6a-timeout-batch-168820",
+  "evidence": {
+    "scenario": "s6a-timeout-batch",
+    "mutations": [
+      "stop_app:a1b2424fd8bb",
+      "reset_state"
+    ],
+    "traceback": "Traceback (most recent call last):\n  File \"D:\\wyl\\voucher-engine-s2fix-a3f5c490\\runs\\p0-fault2-20261212\\p0v_fault_harness.py\", line 1197, in main\n    rc, report, app_meta = SCENARIOS[scenario]()\n                           ^^^^^^^^^^^^^^^^^^^^^\n  File \"D:\\wyl\\voucher-engine-s2fix-a3f5c490\\runs\\p0-fault2-20261212\\p0v_fault_harness.py\", line 670, in run_s6a_timeout_batch\n    h.sql(\n  File \"D:\\wyl\\voucher-engine-s2fix-a3f5c490\\runs\\p0-fault2-20261212\\p0v_harness.py\", line 664, in sql\n    proc = dexec(\n           ^^^^^^\n  File \"D:\\wyl\\voucher-engine-s2fix-a3f5c490\\runs\\p0-fault2-20261212\\p0v_harness.py\", line 650, in dexec\n    proc = run([\"docker\", \"exec\", name, *args], timeout=timeout, check=False)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"D:\\wyl\\voucher-engine-s2fix-a3f5c490\\runs\\p0-fault2-20261212\\p0v_harness.py\", line 184, in run\n    proc = subprocess.run(\n           ^^^^^^^^^^^^^^^\n  File \"D:\\ProgramData\\anaconda3\\Lib\\subprocess.py\", line 548, in run\n    with Popen(*popenargs, **kwargs) as process:\n         ^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"D:\\ProgramData\\anaconda3\\Lib\\subprocess.py\", line 1026, in __init__\n    self._execute_child(args, executable, preexec_fn, close_fds,\n  File \"D:\\ProgramData\\anaconda3\\Lib\\subprocess.py\", line 1538, in _execute_child\n    hp, ht, pid, tid = _winapi.CreateProcess(executable, args,\n                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nFileNotFoundError: [WinError 206] 文件名或扩展名太长。\n"
+  },
+  "at": 1797064076.4743018
+}

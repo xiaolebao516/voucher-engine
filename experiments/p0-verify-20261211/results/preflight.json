@@ -1,0 +1,33 @@
+{
+  "run_id": "ve-p0v-20261211",
+  "p0_sha": "50c1161a1de792558b82577b7520551d72c91d63",
+  "baseline_sha": "86dbf35e314dcd4e128261acd76de47263ad03f4",
+  "bound": {
+    "ve-p0v-mysql": "c7dc799904755d2a090e9741ea7af0a33c5215c35da991b1f86b2903a4bea559",
+    "ve-p0v-redis": "6dc846d3929e49711d675db7e370e6f27a64eec05e47250e897b901c0da1d9f2",
+    "ve-p0v-mq": "2a0d0cf926764b6bac5f3efb1de207a1286297a675c2fa199501b99133a2adaa",
+    "ve-p0v-probe": "e7e744bf46fa0fba0894d1962a8cd74bf44c6462e4d6efe9fcc9ea8e6eaf813e"
+  },
+  "protected": {
+    "finservice-mysql84": "4802a63d4c8f"
+  },
+  "durability": {
+    "deadlock_metric": "lock_deadlocks\tenabled\t0",
+    "mysql": {
+      "innodb_buffer_pool_size": "268435456",
+      "innodb_flush_log_at_trx_commit": "1",
+      "sync_binlog": "1"
+    },
+    "redis_maxmemory": "maxmemory\n268435456",
+    "redis_policy": "maxmemory-policy\nnoeviction"
+  },
+  "http": "http://127.0.0.1:18081",
+  "mysql_port": 13317,
+  "redis_port": 16379,
+  "amqp_port": 15673,
+  "mgmt_port": 25673,
+  "vhost": "p0v",
+  "database": "voucher_p0v",
+  "note": "original bench scripts were not executed",
+  "host_port_proxy": "not used; published host ports including pre-existing 33306 do not accept connections from this shell, so load and management stay on ve-p0v-net"
+}

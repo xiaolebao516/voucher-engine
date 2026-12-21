@@ -1,0 +1,1 @@
+Selected reproducibility scripts/checklists and identity configs copied from historical Voucher fault/diagnostic folders on 2026-12-21. Logs, patched stacks, jars, ledgers and secrets omitted.
