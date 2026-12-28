@@ -1,6 +1,6 @@
-# P0 Handoff：批量消费 + 覆盖索引超时扫表 + 流水线退款
+# P0 技术记录 · 批量消费、覆盖索引与流水线退库
 
-- **分支**：`perf/p0-batch-consumer`
+- 历史分支 `perf/p0-batch-consumer`，下列命令仅供隔离环境参考。实际结果见[后续实验](../experiments/p0-verify-20261211/report-publish/REPORT.md)。
 - **追踪 Issue**：#1
 
 ## 1. 改动清单
@@ -19,11 +19,9 @@
 4. **基础设施修复**（`docker-compose.yml`）：
    - 修正 `ve-redis` 的 `noevition` 拼写错误为 `noeviction`。
 
-## 2. 本地验证命令（给本地 Agent 执行）
+## 2. 当时的验证命令
 
 ```bash
-git fetch origin
-git checkout perf/p0-batch-consumer
 
 # 1. 若本地 MySQL 是已有库，先执行一次索引迁移（幂等）
 docker exec -i ve-mysql mysql -uroot -proot voucher_engine < spec/migrations/002_p0_timeout_index.sql
@@ -49,5 +47,5 @@ python bench/p0_fault_injection.py --refund-count 10000
 - **舍弃的一致性部分**：
   1. **订单落库可见性延迟**：微批攒批引入最大 `10ms` 延迟（本就是异步下单，用户无感）；
   2. **超时退库精确度**：从精确毫秒级延迟队列变为 `1~3s` 轮询粒度的最终一致；
-  3. **强杀瞬间重投范围**：从最多重投 1 条变为最多重投 `250` 条（由 `INSERT IGNORE` + 主键/唯一键 100% 幂等消化）。
-- **核心不变量未妥协**：MySQL 双 1 持久性、零超卖、一人一单（`uk_user_voucher`）、零丢单、故障重启自愈全部保留。
+  3. **重投范围**扩大至一批，依靠订单主键和用户券唯一键识别冲突。
+- **设计目标**包括持久化、库存守恒、用户券唯一和故障恢复。具体覆盖范围以对应实验的故障条件与逐单核对记录为准。

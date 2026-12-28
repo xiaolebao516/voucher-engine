@@ -1,19 +1,27 @@
-# 项目契约：高并发分布式营销发券与核销引擎 (voucher-engine)
+# Voucher Engine 接口与订单状态
 
-## 1. 技术栈
-- JDK 17 + Spring Boot 3.2 + MyBatis-Plus
-- MySQL 8.0 (3306) + Redis 7.0 (6379) + Redisson + RabbitMQ 3.13 (5672/15672)
+服务使用 JDK 17、Spring Boot、MyBatis-Plus、MySQL、Redis 与 RabbitMQ。[项目概览和性能证据](../README.md)
 
-## 2. 核心接口契约
-1. GET  /api/voucher/{id}           -> 查询券详情（已完成：布隆过滤器+逻辑过期+异步重建）
-2. POST /api/voucher/{id}/warmup    -> 库存预热到 Redis（已完成）
-3. POST /api/voucher/{id}/seckill   -> 高并发抢券（第三关：DB乐观锁基准 -> Redis+Lua原子扣减）
-4. POST /api/order/{orderId}/verify -> 券核销接口（第四关：状态机流转 0 -> 2，幂等防重）
-5. [MQ死信消费者]                   -> 超时未核销自动退还库存（第四关：状态流转 0 -> 3）
+## 接口
 
-## 3. 当前关卡进度
-- [已完成] 第一关：Docker 启动三大中间件 + MySQL 建表初始化
-- [已完成] 第二关：Spring Boot 骨架 + 多级缓存防线
-- [已完成] 第三关：高并发扣减演进（DB乐观锁基准 -> Redis+Lua）
-- [已完成] 第四关：RabbitMQ 异步削峰与状态机闭环
-- [进行中] 第五关：JMeter 压测对比 + 面试题单
+| 路径 | 行为 |
+| --- | --- |
+| `GET /api/voucher/{id}` | 查询券详情，使用布隆过滤器、逻辑过期与异步重建 |
+| `POST /api/voucher/{id}/warmup` | 将库存预热到 Redis |
+| `POST /api/voucher/{id}/seckill-db` | 传入 `userId`，走数据库同步下单路径 |
+| `POST /api/voucher/{id}/seckill` | 传入 `userId`，Lua 预扣后异步下单，返回订单号时可能仍在等待落库 |
+| `POST /api/order/{orderId}/verify` | 仅允许待核销订单转入已核销 |
+| `POST /api/voucher/{id}/offline` | 下架指定券 |
+| `POST /api/voucher/{id}/reconcile` | 触发库存对账，默认检查静默条件 |
+
+[券管理](../src/main/java/com/engine/voucher/controller/VoucherController.java) · [下单](../src/main/java/com/engine/voucher/controller/VoucherOrderController.java) · [核销](../src/main/java/com/engine/voucher/controller/OrderController.java)
+
+## 核销与退库
+
+[订单更新条件](../src/main/java/com/engine/voucher/mapper/VoucherOrderMapper.java)要求核销和超时退库都从状态 0 开始。核销成功转为 2，超时退库转为 3。超时扫描将退库任务与数据库变更一起提交，由后台任务更新 Redis。另有[恢复任务](../src/main/java/com/engine/voucher/task/SeckillPendingRecoveryTask.java)为需要补偿的未落库订单写入状态 4 的墓碑，阻止迟到消息重复扣减库存。
+
+## 早期实现与测量边界
+
+早期版本使用延迟队列处理超时。AI 参与的初期实现曾遗漏异常分支和消息投递保护，后续演进见[分桶实验](STOCK_BUCKET_EXPERIMENT.md)、[批量消费和超时扫描](P0_HANDOFF.md)及[故障与延迟记录](PERFORMANCE_TROUBLESHOOTING_PLAYBOOK.md)。
+
+早期单机记录（`b479792`，1,000 并发抢 100 张券）报告同步路径 520.0 QPS、P99 1,020 ms，异步路径 1,604.8 QPS、P99 309 ms。当时记载两组各落库 100 单。该记录只反映当时的请求表现，未提供可在此复算的原始序列，不用于比较后续开环落库 TPS。
