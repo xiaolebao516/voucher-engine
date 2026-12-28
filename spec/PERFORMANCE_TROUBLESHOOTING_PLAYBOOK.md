@@ -2,7 +2,7 @@
 
 ## 0. 版本和适用范围
 
-下列数据截至 [161f86d](https://github.com/xiaolebao516/voucher-engine/commit/161f86d341d630714f645ebd8b6623b746cc4dcc)。后续批量消费和开环测试见[项目首页](../README.md)。AI 参与了实现、采集及初步分析。记录区分当时的观测和事后解释，命令用于说明采集方法，未全部逐条复跑。
+初始主线版本为 [52bcaeb](https://github.com/xiaolebao516/voucher-engine/commit/52bcaeb8db82154f8aceacd3e7f202e9816e229b)，下列数据截至 [161f86d](https://github.com/xiaolebao516/voucher-engine/commit/161f86d341d630714f645ebd8b6623b746cc4dcc)。后续批量消费和开环测试见[项目首页](../README.md)。AI 参与了实现、采集及初步分析。记录区分当时的观测和事后解释，命令用于说明采集方法，未全部逐条复跑。
 旧 P99 的统计错误和更正见第 7 节。HTTP 受理与数据库提交分别计数。部分 JFR 原始录制未确认归档，相关等待时间取自历史汇总。
 - 安全：所有破坏性脚本只允许在独立、可丢弃的本地测试库/队列使用。脚本会清表、改库存、清 Redis key、purge 队列、重启 Java；绝不要指向生产或共享库。先确认环境、备份、停外部流量。只读分析无需清理。文中不记录密码；命令提示输入本地配置密码。
 
