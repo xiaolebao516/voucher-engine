@@ -10,7 +10,7 @@
 
 - **运行环境**：仅限自有 EE317 独立隔离合成栈（项目名固定前缀 `ve-cap-openloop-<run_id>`，独立内部网络 `isolated: {internal: true}`，**零宿主机端口映射**，`pull_policy: never`，`restart: no`），与既有 `ve-p0v-*`、`ve-f1normal-*`、Fin 及生产环境完全隔离。
 - **业务与客户端范围**：仅普通唯一用户正常下单流量（`--users=unique`）；普通客户端、非生产、**禁止任意目标**（代码强制锁死 `TARGET_HOST == "cap-openloop-app"` 且 `TARGET_PORT == 8081`）；**零故障注入、零漏洞复现、零权限扩张**。
-- **复用既有配置与归档**：直接复用 [`P0_REUSABLE_CONFIG.md`](https://github.com/xiaolebao516/voucher-engine/blob/report/p0-s2re-result-feed/P0_REUSABLE_CONFIG.md) 与 `f704a90` 钉死的 4 枚基础镜像摘要及数据库/Redis/MQ/应用参数。
+- **复用既有配置与归档**：直接复用 [`P0_REUSABLE_CONFIG.md`](https://github.com/xiaolebao516/voucher-engine/blob/01b67a19115c3913d33c437d90f4b36e1dd996f0/P0_REUSABLE_CONFIG.md) 与 `f704a90` 钉死的 4 枚基础镜像摘要及数据库/Redis/MQ/应用参数。
 
 ---
 
@@ -111,6 +111,6 @@
 
 ## 8. 离线测试侧候选与验证状态
 
-- **离线门禁与分类脚本**：[`bench/openloop_capacity_gate.py`](../bench/openloop_capacity_gate.py)（纯标准库，无 Docker/网络/子进程调用；实现隔离 Compose 规格生成、目标守卫、`null_server` 校准门禁、四速率计算、压测端饱和识别、一致性校验、安全容量/峰值区分与四端瓶颈归因）。
-- **离线单元测试**：[`bench/test_openloop_capacity_gate.py`](../bench/test_openloop_capacity_gate.py)（本地沙盒实测 `python3 -m unittest -v` **7/7 PASS**，零 Docker/网络依赖）。
+- **离线门禁与分类脚本**：[`bench/openloop_capacity_gate.py`](https://github.com/xiaolebao516/voucher-engine/blob/ebe7ba15538aec096dd5257c2bd930b17a8387f0/bench/openloop_capacity_gate.py)（纯标准库，无 Docker/网络/子进程调用；实现隔离 Compose 规格生成、目标守卫、`null_server` 校准门禁、四速率计算、压测端饱和识别、一致性校验、安全容量/峰值区分与四端瓶颈归因）。
+- **离线单元测试**：[`bench/test_openloop_capacity_gate.py`](https://github.com/xiaolebao516/voucher-engine/blob/ebe7ba15538aec096dd5257c2bd930b17a8387f0/bench/test_openloop_capacity_gate.py)（本地沙盒实测 `python3 -m unittest -v` **7/7 PASS**，零 Docker/网络依赖）。
 - **待 GPT 独立复核项**：方案边界、压测端饱和阈值与 `null_server` 校准门禁是否充分、四速率与安全/峰值定义是否存在歧义、以及后续实测前需要补齐的 Linux 容器内多进程定速客户端绑定细节。
