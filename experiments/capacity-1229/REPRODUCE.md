@@ -39,7 +39,7 @@
   2. 证据层 fail-closed 5 轮补证 120 文件（覆盖全功能限流 3 指标 + 主链路 34k/28k 首轮）：`D:/wyl/_archive/voucher-capacity-1229-raw-evidence/v2_2_fc_confirm.tar.gz`（`69,021,041` bytes，SHA-256 `f9e62e06a8076a63f4f13c3bfdbb1d2246d665f8a74cd1fbb0ab03475dd79ca6`）
   3. V2.2 全功能限流与控制变量梯度 431 文件（含 Raw MySQL 导出 TSV）：`D:/wyl/_archive/voucher-capacity-1229-raw-evidence/v2_2_full_features.tar.gz`（`378,417,387` bytes，SHA-256 `44cfa3e74dedd044c0db0c4e7d6553c61f6be18c04f144b2de6683afbdb7812a`）
   4. 早期主链路隔离与 B0 基线 582 文件（Dot 保全）：`D:/wyl/_archive/voucher-capacity-1229-raw-evidence/ve1229-runs.tar.gz`（`793,996,737` bytes，SHA-256 `034a4b6909ba0ca15d1bfe3c2a7f14d9450471dd43d554cbc0035d0d0871ba57`）
-- **证据层 fail-closed 加固说明**：当前 `experiments/capacity-1229/run_bench.py`（`parse_mq_queues_payload` + `all_tracked_queues_clean`，6/6 单测通过）对缺队列、缺 `messages_ready`/`messages_unacknowledged`、布尔/非整数、负值及 `durable != true` 严格 fail-closed，启动校验全部 9/9 条追踪队列 durable，并落盘终态原始 `/api/queues/%2f` JSON 与排序 Redis/DB 用户集 TSV（`users_sha256_equal=True`）。早期 `ve1229-runs.tar.gz` 与 `v2_2_full_features.tar.gz` 采集时脚本尚未落盘上述两类文件，新/旧证据与口径严格分列、绝不混用。
+- **证据层 fail-closed 加固与导出口径说明**：当前 `experiments/capacity-1229/run_bench.py`（`parse_mq_queues_payload` + `all_tracked_queues_clean`，6/6 单测通过）对缺队列、缺 `messages_ready`/`messages_unacknowledged`、布尔/非整数、负值及 `durable != true` 严格 fail-closed，启动校验全部 9/9 条追踪队列 durable，并落盘终态原始 `/api/queues/%2f` JSON 与排序 Redis/DB 用户集 TSV（`users_sha256_equal=True`）。MySQL 原始导出 SQL 口径为 `WHERE voucher_id=... AND status=0 ORDER BY id ASC`（仅导出 `status=0` 有效订单行，未导出非 0 状态行）。早期 `ve1229-runs.tar.gz` 与 `v2_2_full_features.tar.gz`（18 轮，431/431 文件 SHA 与有效单/用户/分桶库存/TPS 均已通过独立复核）采集时未落盘原始 Management HTTP JSON 及排序 Redis 用户集 TSV，不能对旧 Redis 用户集与 MQ 缺项做离线重算；新增 `v2_2_fc_confirm.tar.gz` 与 `v2_2_main_pipeline_fc.tar.gz` 作为证据层补证，新/旧证据与口径严格分列、绝不混用。
 
 ### 4.1 主链路口径（Owner 明确口径：`c4aa42f`，仅关闭限流 `rate-limit=false`，其余全部可靠性功能开启，fail-closed 脚本实测）
 配置：`rate-limit=false`（不修改生产默认 `true`）；`timeout-scan=true`、`reconcile=true`、`pending-recovery=true`、`refund-relay=true`、`cache-refresh=true` 全部开启；MySQL 双 1 + `1G` BP/`1G` Redo、Redis AOF + `--io-threads 2`、RabbitMQ 4 持久化分片（9/9 追踪队列 `durable=true`）、`c8×b500×pf150×rt15`、`hikari=16`、`pub 8×8/8cb`、Tomcat `400` + `max-keep-alive-requests=-1`。紧凑结果与全部终态原始 `/api/queues/%2f` JSON 见 `results/v2_2_fc_confirm/` 与 `results/v2_2_main_pipeline_fc/`。
@@ -55,11 +55,11 @@
 
 | 指标 | 已测最高 3/3 档 / 本机已测最高 | 紧邻边缘 / 首失败档 | fail-closed 补证与归因 |
 |---|---|---|---|
-| **A. HTTP 15s** | **已测最高 3/3 档：`10,000 req/s`**（均值 `10,000.0/s`, `http_p99=23.47ms`, `db_catchup=0.751s`, `all_quiet=5.920s`） | `12k` 2/3（`38.2–69.7ms`）、`14k` 1/3、`15k` 0/3（`82.81ms`） | fail-closed `full_http_10k` PASS（`http_p99=29.37ms`, `pairs/users_sha256_equal=True`） |
+| **A. HTTP 15s** | **已测最高 3/3 档：`10,000 req/s`**（均值 `10,000.0/s`, `http_p99=23.47ms`, `db_catchup=0.751s`, `all_quiet=5.920s`） | `12k` 2/3（`38.2–69.7ms`）、`14k` 1/3、`15k` **0/1**（实测 1 轮，`http_p99=82.81ms`） | fail-closed `full_http_10k` PASS（`http_p99=29.37ms`, `pairs/users_sha256_equal=True`） |
 | **B. 持续落库 30s** | **已测最高 3/3 档：`10,000 req/s`**（`db_win=9,949.2 TPS`, `db_mid=9,958.0`, `http_p99=25.36ms`, `db_catchup=0.543s`, `all_quiet=7.154s`） | `12k` 2/3（Run 3 `55.59ms`）、`14k` 0/3（`73.3–88.0ms`） | fail-closed `full_sust_10k` PASS（`db_win=9,940.2 TPS`, `http_p99=49.31ms`, `pairs/users_sha256_equal=True`） |
 | **C. 纯 MQ 排空**（N=500k × 3） | 统一 `c8×b500` **`104,085 total / 112,050 steady`**；扩展 `c16×b1000` **`100,521 total / 125,057 steady`** | 3/3 `pairs_sha256_equal=True` | fail-closed `full_drain_c8` PASS（`100,776.0 / 111,621.9`） |
 
-- **控制变量定量归因**：对比 4.1（`timeout-scan=true + reconcile=true, rate-limit=false`）与 4.2（`rate-limit=true`）及早期隔离口径（`11aa749` 关闭 `timeout-scan/reconcile/rate-limit`，34k/28k/107.5k–112.7k），证明 `timeout-scan` 与 `reconcile` 在活跃期几乎零额外开销；`34k/28k → 10k` 的落差 100% 源自同实例 2 核 Redis 叠加 `token_bucket.lua`（每请求额外 1 RTT + 9 条 Redis 命令 + 4 次 AOF 写 + 短 TTL 过期，且依赖墙钟 `redis.call('TIME')`）。
+- **控制变量定量归因**：对比 4.1（`timeout-scan=true + reconcile=true, rate-limit=false`）与 4.2（`rate-limit=true`）及早期隔离口径（`11aa749` 关闭 `timeout-scan/reconcile/rate-limit`，34k/28k/107.5k–112.7k），可见 `timeout-scan` 与 `reconcile` 在活跃期额外开销很小；`34k/28k → 10k` 的明显落差主要与同实例 2 核 Redis 叠加 `token_bucket.lua`（每请求额外 1 RTT + 9 条 Redis 命令 + 4 次 AOF 写 + 短 TTL 过期，且依赖墙钟 `redis.call('TIME')`）强相关。
 
 ### 4.3 基线 B0 对照与多变量归因（严禁将全部收益归于单项）
 为避免发压器与连接层改动混淆服务端真实收益，将 B0 原始实证与所有变更变量逐项拆解如下：
