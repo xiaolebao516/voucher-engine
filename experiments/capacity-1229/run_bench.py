@@ -40,6 +40,55 @@ def all_tracked_queues(shards):
     return order_queue_names(shards) + AUX_QUEUES
 
 
+def _is_nonneg_int(v):
+    return isinstance(v, int) and not isinstance(v, bool) and v >= 0
+
+
+def parse_mq_queues_payload(raw_body, tracked_queues):
+    """Fail-closed RabbitMQ Management /api/queues/%2f parser:
+    missing/non-int/negative ready or unacked fields or non-bool durable mark valid=False (never default to 0).
+    """
+    if not raw_body:
+        return {}
+    try:
+        data = json.loads(raw_body)
+    except Exception:
+        return {}
+    if not isinstance(data, list):
+        return {}
+    tracked_set = set(tracked_queues)
+    res = {}
+    for q in data:
+        if not isinstance(q, dict):
+            continue
+        name = q.get("name")
+        if name not in tracked_set:
+            continue
+        raw_ready = q.get("messages_ready")
+        raw_unacked = q.get("messages_unacknowledged")
+        raw_durable = q.get("durable")
+        valid = _is_nonneg_int(raw_ready) and _is_nonneg_int(raw_unacked) and isinstance(raw_durable, bool)
+        res[name] = {
+            "ready": raw_ready if _is_nonneg_int(raw_ready) else -1,
+            "unacked": raw_unacked if _is_nonneg_int(raw_unacked) else -1,
+            "durable": raw_durable if isinstance(raw_durable, bool) else False,
+            "valid": valid,
+        }
+    return res
+
+
+def all_tracked_queues_clean(qs, tracked_queues):
+    if len(qs) != len(tracked_queues):
+        return False
+    for q in tracked_queues:
+        info = qs.get(q)
+        if not info or info.get("valid") is not True or info.get("durable") is not True:
+            return False
+        if info.get("ready") != 0 or info.get("unacked") != 0:
+            return False
+    return True
+
+
 def sum_order_queues(qs, oqs):
     if not oqs:
         return -1, -1
@@ -47,7 +96,7 @@ def sum_order_queues(qs, oqs):
     total_u = 0
     for q in oqs:
         info = qs.get(q)
-        if info is None:
+        if info is None or info.get("valid") is not True:
             return -1, -1
         total_r += info["ready"]
         total_u += info["unacked"]
@@ -100,26 +149,16 @@ def redis_cli(*args):
     return docker_exec(C_REDIS, ["redis-cli", "-h", "127.0.0.1", "-p", "6379", *args]).stdout.strip()
 
 
-def mq_queues_snapshot(tracked_queues):
+def mq_queues_snapshot(tracked_queues, return_raw=False):
     out = docker_exec(
         C_MQ,
         ["sh", "-c", "wget -q -O- http://guest:guest@127.0.0.1:15672/api/queues/%2f"],
         check=False,
     ).stdout
-    if not out:
-        return {}
-    data = json.loads(out)
-    tracked_set = set(tracked_queues)
-    res = {}
-    for q in data:
-        name = q.get("name")
-        if name in tracked_set:
-            res[name] = {
-                "ready": int(q.get("messages_ready", 0)),
-                "unacked": int(q.get("messages_unacknowledged", 0)),
-                "durable": bool(q.get("durable", False)),
-            }
-    return res
+    parsed = parse_mq_queues_payload(out, tracked_queues)
+    if return_raw:
+        return parsed, out
+    return parsed
 
 
 def container_stats():
@@ -336,9 +375,14 @@ def start_stack(args, use_drain_launcher=False):
 
     oqs = order_queue_names(args.order_queue_shards)
     tqs = all_tracked_queues(args.order_queue_shards)
-    qs = mq_queues_snapshot(tqs)
-    for qname in oqs:
-        assert qs.get(qname, {}).get("durable") is True, f"{qname} not durable: {qs}"
+    qs = {}
+    for _ in range(30):
+        qs = mq_queues_snapshot(tqs)
+        if len(qs) == len(tqs) and all(qs[q].get("durable") is True for q in tqs):
+            break
+        time.sleep(0.5)
+    for qname in tqs:
+        assert qs.get(qname, {}).get("durable") is True, f"tracked queue missing or not durable: {qname} -> {qs}"
 
     jar_path = pathlib.Path(wt) / "target" / "voucher-engine-1.0.0.jar"
     jar_sha = hashlib.sha256(jar_path.read_bytes()).hexdigest() if jar_path.is_file() else ""
@@ -356,7 +400,7 @@ def start_stack(args, use_drain_launcher=False):
             "max_connections": int(db_vars[5]),
         },
         "redis": {"appendonly": aof, "appendfsync": afs, "maxmemory_policy": pol, "maxmemory": args.redis_maxmemory, "extra": args.redis_extra},
-        "rabbitmq": {"order_create_durable": True, "order_queue_shards": args.order_queue_shards, "order_queues": oqs, "erl_args": args.mq_erl_args},
+        "rabbitmq": {"order_create_durable": True, "all_tracked_queues_durable": True, "order_queue_shards": args.order_queue_shards, "order_queues": oqs, "tracked_queues": tqs, "erl_args": args.mq_erl_args},
         "resources": {
             "app_cpus": args.app_cpus, "app_mem": args.app_mem, "app_heap": args.app_heap, "app_gc": args.app_gc.upper(),
             "mysql_cpus": args.mysql_cpus, "mysql_mem": args.mysql_mem,
@@ -459,7 +503,7 @@ def wait_drain_and_reconcile(voucher_id, buckets, per_bucket, ids_tsv_path, expe
             db_catchup_sec = time.monotonic() - t_wait_start
         pending_len = int(redis_cli("HLEN", f"seckill:pending:{voucher_id}") or "0")
         qs = mq_queues_snapshot(tqs)
-        all_q_zero = len(qs) == len(tqs) and all(v["ready"] == 0 and v["unacked"] == 0 for v in qs.values())
+        all_q_zero = all_tracked_queues_clean(qs, tqs)
         if db_cnt == expected_count and pending_len == 0 and all_q_zero:
             all_quiet_sec = time.monotonic() - t_wait_start
             break
@@ -541,13 +585,35 @@ def wait_drain_and_reconcile(voucher_id, buckets, per_bucket, ids_tsv_path, expe
     redis_users_raw = docker_exec(C_REDIS, ["redis-cli", "-h", "127.0.0.1", "-p", "6379",
                                             "SMEMBERS", f"seckill:order:{voucher_id}"]).stdout
     redis_users = {int(x) for x in redis_users_raw.splitlines() if x.strip()}
-    qs = mq_queues_snapshot(tqs)
-    all_tracked_zero = len(qs) == len(tqs) and all(v["ready"] == 0 and v["unacked"] == 0 for v in qs.values())
+    redis_users_sorted_path = f"{base_prefix}_redis_users_sorted.tsv"
+    with open(redis_users_sorted_path, "w", encoding="utf-8", newline="\n") as fr:
+        for uid in sorted(redis_users):
+            fr.write(f"{uid}\n")
+    redis_users_sorted_sha256 = sha256_file(redis_users_sorted_path)
+
+    db_users_sorted_path = f"{base_prefix}_db_users_sorted.tsv"
+    with open(db_users_sorted_path, "w", encoding="utf-8", newline="\n") as fd:
+        for uid in sorted(db_users):
+            fd.write(f"{uid}\n")
+    db_users_sorted_sha256 = sha256_file(db_users_sorted_path)
+
+    mq_deadline = time.monotonic() + 12.0
+    qs, mq_raw_body = mq_queues_snapshot(tqs, return_raw=True)
+    all_tracked_zero = all_tracked_queues_clean(qs, tqs)
+    while not all_tracked_zero and time.monotonic() < mq_deadline:
+        time.sleep(0.25)
+        qs, mq_raw_body = mq_queues_snapshot(tqs, return_raw=True)
+        all_tracked_zero = all_tracked_queues_clean(qs, tqs)
+        if all_tracked_zero:
+            all_quiet_sec = time.monotonic() - t_wait_start
+    mq_raw_path = f"{base_prefix}_mq_queues_final_raw.json"
+    pathlib.Path(mq_raw_path).write_text(mq_raw_body or "", encoding="utf-8")
+    mq_raw_sha256 = sha256_file(mq_raw_path)
 
     missing_in_db = len(http_pairs - db_pairs)
     extra_in_db = len(db_pairs - http_pairs)
     expected_remaining = per_bucket * buckets - len(db_pairs)
-    redis_users_equal = (redis_users == db_users)
+    redis_users_equal = (redis_users == db_users) and (redis_users_sorted_sha256 == db_users_sorted_sha256)
     stock_conserved = (buckets_ok and db_stock_sum == expected_remaining and redis_stock == db_stock_sum)
     no_dups = (http_lines == len(http_pairs) == len(http_orders) == len(http_users) == len(db_pairs))
 
@@ -569,6 +635,10 @@ def wait_drain_and_reconcile(voucher_id, buckets, per_bucket, ids_tsv_path, expe
         "pairs_sha256_equal": (http_sorted_sha256 == db_sorted_sha256),
         "db_rows_raw_sha256": db_raw_sha256,
         "db_buckets_raw_sha256": buckets_raw_sha256,
+        "redis_users_sorted_sha256": redis_users_sorted_sha256,
+        "db_users_sorted_sha256": db_users_sorted_sha256,
+        "users_sha256_equal": (redis_users_sorted_sha256 == db_users_sorted_sha256),
+        "mq_queues_final_raw_sha256": mq_raw_sha256,
         "http_accepted_lines": http_lines,
         "db_orders": len(db_pairs),
         "missing_in_db": missing_in_db,
@@ -659,7 +729,7 @@ def run_openloop_tier(args, voucher_id, rate, duration, user_base, out_dir, tag,
         pend = int(redis_cli("HLEN", f"seckill:pending:{voucher_id}") or "0")
         qs = mq_queues_snapshot(tqs)
         mq_r, mq_u = sum_order_queues(qs, oqs)
-        all_tqs_zero = len(qs) == len(tqs) and all(v["ready"] == 0 and v["unacked"] == 0 for v in qs.values())
+        all_tqs_zero = all_tracked_queues_clean(qs, tqs)
         samples.append({
             "mono_ns": now_mono,
             "epoch_ms": now_ms,

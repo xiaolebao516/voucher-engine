@@ -28,7 +28,7 @@
 | `before_fix_df87f19_race.log` | 修复前基线 `df87f19` | `LateBrokerCallbackRaceTest` **4/5 失败**（注：测试 3「客户端合成 NACK」在 `df87f19` 原本已通过；4 项失败分别为：①迟到真实 `basic.nack`、②迟到真实 `mandatory basic.return+ack`、③同步发送异常后半写、④`realFailureWithoutDirectRollbackStillConvergesOnBothTransientAndPermanentPaths` 同步失败直接回滚 Redis，均出现 `expected: <127> but was: <128>`） |
 | `before_fix_c56cdd8_tombstone.log` | M1 初版 `c56cdd8` | 墓碑边界测试 **2/2 失败**：永久失败写 `status=4` 墓碑后，同用户恢复复购返回 HTTP 成功但 DB 0 有效单；二次永久失败误走 `alreadyCommittedCleared` 泄漏 1 库存 |
 | `ddl_migration_003_verify.log` | `003` 迁移核验 | 真实 MySQL 8.0 双 1 下新库 `init.sql` 与旧表执行 `003` 迁移后的完整 `SHOW CREATE TABLE` 原文 |
-| `after_v2_2_failclosed_14.log` | 最终代码 `c4aa42f` | `RabbitQueueInspectorFailClosedTest` **4/4** + `LateBrokerCallbackRaceTest` **10/10** 全通：含 **7 天（604,800s）原子 `orderId` 退库守卫 + HSCAN 批内去重**（不依赖 `HDEL==1`，不称永久幂等）、非 0 分片积压拦截、以及**真实缺失队列（AMQP `getQueueInfo==null` / Mgmt HTTP 200 缺队列）与 HTTP 200 缺计数字段 fail-closed** 拒绝恢复补偿与静默对账 |
+| `after_v2_2_failclosed_14.log` | 最终代码 `c4aa42f` | `RabbitQueueInspectorFailClosedTest` **4/4** + `LateBrokerCallbackRaceTest` **10/10** 全通：含 **7 天（604,800s）原子 `orderId` 退库守卫 + HSCAN 批内去重**（不依赖 `HDEL==1`，不称永久幂等）、非 0 分片积压拦截；第 10 项严格区分 **10A（真实 RabbitMQ Broker 缺失队列 `order.create.queue.4`，真实 AMQP `getQueueInfo==null` + 真实 Mgmt HTTP 200 缺队列）** 与 **10B（确定性注入 HTTP 200 缺 `messages_unacknowledged` 计数字段）**，均 fail-closed 拒绝恢复补偿与静默对账 |
 | `after_v2_2_77_full.log` | 最终代码 `c4aa42f` | 单次连续 `mvn test -DreuseForks=false`（`TZ=Asia/Shanghai`）**18 类 77/77 全通过**（0 失败、0 错误、0 跳过） |
 
 ## 4. 三项容量指标对照（严格区分全功能在线口径、控制变量归因与主链路隔离口径）
@@ -37,6 +37,8 @@
 - **本地全量原始归档（含每轮原始 `samples`、`ids`、有序 HTTP/DB 原始导出 TSV 与逐文件 SHA256SUMS，不推公开 Git）**：
   - 主链路隔离全量 582 文件（Dot 保全）：`D:/wyl/_archive/voucher-capacity-1229-raw-evidence/ve1229-runs.tar.gz`（793,996,737 bytes，SHA-256 `034a4b6909ba0ca15d1bfe3c2a7f14d9450471dd43d554cbc0035d0d0871ba57`）
   - V2.2 全功能与控制变量全量 431 文件（含 Raw MySQL 导出 TSV）：`D:/wyl/_archive/voucher-capacity-1229-raw-evidence/v2_2_full_features.tar.gz`（378,417,387 bytes，SHA-256 `44cfa3e74dedd044c0db0c4e7d6553c61f6be18c04f144b2de6683afbdb7812a`）
+  - V2.2 证据层 fail-closed 临界复测 120 文件（含终态原始 `/api/queues/%2f` JSON、排序 Redis/DB 用户集 TSV 与 Raw MySQL 导出 TSV）：`D:/wyl/_archive/voucher-capacity-1229-raw-evidence/v2_2_fc_confirm.tar.gz`（69,021,041 bytes，SHA-256 `f9e62e06a8076a63f4f13c3bfdbb1d2246d665f8a74cd1fbb0ab03475dd79ca6`）
+  - **历史证据边界说明**：早期归档 `ve1229-runs.tar.gz` 与 `v2_2_full_features.tar.gz` 采集时，`run_bench.py` 的 `mq_queues_snapshot` 尚存在缺失 `messages_ready`/`messages_unacknowledged` 字段默认置 0 的隐患且未落盘原始 Management HTTP JSON 及排序 Redis 用户集 TSV（Redis 用户集仅在内存比较）。后续已修复脚本并新增第 4.4 节最小必要临界复测补证，新/旧证据与口径严格分列、不混合。
 
 ### 发压器空服校准（排除发压器瓶颈）
 - `OpenLoopLoadGen`（16×64 = 1,024 低 GC `int[]` 连接，1536m 堆，`CLOCK_MONOTONIC`）对 `NullHttpServer` 5s 校准：
@@ -44,7 +46,7 @@
   - `65,000 req/s`：`written=324,992/325,000`, `acc_qps=64,995.8`, `disp_p99=12.36ms`, `http_p99=0.54ms`, `mono_ok=True`
 
 ### 4.1 口径 1：全功能在线口径（`c4aa42f`，全部保护与后台任务 100% 开启）
-配置：`rate-limit=true`（用户桶 `5/2`，全局桶 `600000/100000`，每请求真实执行 `token_bucket.lua`）、`timeout-scan=true`、`reconcile=true`、`pending-recovery=true`、`refund-relay=true`、`cache-refresh=true`；4 持久化分片、`c8×b500×pf150×rt15`、`hikari=16`、`pub 8×8/8cb`、Tomcat `400`、MySQL `1G` BP + `1G` Redo、Redis `--io-threads 2`。所有轮次均完成双方有序 `(orderId, userId)` Raw DB 导出 SHA-256 一致性核验（`sha_eq=True, recon=True`），并区分 `db_catchup`（MySQL 追齐）与 `all_quiet`（含 pending=0 与 RabbitMQ Management API 5s 统计归零）。
+配置：`rate-limit=true`（**实验阈值**：用户桶 `user-capacity=5 / user-rate=2`，全局桶 `global-capacity=600000 / global-rate=100000`，参数名与生产 `@Value` 完全一致，每请求真实执行 `token_bucket.lua`）、`timeout-scan=true`、`reconcile=true`、`pending-recovery=true`、`refund-relay=true`、`cache-refresh=true`；4 持久化分片、`c8×b500×pf150×rt15`、`hikari=16`、`pub 8×8/8cb`、Tomcat `400`、MySQL `1G` BP + `1G` Redo、Redis `--io-threads 2`。所有轮次均完成双方有序 `(orderId, userId)` Raw DB 导出 SHA-256 一致性核验（`sha_eq=True, recon=True`），并区分 `db_catchup`（MySQL 追齐）与 `all_quiet`（含 pending=0 与 RabbitMQ Management API 5s 统计归零）。
 
 | 指标 | 已测最高 3/3 档 / 本机已测最高 | 紧邻首失败 / 边缘档 | 瓶颈与说明 |
 |---|---|---|---|
@@ -67,3 +69,18 @@
 | **A. HTTP 15s** | `18,000 req/s`（24k `disp_p99=420ms` 失败） | **已测最高 3/3 档 `34,000 req/s`**（均值 `33,995.2/s`, `http_p99` 均 `32.20ms`） | `32k` 首轮冷起曾 2/3、`36k` 2/3、`38k` 0/3 |
 | **B. 持续落库 30s** | `18,000 req/s`（`17,925 TPS`；21k 失败） | **已测最高 3/3 档 `28,000 req/s`**（均值 `27,736.1 TPS`, `catchup=0.537s`） | `30k` 0/3 首失败档 |
 | **C. 纯 MQ 排空** | `28,360 total / 30,688 steady TPS`（N=300k×2） | 本机 4 核 MQ 接近满载已测最高：`c8` **`107,510 total / 118,877 steady`**、`c16` **`112,651 total / 124,904 steady`**（N=500k×3） | 无严格首失败档，4 核 MQ 达 `389%/400%` |
+
+### 4.4 证据层 fail-closed 压测脚本修复与最小必要临界复测补证（固定生产代码 `c4aa42f`）
+针对独审续回发现的证据层隐患，已加固 `experiments/capacity-1229/run_bench.py`（`src/` 与 `pom.xml` 相对 `c4aa42f` 零改动）：
+- `parse_mq_queues_payload` + `all_tracked_queues_clean` 严格 fail-closed：缺队列、缺 `messages_ready`/`messages_unacknowledged`、布尔或非整数类型、负值、或 `durable != true` 一律判定无效（6/6 解析器单测通过）；启动校验全部 9 条追踪队列齐全且 `durable=true`；
+- `wait_drain_and_reconcile` 落盘终态原始 `/api/queues/%2f` 响应（`*_mq_queues_final_raw.json` + SHA-256，已随紧凑结果提交至 `results/v2_2_fc_confirm/`）、排序 Redis 用户集（`*_redis_users_sorted.tsv`）与排序 DB 用户集（`*_db_users_sorted.tsv`），并将 `users_sha256_equal` 与 `all_tracked_queues_zero` 纳入 `verified` 强门禁（终态队列快照带 12s 轮询以消化 RabbitMQ Management API 5s 统计延迟，仍严格 fail-closed）。
+
+在完全相同的硬件隔离配置下，对各口径关键档位执行最小必要复测 **5/5 全部通过**（完整原始文件归档于 `v2_2_fc_confirm.tar.gz`）：
+
+| 复测项（`c4aa42f`） | 口径开关 | 关键实测结果 | 强门禁校验（原始落盘 SHA-256） |
+|---|---|---|---|
+| `full_http_10k`（15s @ 10k） | 全功能开启（限流实验阈值 `600k/100k`） | `acc=10,000.0/s`, `disp_p99=0.10ms`, `http_p99=29.37ms`, `db_catchup=0.239s`, `all_quiet=7.862s` | `verified=True`, `pairs_sha256_equal=True`, `users_sha256_equal=True`, `9/9 durable & zero`, `pending=0` |
+| `full_sust_10k`（30s @ 10k） | 全功能开启（限流实验阈值 `600k/100k`） | `acc=9,995.77/s`, `db_win=9,940.15 TPS`, `db_mid=9,965.12`, `http_p99=49.31ms`, `db_catchup=0.311s`, `all_quiet=7.832s` | `verified=True`, `pairs_sha256_equal=True`, `users_sha256_equal=True`, `9/9 durable & zero`, `pending=0` |
+| `full_drain_c8`（N=500k, `c8×b500`） | 全功能开启（限流实验阈值 `600k/100k`） | `total_s=4.9615s`, `total_tps=100,775.98`, `steady_10_90_tps=111,621.89`, `all_quiet=4.83s` | `verified=True`, `pairs_sha256_equal=True`, `users_sha256_equal=True`, `9/9 durable & zero`, `pending=0` |
+| `tasks_on_norl_http_34k`（15s @ 34k） | `timeout-scan=true` + `reconcile=true`，`rate-limit=false` | `acc=33,995.93/s`, `disp_p99=11.54ms`, `http_p99=30.95ms`, `db_win=32,813.17`, `db_mid=34,010.66`, `db_catchup=2.215s`, `all_quiet=7.937s` | `verified=True`, `pairs_sha256_equal=True`, `users_sha256_equal=True`, `9/9 durable & zero`, `pending=0` |
+| `tasks_on_norl_sust_28k`（30s @ 28k） | `timeout-scan=true` + `reconcile=true`，`rate-limit=false` | `acc=27,999.77/s`, `disp_p99=0.16ms`, `http_p99=26.67ms`, `db_win=27,477.97 TPS`, `db_mid=28,022.04`, `db_catchup=0.545s`, `all_quiet=8.201s` | `verified=True`, `pairs_sha256_equal=True`, `users_sha256_equal=True`, `9/9 durable & zero`, `pending=0` |
