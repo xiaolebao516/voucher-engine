@@ -1,0 +1,21 @@
+# Command: python3 -B -m unittest -v experiments/capacity-1229/test_run_bench_fail_closed.py
+# Timestamp: 2026-12-29T23:31:47+08:00
+# Python: Python 3.12.3
+# run_bench.py SHA256: 19c366e023ae678d6db498057367be70de3c99bbddf1b64323bc2c70edd0e7f2
+# test_run_bench_fail_closed.py SHA256: bd34b0f54165111f7c365380c796298a1ef37a3d6d435213cbae0277fc11fe3e
+---
+test_01_valid_nine_durable_zero_queues (experiments.capacity-1229.test_run_bench_fail_closed.RunBenchFailClosedParserTest.test_01_valid_nine_durable_zero_queues) ... ok
+test_02_missing_tracked_queue_fails_closed (experiments.capacity-1229.test_run_bench_fail_closed.RunBenchFailClosedParserTest.test_02_missing_tracked_queue_fails_closed) ... ok
+test_03_missing_messages_ready_fails_closed (experiments.capacity-1229.test_run_bench_fail_closed.RunBenchFailClosedParserTest.test_03_missing_messages_ready_fails_closed) ... ok
+test_04_missing_messages_unacknowledged_fails_closed (experiments.capacity-1229.test_run_bench_fail_closed.RunBenchFailClosedParserTest.test_04_missing_messages_unacknowledged_fails_closed) ... ok
+test_05_bool_as_int_fails_closed (experiments.capacity-1229.test_run_bench_fail_closed.RunBenchFailClosedParserTest.test_05_bool_as_int_fails_closed) ... ok
+test_06_string_or_float_non_int_fails_closed (experiments.capacity-1229.test_run_bench_fail_closed.RunBenchFailClosedParserTest.test_06_string_or_float_non_int_fails_closed) ... ok
+test_07_negative_count_fails_closed (experiments.capacity-1229.test_run_bench_fail_closed.RunBenchFailClosedParserTest.test_07_negative_count_fails_closed) ... ok
+test_08_non_durable_or_non_bool_durable_fails_closed (experiments.capacity-1229.test_run_bench_fail_closed.RunBenchFailClosedParserTest.test_08_non_durable_or_non_bool_durable_fails_closed) ... ok
+test_09_nonzero_ready_or_unacked_fails_clean_gate (experiments.capacity-1229.test_run_bench_fail_closed.RunBenchFailClosedParserTest.test_09_nonzero_ready_or_unacked_fails_clean_gate) ... ok
+test_10_empty_or_malformed_json_fails_closed (experiments.capacity-1229.test_run_bench_fail_closed.RunBenchFailClosedParserTest.test_10_empty_or_malformed_json_fails_closed) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 0.000s
+
+OK
