@@ -280,9 +280,10 @@ def start_stack(args, use_drain_launcher=False):
     if args.app_extra:
         app_opts.extend(args.app_extra.split())
 
+    gc_flag = "-XX:+UseZGC" if args.app_gc.upper() == "ZGC" else "-XX:+UseG1GC"
     jvm_opts = [
         f"-Xms{args.app_heap}", f"-Xmx{args.app_heap}",
-        "-XX:+UseG1GC", "-XX:+AlwaysPreTouch",
+        gc_flag, "-XX:+AlwaysPreTouch",
         "-Duser.timezone=Asia/Shanghai",
     ]
 
@@ -350,7 +351,7 @@ def start_stack(args, use_drain_launcher=False):
         "redis": {"appendonly": aof, "appendfsync": afs, "maxmemory_policy": pol, "maxmemory": args.redis_maxmemory, "extra": args.redis_extra},
         "rabbitmq": {"order_create_durable": True, "order_queue_shards": args.order_queue_shards, "order_queues": oqs, "erl_args": args.mq_erl_args},
         "resources": {
-            "app_cpus": args.app_cpus, "app_mem": args.app_mem, "app_heap": args.app_heap,
+            "app_cpus": args.app_cpus, "app_mem": args.app_mem, "app_heap": args.app_heap, "app_gc": args.app_gc.upper(),
             "mysql_cpus": args.mysql_cpus, "mysql_mem": args.mysql_mem,
             "mq_cpus": args.mq_cpus, "mq_mem": args.mq_mem,
             "redis_cpus": args.redis_cpus, "redis_mem": args.redis_mem,
@@ -827,6 +828,7 @@ def main():
     p.add_argument("--app-cpus", default="0-11")
     p.add_argument("--app-mem", default="3g")
     p.add_argument("--app-heap", default="2g")
+    p.add_argument("--app-gc", default="G1GC")
     p.add_argument("--mysql-cpus", default="12-17")
     p.add_argument("--mysql-mem", default="2g")
     p.add_argument("--mysql-buffer-pool", default="256M")

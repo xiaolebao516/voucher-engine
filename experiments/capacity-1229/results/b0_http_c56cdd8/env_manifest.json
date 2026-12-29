@@ -1,0 +1,47 @@
+{
+  "git_sha": "c56cdd8b6321dea2a7ab01edff1c6f00dea2d03a",
+  "jar_sha256": "6535909edfc18146b8690bc8a7a6267f9d1df42243e25990f7fc5e493f85101f",
+  "mysql": {
+    "sync_binlog": 1,
+    "innodb_flush_log_at_trx_commit": 1,
+    "log_bin": 1,
+    "transaction_isolation": "REPEATABLE-READ",
+    "innodb_buffer_pool_size": 268435456,
+    "max_connections": 200
+  },
+  "redis": {
+    "appendonly": "yes",
+    "appendfsync": "everysec",
+    "maxmemory_policy": "noeviction",
+    "maxmemory": "768mb"
+  },
+  "rabbitmq": {
+    "order_create_durable": true,
+    "erl_args": "+S 4:4 +A 8"
+  },
+  "resources": {
+    "app_cpus": "0-11",
+    "app_mem": "3g",
+    "app_heap": "2g",
+    "mysql_cpus": "12-17",
+    "mysql_mem": "2g",
+    "mq_cpus": "18-21",
+    "mq_mem": "1536m",
+    "redis_cpus": "22-23",
+    "redis_mem": "1g",
+    "loadgen_cpus": "24-31"
+  },
+  "app_config": {
+    "hikari_max_pool": 10,
+    "consumer_concurrency": 4,
+    "consumer_batch_size": 250,
+    "consumer_prefetch": 500,
+    "consumer_receive_timeout": 10,
+    "pub_connections": 4,
+    "pub_channels": 8,
+    "pub_callbacks": 4,
+    "buckets": 16,
+    "app_extra": "",
+    "mysql_extra": ""
+  }
+}
