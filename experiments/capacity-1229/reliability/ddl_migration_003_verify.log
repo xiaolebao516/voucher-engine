@@ -1,0 +1,47 @@
+=== FRESH SCHEMA (init.sql) ===
+*************************** 1. row ***************************
+       Table: tb_voucher_order
+Create Table: CREATE TABLE `tb_voucher_order` (
+  `id` bigint NOT NULL COMMENT '全局唯一订单ID(雪花算法/Redis生成，不用自增)',
+  `user_id` bigint NOT NULL COMMENT '用户ID',
+  `voucher_id` bigint NOT NULL COMMENT '优惠券ID',
+  `stock_bucket_id` int DEFAULT NULL COMMENT '实际扣减桶，NULL 表示旧模式',
+  `status` tinyint NOT NULL DEFAULT '0' COMMENT '状态机：0-待核销 1-锁定中 2-已核销 3-已过期退还 4-已补偿作废墓碑(不占一人一单)',
+  `active_user_id` bigint GENERATED ALWAYS AS ((case when (`status` = 4) then NULL else `user_id` end)) STORED COMMENT '仅非墓碑订单参与一人一单唯一约束',
+  `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '抢券时间',
+  `use_time` datetime DEFAULT NULL COMMENT '核销时间',
+  `refund_time` datetime DEFAULT NULL COMMENT '过期退还时间',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_user_voucher` (`active_user_id`,`voucher_id`),
+  KEY `idx_status_create_time` (`status`,`create_time`,`id`,`voucher_id`,`user_id`,`stock_bucket_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='优惠券订单表'
+=== LEGACY SCHEMA -> 003 MIGRATION CHECK ===
+*************************** 1. row ***************************
+       Table: tb_voucher_order
+Create Table: CREATE TABLE `tb_voucher_order` (
+  `id` bigint NOT NULL,
+  `user_id` bigint NOT NULL,
+  `voucher_id` bigint NOT NULL,
+  `stock_bucket_id` int DEFAULT NULL,
+  `status` tinyint NOT NULL DEFAULT '0',
+  `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `use_time` datetime DEFAULT NULL,
+  `refund_time` datetime DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_user_voucher` (`user_id`,`voucher_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+*************************** 1. row ***************************
+       Table: tb_voucher_order
+Create Table: CREATE TABLE `tb_voucher_order` (
+  `id` bigint NOT NULL,
+  `user_id` bigint NOT NULL,
+  `voucher_id` bigint NOT NULL,
+  `stock_bucket_id` int DEFAULT NULL,
+  `status` tinyint NOT NULL DEFAULT '0' COMMENT '状态机：0-待核销 1-锁定中 2-已核销 3-已过期退还 4-已补偿作废墓碑(不占一人一单)',
+  `active_user_id` bigint GENERATED ALWAYS AS ((case when (`status` = 4) then NULL else `user_id` end)) STORED COMMENT '仅非墓碑订单参与一人一单唯一约束',
+  `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `use_time` datetime DEFAULT NULL,
+  `refund_time` datetime DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_user_voucher` (`active_user_id`,`voucher_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci

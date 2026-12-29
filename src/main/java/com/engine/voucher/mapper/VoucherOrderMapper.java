@@ -87,18 +87,23 @@ public interface VoucherOrderMapper extends BaseMapper<VoucherOrder> {
     List<VoucherOrder> selectIdAndStatusByIds(@Param("ids") List<Long> ids);
 
     /**
-     * 补偿线性化围栏（status=4 已补偿作废墓碑，不扣 DB 库存）：
-     * 在执行 Redis 退库前先在 MySQL 原子抢占 PRIMARY(id) 与 uk_user_voucher(user_id, voucher_id)：
-     * - 返回 1：占位成功，任何迟到/滞留的同 orderId MQ 消息后续在 OrderCreateConsumer 中均会被主键拦截并幂等跳过，彻底杜绝补偿后又落库超卖；
-     * - 返回 0：并发消费者已先提交同 orderId 或同用户有效单（或上轮补偿中断已写下墓碑），必须由调用方复核状态，严禁盲目回滚！
+     * 补偿线性化围栏（两段单事务：先以 status=5 让 active_user_id=userId 同时原子抢占 PRIMARY(id) 与
+     * uk_user_voucher(active_user_id, voucher_id)，同一事务内立即转为 status=4 释放 uk_user_voucher）：
+     * - 返回 1：证明库中既无同 orderId 也无该用户该券的非墓碑订单，可立即转为 status=4（保留 PRIMARY(id) 永久拦截迟到僵尸消息，
+     *   同时允许服务恢复后同用户重新合法抢券）；
+     * - 返回 0：已存在同 orderId（含历史中断的 status=4 墓碑）或同用户有效非墓碑订单，严禁盲目回滚！
      */
     @Insert("INSERT IGNORE INTO tb_voucher_order (id, user_id, voucher_id, stock_bucket_id, status, create_time, refund_time) " +
-            "VALUES (#{orderId}, #{userId}, #{voucherId}, NULL, 4, NOW(), NOW())")
-    int insertCancelledTombstone(@Param("orderId") Long orderId,
-                                 @Param("userId") Long userId,
-                                 @Param("voucherId") Long voucherId);
+            "VALUES (#{orderId}, #{userId}, #{voucherId}, NULL, 5, NOW(), NOW())")
+    int insertClaimingTombstone(@Param("orderId") Long orderId,
+                                @Param("userId") Long userId,
+                                @Param("voucherId") Long voucherId);
 
-    /** 兜底补偿前按业务唯一键二次确认，防止同用户换单号已成单却被误补偿。 */
-    @Select("SELECT COUNT(*) FROM tb_voucher_order WHERE user_id = #{userId} AND voucher_id = #{voucherId}")
-    int countByUserAndVoucher(@Param("userId") Long userId, @Param("voucherId") Long voucherId);
+    /** 在同一事务内将抢占成功的临时 status=5 原子收口为 status=4（active_user_id=NULL，外部事务不可见 5）。 */
+    @Update("UPDATE tb_voucher_order SET status = 4 WHERE id = #{orderId} AND status = 5")
+    int finalizeCancelledTombstone(@Param("orderId") Long orderId);
+
+    /** 兜底补偿前按有效非墓碑唯一键二次确认（status <> 4），防止旧 status=4 墓碑误充当有效成单。 */
+    @Select("SELECT COUNT(*) FROM tb_voucher_order WHERE active_user_id = #{userId} AND voucher_id = #{voucherId}")
+    int countActiveByUserAndVoucher(@Param("userId") Long userId, @Param("voucherId") Long voucherId);
 }

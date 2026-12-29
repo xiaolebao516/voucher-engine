@@ -18,9 +18,11 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -77,9 +79,17 @@ public class RabbitQueueInspector {
         }
     }
 
+    @FunctionalInterface
+    interface ManagementQueuesFetcher {
+        ManagementHttpResult fetch(URI uri, String basicAuth, long timeoutMs) throws Exception;
+    }
+
+    record ManagementHttpResult(int statusCode, String body) {}
+
     private final AmqpAdmin amqpAdmin;
     private final RabbitProperties rabbitProperties;
     private final HttpClient httpClient;
+    private volatile ManagementQueuesFetcher managementFetcher;
 
     @Value("${seckill.reconcile.rabbitmq-management-port:15672}")
     private int managementPort;
@@ -87,26 +97,69 @@ public class RabbitQueueInspector {
     @Value("${seckill.reconcile.rabbitmq-management-timeout-ms:2000}")
     private long managementTimeoutMs;
 
+    @Value("${seckill.mq.order-queue-shards:4}")
+    private int orderQueueShards = 4;
+
+    private List<String> allTrackedQueues() {
+        List<String> list = new ArrayList<>(RabbitMqConfig.allOrderCreateQueueNames(orderQueueShards));
+        list.add(RabbitMqConfig.ORDER_RETRY_5S_QUEUE);
+        list.add(RabbitMqConfig.ORDER_RETRY_30S_QUEUE);
+        list.add(RabbitMqConfig.ORDER_DLQ_QUEUE);
+        list.add(RabbitMqConfig.ORDER_DELAY_QUEUE);
+        list.add(RabbitMqConfig.ORDER_TIMEOUT_DLQ);
+        return list;
+    }
+
+    private Set<String> orderPipelineQueueSet() {
+        Set<String> set = new LinkedHashSet<>(RabbitMqConfig.allOrderCreateQueueNames(orderQueueShards));
+        set.add(RabbitMqConfig.ORDER_RETRY_5S_QUEUE);
+        set.add(RabbitMqConfig.ORDER_RETRY_30S_QUEUE);
+        set.add(RabbitMqConfig.ORDER_DLQ_QUEUE);
+        return set;
+    }
+
     public RabbitQueueInspector(AmqpAdmin amqpAdmin, RabbitProperties rabbitProperties) {
         this.amqpAdmin = amqpAdmin;
         this.rabbitProperties = rabbitProperties;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(2))
                 .build();
+        this.managementFetcher = (uri, basicAuth, timeoutMs) -> {
+            HttpRequest req = HttpRequest.newBuilder(uri)
+                    .timeout(Duration.ofMillis(Math.max(500L, timeoutMs)))
+                    .header("Authorization", "Basic " + basicAuth)
+                    .GET()
+                    .build();
+            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            return new ManagementHttpResult(resp.statusCode(), resp.body());
+        };
     }
 
-    /** 检查全部 6 条订单/重试/延迟/死信队列的 ready + unacked 状态。 */
+    /** 检查全部下单分片队列及 5 条重试/延迟/死信队列的 ready + unacked 状态（严格 fail-closed）。 */
     public QueueAuditSnapshot inspect() {
+        List<String> trackedQueues = allTrackedQueues();
+        Set<String> orderPipelineSet = orderPipelineQueueSet();
         Map<String, Integer> amqpReadyMap = new LinkedHashMap<>();
         boolean amqpOk = true;
         String err = null;
-        for (String q : ALL_SIX_QUEUES) {
+        for (String q : trackedQueues) {
             try {
                 QueueInformation info = amqpAdmin.getQueueInfo(q);
-                amqpReadyMap.put(q, info != null ? Math.max(0, info.getMessageCount()) : 0);
+                if (info == null) {
+                    // Fail-closed：目标队列缺失或未声明时绝不可视作 0 积压
+                    amqpOk = false;
+                    if (err == null) {
+                        err = "amqp_queue_missing:" + q;
+                    }
+                    amqpReadyMap.put(q, 1);
+                } else {
+                    amqpReadyMap.put(q, Math.max(0, info.getMessageCount()));
+                }
             } catch (Exception e) {
                 amqpOk = false;
-                err = "amqp_inspect_failed:" + q;
+                if (err == null) {
+                    err = "amqp_inspect_failed:" + q;
+                }
                 amqpReadyMap.put(q, 1);
             }
         }
@@ -124,37 +177,68 @@ public class RabbitQueueInspector {
             String encodedVhost = URLEncoder.encode(vhost, StandardCharsets.UTF_8);
             URI uri = URI.create("http://" + host + ":" + managementPort + "/api/queues/" + encodedVhost);
             String basicAuth = Base64.getEncoder().encodeToString((user + ":" + pass).getBytes(StandardCharsets.UTF_8));
-            HttpRequest req = HttpRequest.newBuilder(uri)
-                    .timeout(Duration.ofMillis(Math.max(500L, managementTimeoutMs)))
-                    .header("Authorization", "Basic " + basicAuth)
-                    .GET()
-                    .build();
-            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-            if (resp.statusCode() == 200 && resp.body() != null) {
+            ManagementHttpResult resp = managementFetcher.fetch(uri, basicAuth, managementTimeoutMs);
+            if (resp != null && resp.statusCode() == 200 && resp.body() != null) {
                 JSONArray arr = JSONUtil.parseArray(resp.body());
+                Set<String> trackedSet = new LinkedHashSet<>(trackedQueues);
+                String mgmtParseErr = null;
                 for (int i = 0; i < arr.size(); i++) {
                     JSONObject obj = arr.getJSONObject(i);
                     if (obj == null) {
                         continue;
                     }
                     String name = obj.getStr("name");
-                    if (name == null || !ALL_SIX_QUEUES.contains(name)) {
+                    if (name == null || !trackedSet.contains(name)) {
                         continue;
                     }
-                    int ready = obj.getInt("messages_ready", 0);
-                    int unacked = obj.getInt("messages_unacknowledged", 0);
-                    int total = obj.getInt("messages", ready + unacked);
-                    // 若某些版本仅提供 messages，保守将差额计入 unacked
+                    Object rawReady = obj.get("messages_ready");
+                    Object rawUnacked = obj.get("messages_unacknowledged");
+                    if (!(rawReady instanceof Number readyNum) || !(rawUnacked instanceof Number unackedNum)) {
+                        // Fail-closed：缺少真实数值计数字段（如统计未就绪或精简响应）绝不可默认 0
+                        if (mgmtParseErr == null) {
+                            mgmtParseErr = "mgmt_fields_missing:" + name;
+                        }
+                        continue;
+                    }
+                    int ready = Math.max(0, readyNum.intValue());
+                    int unacked = Math.max(0, unackedNum.intValue());
+                    Object rawTotal = obj.get("messages");
+                    int total = rawTotal instanceof Number totalNum ? Math.max(0, totalNum.intValue()) : (ready + unacked);
                     int effectiveUnacked = Math.max(unacked, Math.max(0, total - ready));
-                    mgmtMap.put(name, new QueueCounts(Math.max(0, ready), Math.max(0, effectiveUnacked)));
+                    mgmtMap.put(name, new QueueCounts(ready, effectiveUnacked));
                 }
-                mgmtOk = true;
+                if (mgmtParseErr != null) {
+                    if (err == null) {
+                        err = mgmtParseErr;
+                    }
+                } else {
+                    String missingQueue = null;
+                    for (String q : trackedQueues) {
+                        if (!mgmtMap.containsKey(q)) {
+                            missingQueue = q;
+                            break;
+                        }
+                    }
+                    if (missingQueue != null) {
+                        // Fail-closed：HTTP 200 响应缺少任意被追踪队列，拒绝标记 managementVerified=true
+                        if (err == null) {
+                            err = "mgmt_queue_missing:" + missingQueue;
+                        }
+                    } else {
+                        mgmtOk = true;
+                    }
+                }
             } else {
-                err = "mgmt_http_status_" + resp.statusCode();
+                int code = resp != null ? resp.statusCode() : -1;
+                if (err == null) {
+                    err = "mgmt_http_status_" + code;
+                }
             }
         } catch (Exception e) {
-            err = "mgmt_http_error:" + e.getClass().getSimpleName();
-            log.debug("[MQ_INSPECT_MGMT_UNAVAILABLE] RabbitMQ Management API 不可达，按保守策略标记 managementVerified=false", e);
+            if (err == null) {
+                err = "mgmt_http_error:" + e.getClass().getSimpleName();
+            }
+            log.debug("[MQ_INSPECT_MGMT_UNAVAILABLE] RabbitMQ Management API 不可达或响应异常，按保守策略标记 managementVerified=false", e);
         }
 
         Map<String, QueueCounts> merged = new LinkedHashMap<>();
@@ -163,7 +247,7 @@ public class RabbitQueueInspector {
         int orderReady = 0;
         int orderUnacked = 0;
 
-        for (String q : ALL_SIX_QUEUES) {
+        for (String q : trackedQueues) {
             int amqpR = amqpReadyMap.getOrDefault(q, 0);
             QueueCounts mc = mgmtMap.get(q);
             int ready = mc != null ? Math.max(amqpR, mc.ready()) : amqpR;
@@ -172,7 +256,7 @@ public class RabbitQueueInspector {
             merged.put(q, counts);
             allSixReady += ready;
             allSixUnacked += unacked;
-            if (ORDER_PIPELINE_QUEUES.contains(q)) {
+            if (orderPipelineSet.contains(q)) {
                 orderReady += ready;
                 orderUnacked += unacked;
             }

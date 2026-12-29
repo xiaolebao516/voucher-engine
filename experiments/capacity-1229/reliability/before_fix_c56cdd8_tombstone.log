@@ -1,0 +1,151 @@
+[INFO] Scanning for projects...
+[INFO] 
+[INFO] ---------------------< com.engine:voucher-engine >----------------------
+[INFO] Building voucher-engine 1.0.0
+[INFO]   from pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ voucher-engine ---
+[INFO] Copying 2 resources from src/main/resources to target/classes
+[INFO] Copying 9 resources from src/main/resources to target/classes
+[INFO] 
+[INFO] --- compiler:3.11.0:compile (default-compile) @ voucher-engine ---
+[INFO] Nothing to compile - all classes are up to date
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ voucher-engine ---
+[INFO] skip non existing resourceDirectory /work/src/test/resources
+[INFO] 
+[INFO] --- compiler:3.11.0:testCompile (default-testCompile) @ voucher-engine ---
+[INFO] Changes detected - recompiling the module! :source
+[INFO] Compiling 17 source files with javac [debug release 17] to target/test-classes
+[INFO] 
+[INFO] --- surefire:3.1.2:test (default-test) @ voucher-engine ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+[INFO] Running com.engine.voucher.LateBrokerCallbackRaceTest
+19:42:10.516 [main] INFO org.springframework.test.context.support.AnnotationConfigContextLoaderUtils -- Could not detect default configuration classes for test class [com.engine.voucher.LateBrokerCallbackRaceTest]: LateBrokerCallbackRaceTest does not declare any static, non-private, non-final, nested classes annotated with @Configuration.
+19:42:12.334 [main] INFO org.springframework.boot.test.context.SpringBootTestContextBootstrapper -- Found @SpringBootConfiguration com.engine.voucher.VoucherEngineApplication for test class com.engine.voucher.LateBrokerCallbackRaceTest
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::                (v3.2.5)
+
+2026-12-29 19:42:13.326 [main] [INFO ] [NO_TRACE] c.e.v.LateBrokerCallbackRaceTest - Starting LateBrokerCallbackRaceTest using Java 17.0.15 with PID 113 (started by root in /work)
+2026-12-29 19:42:13.327 [main] [INFO ] [NO_TRACE] c.e.v.LateBrokerCallbackRaceTest - No active profile set, falling back to 1 default profile: "default"
+2026-12-29 19:42:16.678 [main] [INFO ] [NO_TRACE] o.s.d.r.c.RepositoryConfigurationDelegate - Multiple Spring Data modules found, entering strict repository configuration mode
+2026-12-29 19:42:16.685 [main] [INFO ] [NO_TRACE] o.s.d.r.c.RepositoryConfigurationDelegate - Bootstrapping Spring Data Redis repositories in DEFAULT mode.
+2026-12-29 19:42:16.860 [main] [INFO ] [NO_TRACE] o.s.d.r.c.RepositoryConfigurationDelegate - Finished Spring Data repository scanning in 149 ms. Found 0 Redis repository interfaces.
+ _ _   |_  _ _|_. ___ _ |    _ 
+| | |\/|_)(_| | |_\  |_)||_|_\ 
+     /               |         
+                        3.5.7 
+2026-12-29 19:42:19.352 [main] [INFO ] [NO_TRACE] org.redisson.Version - Redisson 3.27.2
+2026-12-29 19:42:20.194 [redisson-netty-1-4] [INFO ] [NO_TRACE] o.r.connection.ConnectionsHolder - 1 connections initialized for 127.0.0.1/127.0.0.1:6379
+2026-12-29 19:42:20.290 [redisson-netty-1-19] [INFO ] [NO_TRACE] o.r.connection.ConnectionsHolder - 24 connections initialized for 127.0.0.1/127.0.0.1:6379
+2026-12-29 19:42:21.434 [main] [INFO ] [NO_TRACE] c.e.voucher.config.RabbitMqConfig - Configured StripedPublisherConnectionFactory for RabbitTemplate: connections=4, channelsPerConnection=8, callbackThreads=4
+2026-12-29 19:42:22.589 [main] [INFO ] [NO_TRACE] o.s.b.a.e.web.EndpointLinksResolver - Exposing 1 endpoint(s) beneath base path '/actuator'
+2026-12-29 19:42:22.675 [main] [INFO ] [NO_TRACE] o.s.a.r.c.CachingConnectionFactory - Attempting to connect to: [127.0.0.1:5672]
+2026-12-29 19:42:22.865 [main] [INFO ] [NO_TRACE] o.s.a.r.c.CachingConnectionFactory - Created new connection: rabbitConnectionFactory#30c01c37:0/SimpleConnection@145f1f97 [delegate=amqp://guest@127.0.0.1:5672/, localPort=52378]
+2026-12-29 19:42:23.024 [main] [INFO ] [NO_TRACE] c.e.v.LateBrokerCallbackRaceTest - Started LateBrokerCallbackRaceTest in 10.307 seconds (process running for 15.075)
+2026-12-29 19:42:23.083 [scheduling-4] [INFO ] [NO_TRACE] com.zaxxer.hikari.HikariDataSource - HikariPool-1 - Starting...
+2026-12-29 19:42:23.436 [scheduling-4] [INFO ] [NO_TRACE] com.zaxxer.hikari.pool.HikariPool - HikariPool-1 - Added connection com.mysql.cj.jdbc.ConnectionImpl@b5a5b64
+2026-12-29 19:42:23.441 [scheduling-4] [INFO ] [NO_TRACE] com.zaxxer.hikari.HikariDataSource - HikariPool-1 - Start completed.
+2026-12-29 19:42:24.410 [main] [ERROR] [NO_TRACE] c.e.v.t.SeckillPendingRecoveryTask - [ALERT][SECKILL_PENDING_COMPENSATED] 已写入 MySQL status=4 作废墓碑并原子补偿 Redis，后续迟到 MQ 消息将被主键幂等拦截，voucherId=9129008, orderId=800000122900000008, userId=91290801, voucherOnline=true, retries=5, rollbackCode=1
+2026-12-29 19:42:24.428 [main] [INFO ] [NO_TRACE] c.e.v.t.SeckillPendingRecoveryTask - [PENDING_RECOVERY_USER_COMMITTED] 墓碑占位被真实业务单拦截（并发已成单），直接清理 pending 不回滚库存，voucherId=9129008, orderId=800000122900000018, userId=91290801
+TOMBSTONE_SECOND_FAIL comp2=RecoveryStats[alreadyCommittedCleared=1, republished=0, compensated=0, deferred=0, malformedCleared=0] activeOrders=0 tombstones=1 dbStock=128 redisStock=127 inRedisSet=true pending=0
+2026-12-29 19:42:25.078 [mq-pub-confirm-1] [ERROR] [NO_TRACE] c.e.v.config.RabbitConfirmConfig - [ALERT][MQ_RETURN] 消息路由失败被退回，exchange=order.direct.exchange, routingKey=test.tomb.perm1.1798544544786, replyText=NO_ROUTE, body={"orderId":800000122900000007,"userId":91290701,"voucherId":9129007}
+2026-12-29 19:42:25.105 [mq-pub-confirm-2] [WARN ] [NO_TRACE] c.e.v.config.RabbitConfirmConfig - [SECKILL_MQ_NOT_CONFIRMED] 保留持久化 pending 交由恢复任务与 MySQL 裁决，signalType=mandatory_return, orderId=800000122900000007, ack=true, returned=true, cause=null
+2026-12-29 19:42:25.152 [main] [ERROR] [NO_TRACE] c.e.v.t.SeckillPendingRecoveryTask - [ALERT][SECKILL_PENDING_COMPENSATED] 已写入 MySQL status=4 作废墓碑并原子补偿 Redis，后续迟到 MQ 消息将被主键幂等拦截，voucherId=9129007, orderId=800000122900000007, userId=91290701, voucherOnline=true, retries=5, rollbackCode=1
+TOMBSTONE_REPURCHASE_OK firstOid=800000122900000007 secondOid=2137876890428510208 activeOrders=0 secondOrderStatus=0 dbStock=128 redisStock=127 inRedisSet=true
+[ERROR] Tests run: 2, Failures: 2, Errors: 0, Skipped: 0, Time elapsed: 15.30 s <<< FAILURE! -- in com.engine.voucher.LateBrokerCallbackRaceTest
+[ERROR] com.engine.voucher.LateBrokerCallbackRaceTest.secondPermanentFailureForSameUserMustTombstoneAndCompensateWithoutLeakingStock -- Time elapsed: 1.531 s <<< FAILURE!
+org.opentest4j.AssertionFailedError: 二次永久失败必须真实写入 O2 墓碑并补偿 Redis，不得误判为已成单 ==> expected: <1> but was: <0>
+	at org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:151)
+	at org.junit.jupiter.api.AssertionFailureBuilder.buildAndThrow(AssertionFailureBuilder.java:132)
+	at org.junit.jupiter.api.AssertEquals.failNotEqual(AssertEquals.java:197)
+	at org.junit.jupiter.api.AssertEquals.assertEquals(AssertEquals.java:150)
+	at org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:563)
+	at com.engine.voucher.LateBrokerCallbackRaceTest.secondPermanentFailureForSameUserMustTombstoneAndCompensateWithoutLeakingStock(LateBrokerCallbackRaceTest.java:695)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:569)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1511)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1511)
+
+[ERROR] com.engine.voucher.LateBrokerCallbackRaceTest.tombstoneAfterPermanentFailureMustAllowSameUserRepurchaseAfterRecovery -- Time elapsed: 0.605 s <<< FAILURE!
+org.opentest4j.AssertionFailedError: 服务恢复后同用户再次抢券成功，MySQL 必须存在 1 笔有效订单 ==> expected: <1> but was: <0>
+	at org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:151)
+	at org.junit.jupiter.api.AssertionFailureBuilder.buildAndThrow(AssertionFailureBuilder.java:132)
+	at org.junit.jupiter.api.AssertEquals.failNotEqual(AssertEquals.java:197)
+	at org.junit.jupiter.api.AssertEquals.assertEquals(AssertEquals.java:182)
+	at org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:571)
+	at com.engine.voucher.LateBrokerCallbackRaceTest.tombstoneAfterPermanentFailureMustAllowSameUserRepurchaseAfterRecovery(LateBrokerCallbackRaceTest.java:630)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:569)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1511)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1511)
+
+2026-12-29 19:42:25.242 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-2] [WARN ] [NO_TRACE] c.e.voucher.mq.OrderCreateConsumer - 批量落库回退至逐单处理，voucherId=9129007, size=1, reason=数据库库存扣减失败，库存不足
+2026-12-29 19:42:25.251 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-2] [WARN ] [NO_TRACE] c.e.voucher.mq.OrderCreateConsumer - 异步下单异常，进入5秒延迟重试队列，orderId=2137876890428510208
+com.engine.voucher.service.StockBucketService$StockExhaustedException: 数据库库存扣减失败，库存不足
+	at com.engine.voucher.service.StockBucketService.deduct(StockBucketService.java:64)
+	at com.engine.voucher.mq.OrderCreateConsumer.lambda$processSingleFallback$5(OrderCreateConsumer.java:440)
+	at com.engine.voucher.service.StockBucketService.lambda$execute$0(StockBucketService.java:46)
+	at org.springframework.transaction.support.TransactionTemplate.execute(TransactionTemplate.java:140)
+	at com.engine.voucher.service.StockBucketService.execute(StockBucketService.java:46)
+	at com.engine.voucher.mq.OrderCreateConsumer.processSingleFallback(OrderCreateConsumer.java:425)
+	at com.engine.voucher.mq.OrderCreateConsumer.handleOrderCreateBatchInternal(OrderCreateConsumer.java:176)
+	at com.engine.voucher.mq.OrderCreateConsumer.handleOrderCreateBatch(OrderCreateConsumer.java:121)
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77)
+	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:569)
+	at org.springframework.messaging.handler.invocation.InvocableHandlerMethod.doInvoke(InvocableHandlerMethod.java:169)
+	at org.springframework.amqp.rabbit.listener.adapter.KotlinAwareInvocableHandlerMethod.doInvoke(KotlinAwareInvocableHandlerMethod.java:45)
+	at org.springframework.messaging.handler.invocation.InvocableHandlerMethod.invoke(InvocableHandlerMethod.java:119)
+	at org.springframework.amqp.rabbit.listener.adapter.HandlerAdapter.invoke(HandlerAdapter.java:75)
+	at org.springframework.amqp.rabbit.listener.adapter.MessagingMessageListenerAdapter.invokeHandler(MessagingMessageListenerAdapter.java:275)
+	at org.springframework.amqp.rabbit.listener.adapter.MessagingMessageListenerAdapter.invokeHandlerAndProcessResult(MessagingMessageListenerAdapter.java:225)
+	at org.springframework.amqp.rabbit.listener.adapter.BatchMessagingMessageListenerAdapter.onMessageBatch(BatchMessagingMessageListenerAdapter.java:94)
+	at org.springframework.amqp.rabbit.listener.AbstractMessageListenerContainer.doInvokeListener(AbstractMessageListenerContainer.java:1678)
+	at org.springframework.amqp.rabbit.listener.AbstractMessageListenerContainer.actualInvokeListener(AbstractMessageListenerContainer.java:1604)
+	at org.springframework.amqp.rabbit.listener.AbstractMessageListenerContainer.invokeListener(AbstractMessageListenerContainer.java:1592)
+	at org.springframework.amqp.rabbit.listener.AbstractMessageListenerContainer.doExecuteListener(AbstractMessageListenerContainer.java:1587)
+	at org.springframework.amqp.rabbit.listener.AbstractMessageListenerContainer.executeListenerAndHandleException(AbstractMessageListenerContainer.java:1528)
+	at org.springframework.amqp.rabbit.listener.AbstractMessageListenerContainer.executeListener(AbstractMessageListenerContainer.java:1509)
+	at org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer.executeWithList(SimpleMessageListenerContainer.java:1147)
+	at org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer.doReceiveAndExecute(SimpleMessageListenerContainer.java:1136)
+	at org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer.receiveAndExecute(SimpleMessageListenerContainer.java:1018)
+	at org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer$AsyncMessageProcessingConsumer.mainLoop(SimpleMessageListenerContainer.java:1420)
+	at org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer$AsyncMessageProcessingConsumer.run(SimpleMessageListenerContainer.java:1322)
+	at java.base/java.lang.Thread.run(Thread.java:840)
+[INFO] 
+[INFO] Results:
+[INFO] 
+[ERROR] Failures: 
+[ERROR]   LateBrokerCallbackRaceTest.secondPermanentFailureForSameUserMustTombstoneAndCompensateWithoutLeakingStock:695 二次永久失败必须真实写入 O2 墓碑并补偿 Redis，不得误判为已成单 ==> expected: <1> but was: <0>
+[ERROR]   LateBrokerCallbackRaceTest.tombstoneAfterPermanentFailureMustAllowSameUserRepurchaseAfterRecovery:630 服务恢复后同用户再次抢券成功，MySQL 必须存在 1 笔有效订单 ==> expected: <1> but was: <0>
+[INFO] 
+[ERROR] Tests run: 2, Failures: 2, Errors: 0, Skipped: 0
+[INFO] 
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD FAILURE
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  25.034 s
+[INFO] Finished at: 2026-12-29T19:42:26+08:00
+[INFO] ------------------------------------------------------------------------
+[ERROR] Failed to execute goal org.apache.maven.plugins:maven-surefire-plugin:3.1.2:test (default-test) on project voucher-engine: There are test failures.
+[ERROR] 
+[ERROR] Please refer to /work/target/surefire-reports for the individual test results.
+[ERROR] Please refer to dump files (if any exist) [date].dump, [date]-jvmRun[N].dump and [date].dumpstream.
+[ERROR] -> [Help 1]
+[ERROR] 
+[ERROR] To see the full stack trace of the errors, re-run Maven with the -e switch.
+[ERROR] Re-run Maven using the -X switch to enable full debug logging.
+[ERROR] 
+[ERROR] For more information about the errors and possible solutions, please read the following articles:
+[ERROR] [Help 1] http://cwiki.apache.org/confluence/display/MAVEN/MojoFailureException

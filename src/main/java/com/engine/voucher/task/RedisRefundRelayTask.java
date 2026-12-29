@@ -44,6 +44,9 @@ public class RedisRefundRelayTask {
     private final RedissonClient redissonClient;
     private final VoucherMetrics voucherMetrics;
 
+    @Value("${seckill.refund-relay.enabled:true}")
+    private boolean enabled;
+
     @Value("${seckill.refund-relay.batch-size:500}")
     private int batchSize;
 
@@ -54,6 +57,9 @@ public class RedisRefundRelayTask {
 
     @Scheduled(fixedDelayString = "${seckill.refund-relay.fixed-delay-ms:500}")
     public void relay() {
+        if (!enabled) {
+            return;
+        }
         RLock lock = redissonClient.getLock("lock:local_message:redis_refund");
         boolean acquired = false;
         try {

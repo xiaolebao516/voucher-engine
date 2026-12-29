@@ -44,7 +44,11 @@ import static org.mockito.Mockito.doAnswer;
  */
 @SpringBootTest(properties = {
         "seckill.rate-limit.enabled=false",
-        "seckill.timeout-scan.enabled=false"
+        "seckill.timeout-scan.enabled=false",
+        "seckill.refund-relay.enabled=false",
+        "seckill.pending-recovery.enabled=false",
+        "seckill.reconcile.enabled=false",
+        "seckill.cache-refresh.enabled=false"
 })
 class BatchOrderAndTimeoutTest {
 

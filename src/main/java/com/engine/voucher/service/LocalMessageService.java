@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 
 @Service
 @Slf4j
@@ -44,7 +45,7 @@ public class LocalMessageService {
         msg.setTraceId(MDC.get(TraceConstant.TRACE_ID_KEY));
         msg.setStatus(0);
         msg.setRetryCount(0);
-        msg.setNextRetryTime(LocalDateTime.now());
+        msg.setNextRetryTime(LocalDateTime.now().truncatedTo(ChronoUnit.SECONDS));
 
         localMessageMapper.insert(msg);
 

@@ -15,7 +15,12 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.util.List;
 
 /** 使用隔离的测试数据库与真实 Redis；mock 扫描器，避免后台竞争干扰事务和脚本断言。 */
-@SpringBootTest
+@SpringBootTest(properties = {
+        "seckill.refund-relay.enabled=false",
+        "seckill.cache-refresh.enabled=false",
+        "seckill.pending-recovery.enabled=false",
+        "seckill.reconcile.enabled=false"
+})
 class RedisRefundOutboxTest {
     private static final long VOUCHER = 8600000001L;
     private static final long ORDER = 8600000002L;

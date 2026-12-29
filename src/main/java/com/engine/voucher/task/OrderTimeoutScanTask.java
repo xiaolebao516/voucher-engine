@@ -20,6 +20,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -108,7 +109,8 @@ public class OrderTimeoutScanTask {
             // 按 voucherId 升序 + bucketId 升序聚合退库，防止跨券/跨桶死锁
             TreeMap<Long, Map<Integer, Integer>> refundsByVoucher = new TreeMap<>();
             List<LocalMessage> refundMessages = new ArrayList<>(expired.size());
-            LocalDateTime now = LocalDateTime.now();
+            // 截断至秒级，避免 MySQL DATETIME(0) 将 .500-.999 向上舍入至下一秒导致即时扫描漏拉取
+            LocalDateTime now = LocalDateTime.now().truncatedTo(ChronoUnit.SECONDS);
 
             for (VoucherOrder order : expired) {
                 refundsByVoucher

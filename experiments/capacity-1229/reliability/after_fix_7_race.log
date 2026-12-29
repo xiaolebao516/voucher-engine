@@ -1,0 +1,256 @@
+[INFO] Scanning for projects...
+[INFO] 
+[INFO] ---------------------< com.engine:voucher-engine >----------------------
+[INFO] Building voucher-engine 1.0.0
+[INFO]   from pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ voucher-engine ---
+[INFO] Copying 2 resources from src/main/resources to target/classes
+[INFO] Copying 9 resources from src/main/resources to target/classes
+[INFO] 
+[INFO] --- compiler:3.11.0:compile (default-compile) @ voucher-engine ---
+[INFO] Changes detected - recompiling the module! :source
+[INFO] Compiling 46 source files with javac [debug release 17] to target/classes
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ voucher-engine ---
+[INFO] skip non existing resourceDirectory /work/src/test/resources
+[INFO] 
+[INFO] --- compiler:3.11.0:testCompile (default-testCompile) @ voucher-engine ---
+[INFO] Changes detected - recompiling the module! :source
+[INFO] Compiling 17 source files with javac [debug release 17] to target/test-classes
+[INFO] 
+[INFO] --- surefire:3.1.2:test (default-test) @ voucher-engine ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+[INFO] Running com.engine.voucher.LateBrokerCallbackRaceTest
+19:49:40.808 [main] INFO org.springframework.test.context.support.AnnotationConfigContextLoaderUtils -- Could not detect default configuration classes for test class [com.engine.voucher.LateBrokerCallbackRaceTest]: LateBrokerCallbackRaceTest does not declare any static, non-private, non-final, nested classes annotated with @Configuration.
+19:49:41.027 [main] INFO org.springframework.boot.test.context.SpringBootTestContextBootstrapper -- Found @SpringBootConfiguration com.engine.voucher.VoucherEngineApplication for test class com.engine.voucher.LateBrokerCallbackRaceTest
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::                (v3.2.5)
+
+2026-12-29 19:49:42.654 [main] [INFO ] [NO_TRACE] c.e.v.LateBrokerCallbackRaceTest - Starting LateBrokerCallbackRaceTest using Java 17.0.15 with PID 128 (started by root in /work)
+2026-12-29 19:49:42.655 [main] [INFO ] [NO_TRACE] c.e.v.LateBrokerCallbackRaceTest - No active profile set, falling back to 1 default profile: "default"
+2026-12-29 19:49:44.840 [main] [INFO ] [NO_TRACE] o.s.d.r.c.RepositoryConfigurationDelegate - Multiple Spring Data modules found, entering strict repository configuration mode
+2026-12-29 19:49:44.845 [main] [INFO ] [NO_TRACE] o.s.d.r.c.RepositoryConfigurationDelegate - Bootstrapping Spring Data Redis repositories in DEFAULT mode.
+2026-12-29 19:49:44.986 [main] [INFO ] [NO_TRACE] o.s.d.r.c.RepositoryConfigurationDelegate - Finished Spring Data repository scanning in 119 ms. Found 0 Redis repository interfaces.
+ _ _   |_  _ _|_. ___ _ |    _ 
+| | |\/|_)(_| | |_\  |_)||_|_\ 
+     /               |         
+                        3.5.7 
+2026-12-29 19:49:48.132 [main] [INFO ] [NO_TRACE] org.redisson.Version - Redisson 3.27.2
+2026-12-29 19:49:48.690 [redisson-netty-1-4] [INFO ] [NO_TRACE] o.r.connection.ConnectionsHolder - 1 connections initialized for 127.0.0.1/127.0.0.1:6379
+2026-12-29 19:49:48.749 [redisson-netty-1-19] [INFO ] [NO_TRACE] o.r.connection.ConnectionsHolder - 24 connections initialized for 127.0.0.1/127.0.0.1:6379
+2026-12-29 19:49:49.514 [main] [INFO ] [NO_TRACE] c.e.voucher.config.RabbitMqConfig - Configured StripedPublisherConnectionFactory for RabbitTemplate: connections=4, channelsPerConnection=8, callbackThreads=4
+2026-12-29 19:49:50.744 [main] [INFO ] [NO_TRACE] o.s.b.a.e.web.EndpointLinksResolver - Exposing 1 endpoint(s) beneath base path '/actuator'
+2026-12-29 19:49:50.862 [main] [INFO ] [NO_TRACE] o.s.a.r.c.CachingConnectionFactory - Attempting to connect to: [127.0.0.1:5672]
+2026-12-29 19:49:51.187 [main] [INFO ] [NO_TRACE] o.s.a.r.c.CachingConnectionFactory - Created new connection: rabbitConnectionFactory#7de5871d:0/SimpleConnection@ec1b776 [delegate=amqp://guest@127.0.0.1:5672/, localPort=39610]
+2026-12-29 19:49:51.399 [main] [INFO ] [NO_TRACE] c.e.v.LateBrokerCallbackRaceTest - Started LateBrokerCallbackRaceTest in 24.142 seconds (process running for 11.548)
+2026-12-29 19:49:51.461 [scheduling-4] [INFO ] [NO_TRACE] com.zaxxer.hikari.HikariDataSource - HikariPool-1 - Starting...
+2026-12-29 19:49:51.858 [scheduling-4] [INFO ] [NO_TRACE] com.zaxxer.hikari.pool.HikariPool - HikariPool-1 - Added connection com.mysql.cj.jdbc.ConnectionImpl@3808f03c
+2026-12-29 19:49:51.866 [scheduling-4] [INFO ] [NO_TRACE] com.zaxxer.hikari.HikariDataSource - HikariPool-1 - Start completed.
+2026-12-29 19:49:52.819 [main] [ERROR] [NO_TRACE] c.e.v.t.SeckillPendingRecoveryTask - [ALERT][SECKILL_PENDING_COMPENSATED] 已写入 MySQL status=4 作废墓碑并原子补偿 Redis，后续迟到 MQ 消息将被主键幂等拦截，voucherId=9129008, orderId=800000122900000008, userId=91290801, voucherOnline=true, retries=5, rollbackCode=1
+2026-12-29 19:49:52.847 [main] [ERROR] [NO_TRACE] c.e.v.t.SeckillPendingRecoveryTask - [ALERT][SECKILL_PENDING_COMPENSATED] 已写入 MySQL status=4 作废墓碑并原子补偿 Redis，后续迟到 MQ 消息将被主键幂等拦截，voucherId=9129008, orderId=800000122900000018, userId=91290801, voucherOnline=true, retries=5, rollbackCode=1
+TOMBSTONE_SECOND_FAIL comp2=RecoveryStats[alreadyCommittedCleared=0, republished=0, compensated=1, deferred=0, malformedCleared=0] activeOrders=0 tombstones=2 dbStock=128 redisStock=128 inRedisSet=false pending=0
+2026-12-29 19:49:53.241 [mq-pub-confirm-2] [WARN ] [NO_TRACE] o.s.amqp.rabbit.core.RabbitTemplate - Returned message but no callback available
+2026-12-29 19:49:53.250 [main] [WARN ] [NO_TRACE] c.e.v.t.SeckillPendingRecoveryTask - [PENDING_RECOVERY_REPUBLISH] 自动安全重投未落库 pending 订单，voucherId=9129002, orderId=800000122900000002, userId=91290201
+2026-12-29 19:49:53.289 [main] [WARN ] [NO_TRACE] c.e.v.config.RabbitConfirmConfig - [SECKILL_MQ_NOT_CONFIRMED] 保留持久化 pending 交由恢复任务与 MySQL 裁决，signalType=mandatory_return, orderId=800000122900000002, ack=true, returned=true, cause=null
+RACE_REAL_BROKER_RETURN committed=LedgerSnapshot[redisStock=127, dbStock=127, userInRedisSet=true, pendingPresent=true, activeDbOrders=1] afterLateCallback=LedgerSnapshot[redisStock=127, dbStock=127, userInRedisSet=true, pendingPresent=true, activeDbOrders=1]
+2026-12-29 19:49:53.294 [main] [INFO ] [NO_TRACE] c.e.v.t.SeckillPendingRecoveryTask - [PENDING_RECOVERY_CLEARED] 查库确认已落库，批量清理 pending 凭据，voucherId=9129002, count=1
+SIGNAL_CLIENT_SYNTH_NACK ack=false cause=clean channel shutdown; protocol method: #method<channel.close>(reply-code=200, reply-text=OK, class-id=0, method-id=0)
+2026-12-29 19:49:53.682 [main] [WARN ] [NO_TRACE] c.e.v.config.RabbitConfirmConfig - [SECKILL_MQ_NOT_CONFIRMED] 保留持久化 pending 交由恢复任务与 MySQL 裁决，signalType=client_synthesized_nack, orderId=800000122900000003, ack=false, returned=false, cause=clean channel shutdown; protocol method: #method<channel.close>(reply-code=200, reply-text=OK, class-id=0, method-id=0)
+2026-12-29 19:49:53.689 [main] [WARN ] [NO_TRACE] c.e.v.t.SeckillPendingRecoveryTask - [PENDING_RECOVERY_REPUBLISH] 自动安全重投未落库 pending 订单，voucherId=9129003, orderId=800000122900000003, userId=91290301
+2026-12-29 19:49:53.723 [main] [WARN ] [NO_TRACE] c.e.v.config.RabbitConfirmConfig - [SECKILL_MQ_NOT_CONFIRMED] 保留持久化 pending 交由恢复任务与 MySQL 裁决，signalType=client_synthesized_nack, orderId=800000122900000003, ack=false, returned=false, cause=clean channel shutdown; protocol method: #method<channel.close>(reply-code=200, reply-text=OK, class-id=0, method-id=0)
+2026-12-29 19:49:53.726 [main] [INFO ] [NO_TRACE] c.e.v.t.SeckillPendingRecoveryTask - [PENDING_RECOVERY_CLEARED] 查库确认已落库，批量清理 pending 凭据，voucherId=9129003, count=1
+2026-12-29 19:49:53.988 [main] [WARN ] [NO_TRACE] c.e.v.s.VoucherOrderServiceImpl - [SECKILL_MQ_PUBLISH_INCOMPLETE] 抢券消息初始投递异常，保留持久化 pending 凭据交由恢复任务裁决，orderId=2137878772773425152, voucherId=9129004, userId=91290401
+org.springframework.amqp.AmqpIOException: java.io.IOException: simulated TCP reset after broker accepted publish
+	at com.engine.voucher.LateBrokerCallbackRaceTest$2.convertAndSend(LateBrokerCallbackRaceTest.java:464)
+	at com.engine.voucher.service.VoucherOrderServiceImpl.seckillByRedis(VoucherOrderServiceImpl.java:150)
+	at com.engine.voucher.LateBrokerCallbackRaceTest.synchronousSendExceptionAfterBrokerAcceptedMustNotRollbackRedis(LateBrokerCallbackRaceTest.java:473)
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77)
+	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:569)
+	at org.junit.platform.commons.util.ReflectionUtils.invokeMethod(ReflectionUtils.java:728)
+	at org.junit.jupiter.engine.execution.MethodInvocation.proceed(MethodInvocation.java:60)
+	at org.junit.jupiter.engine.execution.InvocationInterceptorChain$ValidatingInvocation.proceed(InvocationInterceptorChain.java:131)
+	at org.junit.jupiter.engine.extension.TimeoutExtension.intercept(TimeoutExtension.java:156)
+	at org.junit.jupiter.engine.extension.TimeoutExtension.interceptTestableMethod(TimeoutExtension.java:147)
+	at org.junit.jupiter.engine.extension.TimeoutExtension.interceptTestMethod(TimeoutExtension.java:86)
+	at org.junit.jupiter.engine.execution.InterceptingExecutableInvoker$ReflectiveInterceptorCall.lambda$ofVoidMethod$0(InterceptingExecutableInvoker.java:103)
+	at org.junit.jupiter.engine.execution.InterceptingExecutableInvoker.lambda$invoke$0(InterceptingExecutableInvoker.java:93)
+	at org.junit.jupiter.engine.execution.InvocationInterceptorChain$InterceptedInvocation.proceed(InvocationInterceptorChain.java:106)
+	at org.junit.jupiter.engine.execution.InvocationInterceptorChain.proceed(InvocationInterceptorChain.java:64)
+	at org.junit.jupiter.engine.execution.InvocationInterceptorChain.chainAndInvoke(InvocationInterceptorChain.java:45)
+	at org.junit.jupiter.engine.execution.InvocationInterceptorChain.invoke(InvocationInterceptorChain.java:37)
+	at org.junit.jupiter.engine.execution.InterceptingExecutableInvoker.invoke(InterceptingExecutableInvoker.java:92)
+	at org.junit.jupiter.engine.execution.InterceptingExecutableInvoker.invoke(InterceptingExecutableInvoker.java:86)
+	at org.junit.jupiter.engine.descriptor.TestMethodTestDescriptor.lambda$invokeTestMethod$7(TestMethodTestDescriptor.java:218)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:73)
+	at org.junit.jupiter.engine.descriptor.TestMethodTestDescriptor.invokeTestMethod(TestMethodTestDescriptor.java:214)
+	at org.junit.jupiter.engine.descriptor.TestMethodTestDescriptor.execute(TestMethodTestDescriptor.java:139)
+	at org.junit.jupiter.engine.descriptor.TestMethodTestDescriptor.execute(TestMethodTestDescriptor.java:69)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$6(NodeTestTask.java:151)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:73)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$8(NodeTestTask.java:141)
+	at org.junit.platform.engine.support.hierarchical.Node.around(Node.java:137)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$9(NodeTestTask.java:139)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:73)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.executeRecursively(NodeTestTask.java:138)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.execute(NodeTestTask.java:95)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1511)
+	at org.junit.platform.engine.support.hierarchical.SameThreadHierarchicalTestExecutorService.invokeAll(SameThreadHierarchicalTestExecutorService.java:41)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$6(NodeTestTask.java:155)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:73)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$8(NodeTestTask.java:141)
+	at org.junit.platform.engine.support.hierarchical.Node.around(Node.java:137)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$9(NodeTestTask.java:139)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:73)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.executeRecursively(NodeTestTask.java:138)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.execute(NodeTestTask.java:95)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1511)
+	at org.junit.platform.engine.support.hierarchical.SameThreadHierarchicalTestExecutorService.invokeAll(SameThreadHierarchicalTestExecutorService.java:41)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$6(NodeTestTask.java:155)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:73)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$8(NodeTestTask.java:141)
+	at org.junit.platform.engine.support.hierarchical.Node.around(Node.java:137)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$9(NodeTestTask.java:139)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:73)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.executeRecursively(NodeTestTask.java:138)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.execute(NodeTestTask.java:95)
+	at org.junit.platform.engine.support.hierarchical.SameThreadHierarchicalTestExecutorService.submit(SameThreadHierarchicalTestExecutorService.java:35)
+	at org.junit.platform.engine.support.hierarchical.HierarchicalTestExecutor.execute(HierarchicalTestExecutor.java:57)
+	at org.junit.platform.engine.support.hierarchical.HierarchicalTestEngine.execute(HierarchicalTestEngine.java:54)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.execute(EngineExecutionOrchestrator.java:198)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.execute(EngineExecutionOrchestrator.java:169)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.execute(EngineExecutionOrchestrator.java:93)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.lambda$execute$0(EngineExecutionOrchestrator.java:58)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.withInterceptedStreams(EngineExecutionOrchestrator.java:141)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.execute(EngineExecutionOrchestrator.java:57)
+	at org.junit.platform.launcher.core.DefaultLauncher.execute(DefaultLauncher.java:103)
+	at org.junit.platform.launcher.core.DefaultLauncher.execute(DefaultLauncher.java:85)
+	at org.junit.platform.launcher.core.DelegatingLauncher.execute(DelegatingLauncher.java:47)
+	at org.apache.maven.surefire.junitplatform.LazyLauncher.execute(LazyLauncher.java:56)
+	at org.apache.maven.surefire.junitplatform.JUnitPlatformProvider.execute(JUnitPlatformProvider.java:184)
+	at org.apache.maven.surefire.junitplatform.JUnitPlatformProvider.invokeAllTests(JUnitPlatformProvider.java:148)
+	at org.apache.maven.surefire.junitplatform.JUnitPlatformProvider.invoke(JUnitPlatformProvider.java:122)
+	at org.apache.maven.surefire.booter.ForkedBooter.runSuitesInProcess(ForkedBooter.java:385)
+	at org.apache.maven.surefire.booter.ForkedBooter.execute(ForkedBooter.java:162)
+	at org.apache.maven.surefire.booter.ForkedBooter.run(ForkedBooter.java:507)
+	at org.apache.maven.surefire.booter.ForkedBooter.main(ForkedBooter.java:495)
+Caused by: java.io.IOException: simulated TCP reset after broker accepted publish
+	... 74 common frames omitted
+RACE_SYNC_SEND_EXCEPTION afterSyncEx=LedgerSnapshot[redisStock=127, dbStock=127, userInRedisSet=true, pendingPresent=false, activeDbOrders=1]
+2026-12-29 19:49:54.198 [main] [WARN ] [NO_TRACE] c.e.v.s.VoucherOrderServiceImpl - [SECKILL_MQ_PUBLISH_INCOMPLETE] 抢券消息初始投递异常，保留持久化 pending 凭据交由恢复任务裁决，orderId=2137878773792641024, voucherId=9129005, userId=91290501
+org.springframework.amqp.AmqpIOException: java.io.IOException: simulated transient broker unavailable before wire write
+	at com.engine.voucher.LateBrokerCallbackRaceTest$3.convertAndSend(LateBrokerCallbackRaceTest.java:516)
+	at com.engine.voucher.service.VoucherOrderServiceImpl.seckillByRedis(VoucherOrderServiceImpl.java:150)
+	at com.engine.voucher.LateBrokerCallbackRaceTest.realFailureWithoutDirectRollbackStillConvergesOnBothTransientAndPermanentPaths(LateBrokerCallbackRaceTest.java:523)
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77)
+	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:569)
+	at org.junit.platform.commons.util.ReflectionUtils.invokeMethod(ReflectionUtils.java:728)
+	at org.junit.jupiter.engine.execution.MethodInvocation.proceed(MethodInvocation.java:60)
+	at org.junit.jupiter.engine.execution.InvocationInterceptorChain$ValidatingInvocation.proceed(InvocationInterceptorChain.java:131)
+	at org.junit.jupiter.engine.extension.TimeoutExtension.intercept(TimeoutExtension.java:156)
+	at org.junit.jupiter.engine.extension.TimeoutExtension.interceptTestableMethod(TimeoutExtension.java:147)
+	at org.junit.jupiter.engine.extension.TimeoutExtension.interceptTestMethod(TimeoutExtension.java:86)
+	at org.junit.jupiter.engine.execution.InterceptingExecutableInvoker$ReflectiveInterceptorCall.lambda$ofVoidMethod$0(InterceptingExecutableInvoker.java:103)
+	at org.junit.jupiter.engine.execution.InterceptingExecutableInvoker.lambda$invoke$0(InterceptingExecutableInvoker.java:93)
+	at org.junit.jupiter.engine.execution.InvocationInterceptorChain$InterceptedInvocation.proceed(InvocationInterceptorChain.java:106)
+	at org.junit.jupiter.engine.execution.InvocationInterceptorChain.proceed(InvocationInterceptorChain.java:64)
+	at org.junit.jupiter.engine.execution.InvocationInterceptorChain.chainAndInvoke(InvocationInterceptorChain.java:45)
+	at org.junit.jupiter.engine.execution.InvocationInterceptorChain.invoke(InvocationInterceptorChain.java:37)
+	at org.junit.jupiter.engine.execution.InterceptingExecutableInvoker.invoke(InterceptingExecutableInvoker.java:92)
+	at org.junit.jupiter.engine.execution.InterceptingExecutableInvoker.invoke(InterceptingExecutableInvoker.java:86)
+	at org.junit.jupiter.engine.descriptor.TestMethodTestDescriptor.lambda$invokeTestMethod$7(TestMethodTestDescriptor.java:218)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:73)
+	at org.junit.jupiter.engine.descriptor.TestMethodTestDescriptor.invokeTestMethod(TestMethodTestDescriptor.java:214)
+	at org.junit.jupiter.engine.descriptor.TestMethodTestDescriptor.execute(TestMethodTestDescriptor.java:139)
+	at org.junit.jupiter.engine.descriptor.TestMethodTestDescriptor.execute(TestMethodTestDescriptor.java:69)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$6(NodeTestTask.java:151)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:73)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$8(NodeTestTask.java:141)
+	at org.junit.platform.engine.support.hierarchical.Node.around(Node.java:137)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$9(NodeTestTask.java:139)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:73)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.executeRecursively(NodeTestTask.java:138)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.execute(NodeTestTask.java:95)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1511)
+	at org.junit.platform.engine.support.hierarchical.SameThreadHierarchicalTestExecutorService.invokeAll(SameThreadHierarchicalTestExecutorService.java:41)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$6(NodeTestTask.java:155)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:73)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$8(NodeTestTask.java:141)
+	at org.junit.platform.engine.support.hierarchical.Node.around(Node.java:137)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$9(NodeTestTask.java:139)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:73)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.executeRecursively(NodeTestTask.java:138)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.execute(NodeTestTask.java:95)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1511)
+	at org.junit.platform.engine.support.hierarchical.SameThreadHierarchicalTestExecutorService.invokeAll(SameThreadHierarchicalTestExecutorService.java:41)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$6(NodeTestTask.java:155)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:73)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$8(NodeTestTask.java:141)
+	at org.junit.platform.engine.support.hierarchical.Node.around(Node.java:137)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$9(NodeTestTask.java:139)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:73)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.executeRecursively(NodeTestTask.java:138)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.execute(NodeTestTask.java:95)
+	at org.junit.platform.engine.support.hierarchical.SameThreadHierarchicalTestExecutorService.submit(SameThreadHierarchicalTestExecutorService.java:35)
+	at org.junit.platform.engine.support.hierarchical.HierarchicalTestExecutor.execute(HierarchicalTestExecutor.java:57)
+	at org.junit.platform.engine.support.hierarchical.HierarchicalTestEngine.execute(HierarchicalTestEngine.java:54)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.execute(EngineExecutionOrchestrator.java:198)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.execute(EngineExecutionOrchestrator.java:169)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.execute(EngineExecutionOrchestrator.java:93)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.lambda$execute$0(EngineExecutionOrchestrator.java:58)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.withInterceptedStreams(EngineExecutionOrchestrator.java:141)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.execute(EngineExecutionOrchestrator.java:57)
+	at org.junit.platform.launcher.core.DefaultLauncher.execute(DefaultLauncher.java:103)
+	at org.junit.platform.launcher.core.DefaultLauncher.execute(DefaultLauncher.java:85)
+	at org.junit.platform.launcher.core.DelegatingLauncher.execute(DelegatingLauncher.java:47)
+	at org.apache.maven.surefire.junitplatform.LazyLauncher.execute(LazyLauncher.java:56)
+	at org.apache.maven.surefire.junitplatform.JUnitPlatformProvider.execute(JUnitPlatformProvider.java:184)
+	at org.apache.maven.surefire.junitplatform.JUnitPlatformProvider.invokeAllTests(JUnitPlatformProvider.java:148)
+	at org.apache.maven.surefire.junitplatform.JUnitPlatformProvider.invoke(JUnitPlatformProvider.java:122)
+	at org.apache.maven.surefire.booter.ForkedBooter.runSuitesInProcess(ForkedBooter.java:385)
+	at org.apache.maven.surefire.booter.ForkedBooter.execute(ForkedBooter.java:162)
+	at org.apache.maven.surefire.booter.ForkedBooter.run(ForkedBooter.java:507)
+	at org.apache.maven.surefire.booter.ForkedBooter.main(ForkedBooter.java:495)
+Caused by: java.io.IOException: simulated transient broker unavailable before wire write
+	... 74 common frames omitted
+2026-12-29 19:49:54.204 [main] [WARN ] [NO_TRACE] c.e.v.t.SeckillPendingRecoveryTask - [PENDING_RECOVERY_REPUBLISH] 自动安全重投未落库 pending 订单，voucherId=9129005, orderId=2137878773792641024, userId=91290501
+2026-12-29 19:49:54.239 [main] [INFO ] [NO_TRACE] c.e.v.t.SeckillPendingRecoveryTask - [PENDING_RECOVERY_CLEARED] 查库确认已落库，批量清理 pending 凭据，voucherId=9129005, count=1
+2026-12-29 19:49:54.383 [mq-pub-confirm-1] [ERROR] [NO_TRACE] c.e.v.config.RabbitConfirmConfig - [ALERT][MQ_RETURN] 消息路由失败被退回，exchange=order.direct.exchange, routingKey=test.perm.unroutable.1798544994381, replyText=NO_ROUTE, body={"orderId":800000122900000006,"userId":91290601,"voucherId":9129006}
+2026-12-29 19:49:54.383 [mq-pub-confirm-3] [WARN ] [NO_TRACE] c.e.v.config.RabbitConfirmConfig - [SECKILL_MQ_NOT_CONFIRMED] 保留持久化 pending 交由恢复任务与 MySQL 裁决，signalType=mandatory_return, orderId=800000122900000006, ack=true, returned=true, cause=null
+2026-12-29 19:49:54.715 [main] [ERROR] [NO_TRACE] c.e.v.t.SeckillPendingRecoveryTask - [ALERT][SECKILL_PENDING_COMPENSATED] 已写入 MySQL status=4 作废墓碑并原子补偿 Redis，后续迟到 MQ 消息将被主键幂等拦截，voucherId=9129006, orderId=800000122900000006, userId=91290601, voucherOnline=true, retries=5, rollbackCode=1
+2026-12-29 19:49:54.952 [mq-pub-confirm-4] [ERROR] [NO_TRACE] c.e.v.config.RabbitConfirmConfig - [ALERT][MQ_RETURN] 消息路由失败被退回，exchange=order.direct.exchange, routingKey=test.tomb.perm1.1798544994950, replyText=NO_ROUTE, body={"orderId":800000122900000007,"userId":91290701,"voucherId":9129007}
+2026-12-29 19:49:54.953 [mq-pub-confirm-2] [WARN ] [NO_TRACE] c.e.v.config.RabbitConfirmConfig - [SECKILL_MQ_NOT_CONFIRMED] 保留持久化 pending 交由恢复任务与 MySQL 裁决，signalType=mandatory_return, orderId=800000122900000007, ack=true, returned=true, cause=null
+2026-12-29 19:49:54.977 [main] [ERROR] [NO_TRACE] c.e.v.t.SeckillPendingRecoveryTask - [ALERT][SECKILL_PENDING_COMPENSATED] 已写入 MySQL status=4 作废墓碑并原子补偿 Redis，后续迟到 MQ 消息将被主键幂等拦截，voucherId=9129007, orderId=800000122900000007, userId=91290701, voucherOnline=true, retries=5, rollbackCode=1
+TOMBSTONE_REPURCHASE_OK firstOid=800000122900000007 secondOid=2137878777072586752 activeOrders=1 secondOrderStatus=1 dbStock=127 redisStock=127 inRedisSet=true
+2026-12-29 19:49:55.036 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-2] [WARN ] [NO_TRACE] c.e.voucher.mq.OrderCreateConsumer - 检测到重复消费消息，直接幂等跳过，orderId=800000122900000007
+2026-12-29 19:49:55.775 [main] [WARN ] [NO_TRACE] c.e.v.t.SeckillPendingRecoveryTask - [PENDING_RECOVERY_REPUBLISH] 自动安全重投未落库 pending 订单，voucherId=9129001, orderId=800000122900000001, userId=91290101
+2026-12-29 19:49:55.811 [main] [WARN ] [NO_TRACE] c.e.v.config.RabbitConfirmConfig - [SECKILL_MQ_NOT_CONFIRMED] 保留持久化 pending 交由恢复任务与 MySQL 裁决，signalType=broker_basic_nack, orderId=800000122900000001, ack=false, returned=false, cause=null
+RACE_REAL_BROKER_NACK before=LedgerSnapshot[redisStock=127, dbStock=128, userInRedisSet=true, pendingPresent=true, activeDbOrders=0] committed=LedgerSnapshot[redisStock=127, dbStock=127, userInRedisSet=true, pendingPresent=true, activeDbOrders=1] afterLateCallback=LedgerSnapshot[redisStock=127, dbStock=127, userInRedisSet=true, pendingPresent=true, activeDbOrders=1]
+2026-12-29 19:49:55.814 [main] [INFO ] [NO_TRACE] c.e.v.t.SeckillPendingRecoveryTask - [PENDING_RECOVERY_CLEARED] 查库确认已落库，批量清理 pending 凭据，voucherId=9129001, count=1
+[INFO] Tests run: 7, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 15.38 s -- in com.engine.voucher.LateBrokerCallbackRaceTest
+[INFO] 
+[INFO] Results:
+[INFO] 
+[INFO] Tests run: 7, Failures: 0, Errors: 0, Skipped: 0
+[INFO] 
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD SUCCESS
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  27.276 s
+[INFO] Finished at: 2026-12-29T19:49:56+08:00
+[INFO] ------------------------------------------------------------------------

@@ -7,27 +7,17 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.script.DefaultRedisScript;
 
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
-import java.util.Arrays;
 
 @Slf4j
 @Configuration
 @RequiredArgsConstructor
 public class RabbitConfirmConfig {
 
-    private static final DefaultRedisScript<Long> SECKILL_ROLLBACK_SCRIPT;
-
-    static {
-        SECKILL_ROLLBACK_SCRIPT = LuaScripts.loadLong("lua/seckill_rollback.lua");
-    }
-
     private final RabbitTemplate rabbitTemplate;
     private final LocalMessageMapper localMessageMapper;
-    private final StringRedisTemplate stringRedisTemplate;
     private final PendingOrderTracker pendingOrderTracker;
 
     @PostConstruct
@@ -75,34 +65,23 @@ public class RabbitConfirmConfig {
                     pendingOrderTracker.markConfirmed(Long.parseLong(voucherId), pendingMember);
                     return;
                 }
-                // 区分「确定未入队」与「断连不确定态」：
-                // 1) Broker 主动退回（mandatory=true -> returned!=null）或真实 basic.nack（AMQP 0-9-1 协议帧无 cause，cause==null）：
-                //    消息确定未被队列接收，立即原子回滚 Redis 库存、用户集合与 pending 凭据；
-                // 2) 本地连接/通道断开触发 PublisherCallbackChannelImpl.shutdownCompleted 合成 NACK（cause!=null 且 returned==null）：
-                //    Broker 可能已将消息入队且仅 ACK 帧丢失在断连 TCP 上，禁止盲回滚（防超卖），
-                //    保留 seckill:pending:{voucherId} 凭据交由 SeckillPendingRecoveryTask 查库自动重投/收敛闭环。
-                boolean definiteBrokerReject = correlationData.getReturned() != null || cause == null;
-                if (!definiteBrokerReject) {
-                    log.error("[ALERT][SECKILL_MQ_AMBIGUOUS] 发布连接/通道断开导致未确认状态不确定，保留 pending 凭据交由自动恢复任务闭环，orderId={}, cause={}",
-                            orderId, cause);
-                    return;
+                // 发布失败回调只证明「本次投递尝试」未确认，不能证明同 orderId 未被恢复任务重投并落库。
+                // 无论是真实 Broker basic.nack(ack=false, cause=null, returned=null)、
+                // mandatory basic.return 后 basic.ack(returned!=null)，还是客户端断连合成 NACK(cause!=null)，
+                // 一律禁止在此直接回滚 Redis 库存/用户去重集合，保留持久化 pending 凭据，
+                // 统一交由 SeckillPendingRecoveryTask 与 MySQL 主键/唯一键/status=4 墓碑线性化裁决。
+                String signalType;
+                if (correlationData.getReturned() != null) {
+                    signalType = "mandatory_return";
+                } else if (!ack && cause == null) {
+                    signalType = "broker_basic_nack";
+                } else if (!ack) {
+                    signalType = "client_synthesized_nack";
+                } else {
+                    signalType = "other_unconfirmed";
                 }
-                log.error("[ALERT][SECKILL_MQ_FAIL] 秒杀消息确定投递失败，回滚Redis库存与pending凭据，orderId={}, returned={}, cause={}",
-                        orderId, correlationData.getReturned() != null, cause);
-                try {
-                    stringRedisTemplate.execute(
-                            SECKILL_ROLLBACK_SCRIPT,
-                            Arrays.asList(
-                                    "seckill:stock:" + voucherId,
-                                    "seckill:order:" + voucherId,
-                                    PendingOrderTracker.PENDING_KEY_PREFIX + voucherId,
-                                    PendingOrderTracker.RECONCILE_FENCE_PREFIX + voucherId
-                            ),
-                            userId, pendingMember
-                    );
-                } catch (Exception e) {
-                    log.error("[ALERT][SECKILL_ROLLBACK_FAIL] 确认失败后Redis回滚异常，保留 pending 凭据交由恢复/对账任务修复，orderId={}", orderId, e);
-                }
+                log.warn("[SECKILL_MQ_NOT_CONFIRMED] 保留持久化 pending 交由恢复任务与 MySQL 裁决，signalType={}, orderId={}, ack={}, returned={}, cause={}",
+                        signalType, orderId, ack, correlationData.getReturned() != null, cause);
                 return;
             }
 

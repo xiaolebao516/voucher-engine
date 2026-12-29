@@ -11,12 +11,14 @@ import com.engine.voucher.entity.VoucherOrder;
 import com.engine.voucher.exception.RateLimitedException;
 import com.engine.voucher.mapper.VoucherMapper;
 import com.engine.voucher.mapper.VoucherOrderMapper;
+import com.engine.voucher.task.SeckillPendingRecoveryTask;
 import com.engine.voucher.util.MonotonicSnowflake;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
 import org.springframework.amqp.rabbit.connection.CorrelationData;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
@@ -34,11 +36,9 @@ import java.util.Map;
 public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, VoucherOrder> implements VoucherOrderService {
     // 类成员变量区域：提前加载 Lua 脚本
     private static final DefaultRedisScript<Long> SECKILL_SCRIPT;
-    private static final DefaultRedisScript<Long> SECKILL_SCRIPT_ROLLBACK;
 
     static {
         SECKILL_SCRIPT = LuaScripts.loadLong("lua/seckill.lua");
-        SECKILL_SCRIPT_ROLLBACK = LuaScripts.loadLong("lua/seckill_rollback.lua");
     }
 
     private final StringRedisTemplate stringRedisTemplate;
@@ -49,6 +49,9 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     private final StockBucketService stockBucketService;
     private final VoucherMetrics voucherMetrics;
     private final LocalMessageService localMessageService;
+
+    @Value("${seckill.mq.order-queue-shards:4}")
+    private int orderQueueShards = 4;
 
 
     @Override
@@ -61,8 +64,12 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                 if (!Integer.valueOf(1).equals(voucher.getStatus())) return "优惠券未上架或已下架";
                 if (LocalDateTime.now().isAfter(voucher.getEndTime()) || LocalDateTime.now().isBefore(voucher.getBeginTime()))
                     return "不在抢购时间范围内";
-                // 校验“一人一单”（先在代码层拦一道，减少无效更新）
-                 Long count = lambdaQuery().eq(VoucherOrder::getUserId, userId).eq(VoucherOrder::getVoucherId, voucherId).count();
+                // 校验“一人一单”（先在代码层拦一道，减少无效更新；忽略已补偿作废墓碑 status=4）
+                Long count = lambdaQuery()
+                        .eq(VoucherOrder::getUserId, userId)
+                        .eq(VoucherOrder::getVoucherId, voucherId)
+                        .ne(VoucherOrder::getStatus, SeckillPendingRecoveryTask.STATUS_COMPENSATED_CANCELLED)
+                        .count();
                 // 如果 count > 0，直接 return "每人限领一张，请勿重复抢购";
                 if (count > 0) return "每人限领一张，请勿重复抢购";
                 // 创建订单并写入 tb_voucher_order 表
@@ -123,7 +130,6 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         long orderId = MonotonicSnowflake.nextId();
         long nowMs = System.currentTimeMillis();
         String pendingKey = PendingOrderTracker.pendingKey(voucherId);
-        String pendingMember = PendingOrderTracker.member(orderId, userId);
         String fenceKey = PendingOrderTracker.reconcileFenceKey(voucherId);
 
         // 执行 Lua 脚本（原子预扣库存 + 用户去重 + 写入持久化 pending 凭据 + 若存在对账栅栏则原子击碎）
@@ -136,18 +142,20 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         if (Long.valueOf(2L).equals(result)) return "每人限领一张，请勿重复抢购";
         if (Long.valueOf(0L).equals(result)) {
             try {
-                // 1. 组装消息体（纳入 Redis 回滚保护，防止任何异常泄漏 Redis 库存与 pending 凭据）
-                Map<String, Object> msgMap = new HashMap<>(4);
-                msgMap.put("orderId", orderId);
-                msgMap.put("userId", userId);
-                msgMap.put("voucherId", voucherId);
-                String msgJson = JSONUtil.toJsonStr(msgMap);
+                // 1. 零反射拼接与原 JSON 结构完全一致的消息体，消除热路径 HashMap + Hutool 反射序列化开销
+                String msgJson = new StringBuilder(80)
+                        .append("{\"orderId\":").append(orderId)
+                        .append(",\"userId\":").append(userId)
+                        .append(",\"voucherId\":").append(voucherId)
+                        .append('}')
+                        .toString();
 
-                // 2. 发送到 RabbitMQ 异步下单队列
+                // 2. 发送到 RabbitMQ 异步下单持久化分片队列（按 orderId 确定性分片，与恢复重投保持同分片）
                 String traceId = MDC.get(TraceConstant.TRACE_ID_KEY);
+                String routingKey = RabbitMqConfig.orderCreateRoutingKey(orderId, orderQueueShards);
                 rabbitTemplate.convertAndSend(
                         RabbitMqConfig.ORDER_EXCHANGE,
-                        RabbitMqConfig.ORDER_CREATE_ROUTING_KEY,
+                        routingKey,
                         msgJson,
                         message -> {
                             if (traceId != null) {
@@ -158,16 +166,12 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                         new CorrelationData("SECKILL:" + orderId + ":" + voucherId + ":" + userId)
                 );
             }
-            catch (Exception mqRx) {
-                log.error("抢券消息投递mq失败，准备回滚Redis库存与pending凭据，orderId={}", orderId, mqRx);
-                // 同步发送异常时消息尚未离开本机或写帧失败，立即原子回滚库存、用户集合与 pending 凭据
-                try {
-                    stringRedisTemplate.execute(SECKILL_SCRIPT_ROLLBACK,
-                            Arrays.asList("seckill:stock:" + voucherId, "seckill:order:" + voucherId, pendingKey, fenceKey),
-                            userId.toString(), pendingMember);
-                } catch (Exception redisEx) {
-                    log.error("MQ投递失败后，Redis回滚也异常，交由 pending 恢复与最终对账闭环修复，orderId={}, userId={}, voucherId={}", orderId, userId, voucherId, redisEx);
-                }
+            catch (Exception publishFailure) {
+                // 同步发送异常同样不是全局未入队证明：消息可能已进入内核缓冲/Broker，或并发恢复任务
+                // 已携带相同 orderId 重投并落库。禁止在此直接回滚 Redis 库存或用户去重集合，
+                // 保留持久化 pending 凭据统一由 SeckillPendingRecoveryTask 与 MySQL 终态唯一裁决。
+                log.warn("[SECKILL_MQ_PUBLISH_INCOMPLETE] 抢券消息初始投递异常，保留持久化 pending 凭据交由恢复任务裁决，orderId={}, voucherId={}, userId={}",
+                        orderId, voucherId, userId, publishFailure);
                 return "系统繁忙，抢券结果待确认，请稍后查询";
             }
 

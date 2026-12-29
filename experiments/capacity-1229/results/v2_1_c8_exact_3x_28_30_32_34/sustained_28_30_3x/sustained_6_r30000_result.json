@@ -1,0 +1,305 @@
+{
+  "tag": "sustained_6_r30000",
+  "mode": "sustained",
+  "voucher_id": 9200106,
+  "rate": 30000,
+  "duration_sec": 30,
+  "loadgen_valid": false,
+  "http_pass": false,
+  "sustained_pass": false,
+  "loadgen": {
+    "host": "127.0.0.1",
+    "port": 8081,
+    "voucher_id": 9200106,
+    "target_qps": 30000,
+    "duration_sec": 30,
+    "groups": 16,
+    "total_lanes": 1024,
+    "window_start_epoch_ms": 1798552829668,
+    "window_end_epoch_ms": 1798552859668,
+    "window_start_mono_ns": 527050357491292,
+    "window_end_mono_ns": 527080357491292,
+    "finish_epoch_ms": 1798552860997,
+    "elapsed_with_tail_sec": 30.0,
+    "tail_drain_sec": 0.0,
+    "planned_slots": 900000,
+    "dispatched_total": 900000,
+    "unissued_slots": 0,
+    "written_total": 900000,
+    "written_in_window": 899996,
+    "accepted_total": 900000,
+    "accepted_in_window": 899947,
+    "completed_total": 900000,
+    "completed_in_window": 899947,
+    "written_in_window_qps": 29999.87,
+    "accepted_in_window_qps": 29998.23,
+    "accepted_total_qps_over_target_window": 30000.0,
+    "max_in_flight": 1024,
+    "uncertain_count": 0,
+    "failed_count": 0,
+    "cats": {
+      "success": 900000,
+      "pending": 0,
+      "sold_out": 0,
+      "duplicate": 0,
+      "rate_limited": 0,
+      "unavailable": 0,
+      "http_other": 0,
+      "io_error": 0,
+      "timeout": 0,
+      "biz_other": 0
+    },
+    "dispatch_delay_ms": {
+      "p50": 0.02,
+      "p95": 0.08,
+      "p99": 22.23,
+      "p999": 53.39,
+      "max": 62.078
+    },
+    "http_resp_ms": {
+      "p50": 0.92,
+      "p95": 13.5,
+      "p99": 38.61,
+      "p999": 87.24,
+      "max": 98.857
+    },
+    "e2e_ms": {
+      "p50": 0.95,
+      "p95": 14.34,
+      "p99": 54.74,
+      "p999": 92.96,
+      "max": 102.148
+    },
+    "per_sec_written": [
+      30000,
+      30000,
+      30000,
+      30000,
+      30000,
+      30000,
+      30000,
+      30000,
+      30000,
+      30000,
+      30000,
+      30000,
+      30000,
+      30000,
+      30000,
+      30000,
+      30000,
+      30000,
+      30000,
+      30000,
+      30000,
+      30000,
+      30000,
+      30000,
+      30000,
+      30000,
+      30000,
+      30000,
+      30000,
+      29996
+    ],
+    "per_sec_accepted": [
+      29745,
+      29947,
+      30120,
+      30170,
+      29755,
+      30249,
+      29995,
+      29844,
+      30161,
+      29839,
+      29982,
+      30169,
+      29825,
+      30183,
+      30006,
+      29997,
+      29995,
+      30005,
+      29976,
+      29770,
+      30257,
+      29994,
+      29995,
+      30005,
+      30001,
+      29754,
+      30243,
+      29110,
+      30892,
+      29963
+    ]
+  },
+  "db_persistence": {
+    "window_db_persisted_interp": 894292.1,
+    "window_db_tps": 29809.74,
+    "steady_mid_db_tps": 30039.64,
+    "post_window_db_catchup_sec": 0.603,
+    "mq_ready_peak": 0,
+    "mq_ready_mid_slope_per_sec": 0.0,
+    "pending_peak": 1959
+  },
+  "mysql_status_delta": {
+    "Com_insert": 1831,
+    "Com_select": 3870,
+    "Com_update": 1831,
+    "Handler_commit": 12986,
+    "Innodb_os_log_fsyncs": 2258,
+    "Innodb_row_lock_time": 0,
+    "Innodb_row_lock_waits": 0,
+    "Threads_running": 0
+  },
+  "container_stats_samples": [
+    {
+      "ve1229-bench-loadgen": {
+        "cpu": "224.88%",
+        "mem": "1.747GiB / 2GiB"
+      },
+      "ve1229-bench-app": {
+        "cpu": "847.07%",
+        "mem": "2.612GiB / 3GiB"
+      },
+      "ve1229-bench-mq": {
+        "cpu": "314.77%",
+        "mem": "222.4MiB / 1.5GiB"
+      },
+      "ve1229-bench-redis": {
+        "cpu": "149.57%",
+        "mem": "27.04MiB / 1GiB"
+      },
+      "ve1229-bench-mysql": {
+        "cpu": "68.38%",
+        "mem": "1.411GiB / 2GiB"
+      },
+      "ve1229-bench-anchor": {
+        "cpu": "0.00%",
+        "mem": "424KiB / 23.46GiB"
+      }
+    },
+    {
+      "ve1229-bench-loadgen": {
+        "cpu": "317.69%",
+        "mem": "1.747GiB / 2GiB"
+      },
+      "ve1229-bench-app": {
+        "cpu": "906.86%",
+        "mem": "2.611GiB / 3GiB"
+      },
+      "ve1229-bench-mq": {
+        "cpu": "340.75%",
+        "mem": "218.6MiB / 1.5GiB"
+      },
+      "ve1229-bench-redis": {
+        "cpu": "152.06%",
+        "mem": "29.34MiB / 1GiB"
+      },
+      "ve1229-bench-mysql": {
+        "cpu": "77.13%",
+        "mem": "1.411GiB / 2GiB"
+      },
+      "ve1229-bench-anchor": {
+        "cpu": "0.00%",
+        "mem": "424KiB / 23.46GiB"
+      }
+    },
+    {
+      "ve1229-bench-loadgen": {
+        "cpu": "234.51%",
+        "mem": "1.748GiB / 2GiB"
+      },
+      "ve1229-bench-app": {
+        "cpu": "845.36%",
+        "mem": "2.611GiB / 3GiB"
+      },
+      "ve1229-bench-mq": {
+        "cpu": "314.97%",
+        "mem": "233.7MiB / 1.5GiB"
+      },
+      "ve1229-bench-redis": {
+        "cpu": "149.37%",
+        "mem": "38.96MiB / 1GiB"
+      },
+      "ve1229-bench-mysql": {
+        "cpu": "63.22%",
+        "mem": "1.411GiB / 2GiB"
+      },
+      "ve1229-bench-anchor": {
+        "cpu": "0.00%",
+        "mem": "424KiB / 23.46GiB"
+      }
+    }
+  ],
+  "reconciliation": {
+    "verified": true,
+    "ids_tsv_sha256": "6af353ecf9711d867e5c1a6cc5382d39e68d5fd3fe73ddc06eb019d31cd54f99",
+    "http_accepted_lines": 900000,
+    "db_orders": 900000,
+    "missing_in_db": 0,
+    "extra_in_db": 0,
+    "no_duplicates": true,
+    "buckets_conserved": true,
+    "db_stock_remaining": 50000,
+    "redis_stock_remaining": 50000,
+    "expected_stock_remaining": 50000,
+    "redis_users_count": 900000,
+    "redis_users_equal_db": true,
+    "redis_pending": 0,
+    "all_tracked_queues_zero": true,
+    "all_six_queues_zero": true,
+    "queues_final": {
+      "order.create.queue": {
+        "ready": 0,
+        "unacked": 0,
+        "durable": true
+      },
+      "order.create.queue.1": {
+        "ready": 0,
+        "unacked": 0,
+        "durable": true
+      },
+      "order.create.queue.2": {
+        "ready": 0,
+        "unacked": 0,
+        "durable": true
+      },
+      "order.create.queue.3": {
+        "ready": 0,
+        "unacked": 0,
+        "durable": true
+      },
+      "order.delay.queue": {
+        "ready": 0,
+        "unacked": 0,
+        "durable": true
+      },
+      "order.dlq.queue": {
+        "ready": 0,
+        "unacked": 0,
+        "durable": true
+      },
+      "order.retry.30s.queue": {
+        "ready": 0,
+        "unacked": 0,
+        "durable": true
+      },
+      "order.retry.5s.queue": {
+        "ready": 0,
+        "unacked": 0,
+        "durable": true
+      },
+      "order.timeout.dlq": {
+        "ready": 0,
+        "unacked": 0,
+        "durable": true
+      }
+    },
+    "db_catchup_from_poll_start_sec": 0.444,
+    "all_quiet_from_poll_start_sec": 0.543
+  },
+  "samples_count": 38
+}
