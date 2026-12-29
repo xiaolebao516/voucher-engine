@@ -6,7 +6,7 @@
 - **Base `origin/main`**: `df87f19d0e70cd08b14719b851a8f60ac075ce05`
 - **Working Branch / Worktree**: `feat/voucher-callback-capacity-1229` (`D:/wyl/voucher-engine-wt-1229`)
 - **Final Candidate Application Code SHA (`src/` + `pom.xml` 零漂移)**: `c4aa42f426c824122a8086f03cab577bf5d47601`（Dot 已独审通过 77/77 & 14/14，未见新增生产重大阻断；**未改动生产限流默认配置**）
-- **Final Candidate Branch Head SHA（含证据层 fail-closed 加固、Owner 主链路口径 3/3 临界复测与 B0 多变量归因）**: `1c10cdc7836a8ac9d0ff63a3e21c03fc7ab40921`（`git diff c4aa42f..1c10cdc -- src/ pom.xml` 为空）
+- **Final Candidate Branch Head SHA（含证据层 fail-closed 加固、Owner 主链路口径 3/3 临界复测、B0 多变量归因与 V2.2 独审措辞纠偏）**: `ede12865319bf8c71d3290f9dbd1d005759a12af`（`git diff c4aa42f..ede12865319bf8c71d3290f9dbd1d005759a12af -- src/ pom.xml` 为空）
 - **Built Artifact JAR SHA-256**: `2c465f92e92f64f7ebc2e129f117416aa56b56221ac5bb260d2f17640059b1a3`（`target/voucher-engine-1.0.0.jar`）
 - **Status**: **已按 Owner 22:59 口径澄清完成主链路口径（仅关限流，其余可靠性全开）fail-closed 临界复测、B0 多变量归因补充与全量本地归档，待 Dot 终审确认关闭后再正式集成 `main`**。未合入、未改 `README.md`、未清工作树。
 
@@ -27,10 +27,10 @@
 
 ## 二、对照口径：全功能开启同实例单 Redis 限流（`c4aa42f`，保留对照，不再额外寻顶）
 - 配置：`rate-limit=true`（**实验阈值**：`user-capacity=5/user-rate=2`、`global-capacity=600000/global-rate=100000`，参数名匹配生产 `@Value`，每请求真实执行 `token_bucket.lua`），其余同主链路口径：
-  - **HTTP 15s**：已测最高 3/3 档 **`10,000 req/s`**（均值 `http_p99=23.47ms`；`12k` 2/3、`14k` 1/3、`15k` 0/3；fail-closed `full_http_10k` PASS `29.37ms`）。
+  - **HTTP 15s**：已测最高 3/3 档 **`10,000 req/s`**（均值 `http_p99=23.47ms`；`12k` 2/3、`14k` 1/3、`15k` **0/1**（实测 1 轮，`http_p99=82.81ms`）；fail-closed `full_http_10k` PASS `29.37ms`）。
   - **持续落库 30s**：已测最高 3/3 档 **`10,000 req/s`**（`db_win=9,949.2 TPS`、`http_p99=25.36ms`；`12k` 2/3、`14k` 0/3；fail-closed `full_sust_10k` PASS `9,940.2 TPS`）。
-  - **纯 MQ 排空（N=500k × 3）**：统一 `c8×b500` **`104,085 total / 112,050 steady`**（fail-closed `full_drain_c8` `100,776.0 / 111,621.9`），扩展 `c16×b1000` **`100,521 total / 125,057 steady`**。
-- **定量结论**：`timeout-scan=true` 与 `reconcile=true` 在活跃期几乎零额外开销；`34k/28k → 10k` 落差 100% 源自单实例 2 核 Redis 叠加 `token_bucket.lua`（每请求额外 1 RTT + 9 条命令 + 4 次 AOF 写，且依赖墙钟 `redis.call('TIME')`）。
+  - **纯 MQ 排空（N=500k × 3）**：统一 `c8×b500` **`104,084.55 total / 112,050 steady`**（fail-closed `full_drain_c8` `100,776.0 / 111,621.9`），扩展 `c16×b1000` **`100,521 total / 125,057 steady`**。
+- **控制变量对比结论**：对比主链路口径与全功能限流对照可见，`timeout-scan=true` 与 `reconcile=true` 在活跃期额外开销很小；`34k/28k → 10k` 的明显落差主要与单实例 2 核 Redis 叠加 `token_bucket.lua`（每请求额外 1 RTT + 9 条命令 + 4 次 AOF 写，且依赖墙钟 `redis.call('TIME')`）强相关（不作 100% 绝对因果宣称）。
 
 ---
 
@@ -45,9 +45,13 @@
 
 ---
 
-## 四、可靠性与证据层闭环总览（`c4aa42f` + `1c10cdc`）
-- **可靠性回归（Dot 已独审通过 `c4aa42f`）**：`after_v2_2_77_full.log`（18 类 **77/77 PASS**）、`after_v2_2_failclosed_14.log`（**14/14 PASS**，严格区分 **10A 真实 Broker 缺失队列 `order.create.queue.4`** 与 **10B 确定性注入 HTTP 200 缺 `messages_unacknowledged` 字段**）、`ddl_migration_003_verify.log`（已有 Docker MySQL 卷上线前必须先执行 `spec/migrations/003_tombstone_active_unique_key.sql`）、7 天（604,800s）原子 `orderId` 退库守卫 + HSCAN 批内去重（不称永久幂等）。
-- **历史证据边界如实说明**：早期 `ve1229-runs.tar.gz` 与 `v2_2_full_features.tar.gz` 未落盘原始 `/api/queues/%2f` JSON 与排序 Redis 用户集 TSV；新增 `v2_2_fc_confirm.tar.gz` 与 `v2_2_main_pipeline_fc.tar.gz` 在已加固 fail-closed 脚本下完整补证，新/旧口径严格分列。
+## 四、可靠性与证据层闭环总览（`c4aa42f` + `ede12865319bf8c71d3290f9dbd1d005759a12af`）
+- **可靠性回归与 V2.2 独立复核进展**：
+  - Dot 已独审通过 `c4aa42f`：`after_v2_2_77_full.log`（18 类 **77/77 PASS**）、`after_v2_2_failclosed_14.log`（**14/14 PASS**，严格区分 **10A 真实 Broker 缺失队列 `order.create.queue.4`** 与 **10B 确定性注入 HTTP 200 缺 `messages_unacknowledged` 字段**）、`ddl_migration_003_verify.log`（已有 Docker MySQL 卷上线前必须先执行 `spec/migrations/003_tombstone_active_unique_key.sql`）、7 天（604,800s）原子 `orderId` 退库守卫 + HSCAN 批内去重（不称永久幂等）。
+  - Dot 已独立完成 `v2_2_full_features.tar.gz` 复核：431/431 文件 SHA 匹配，18 轮有效订单集合/唯一用户/逐桶库存/TPS 独算一致（误差 ≤ 0.01）。
+- **导出口径与历史证据边界如实说明**：
+  - `run_bench.py` MySQL 原始导出 SQL 为 `WHERE voucher_id=... AND status=0 ORDER BY id ASC`（仅导出 `status=0` 有效订单行，未导出非 0 状态行）。
+  - 早期 `ve1229-runs.tar.gz` 与 `v2_2_full_features.tar.gz`（旧 18 轮，不重跑）未落盘原始 `/api/queues/%2f` JSON 与排序 Redis 用户集 TSV，旧 Redis 用户集与 MQ 缺项不能离线重算；新增 `v2_2_fc_confirm.tar.gz` 与 `v2_2_main_pipeline_fc.tar.gz` 在已加固 fail-closed 脚本下完整补证，新/旧证据与口径严格分列。
 - **本地全量原始归档索引（`D:/wyl/_archive/voucher-capacity-1229-raw-evidence/`，不推公开 Git，均带 `SHA256SUMS`）**：
   1. `v2_2_main_pipeline_fc.tar.gz`（138 文件，`158,857,935` bytes，SHA-256 `ac84d514cc317d5e930f4c92a33f0e3656bc3b85683fce007721b5d1de2521b0`）
   2. `v2_2_fc_confirm.tar.gz`（120 文件，`69,021,041` bytes，SHA-256 `f9e62e06a8076a63f4f13c3bfdbb1d2246d665f8a74cd1fbb0ab03475dd79ca6`）
@@ -57,5 +61,5 @@
 ---
 
 ## 尚未验证 / 待 Dot 终审关闭后收尾
-- [ ] **待 Dot 独立核验 `1c10cdc` 与 `v2_2_main_pipeline_fc.tar.gz` / `v2_2_fc_confirm.tar.gz`**（fail-closed `run_bench.py`、主链路口径 3/3 临界复测与首失败档、B0 多变量归因及措辞准确性；自测不冒充独立验收）。
+- [ ] **待 Dot 独立核验 `ede12865319bf8c71d3290f9dbd1d005759a12af` 与 `v2_2_main_pipeline_fc.tar.gz` / `v2_2_fc_confirm.tar.gz`**（fail-closed `run_bench.py`、主链路口径 3/3 临界复测与首失败档、B0 多变量归因及措辞纠偏；自测不冒充独立验收）。
 - [ ] **待 Dot 确认关闭门禁后执行正式收尾**：对齐主仓库 `main` 至 `origin/main`（`df87f19`）、正式集成 `feat/voucher-callback-capacity-1229`（不合并 PR #5）、按需更新 `README.md`（主链路口径 + 全功能对照 + B0 多变量归因 + `003` 迁移前置）、同步 Notion（若可用/授权）、安全清理工作树 `D:/wyl/voucher-engine-wt-1229` 与临时目录，并在 PR #5 通知 Dot 关闭监听。
