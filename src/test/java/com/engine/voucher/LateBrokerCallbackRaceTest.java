@@ -179,8 +179,8 @@ class LateBrokerCallbackRaceTest {
     }
 
     private void waitCondition(int timeoutSec, java.util.function.BooleanSupplier cond) {
-        long deadline = System.currentTimeMillis() + timeoutSec * 1000L;
-        while (System.currentTimeMillis() < deadline) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSec);
+        while (System.nanoTime() < deadline) {
             if (cond.getAsBoolean()) {
                 return;
             }

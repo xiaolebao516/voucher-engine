@@ -404,7 +404,7 @@ def run_loadgen(args, voucher_id, rate, duration, user_base, out_dir_host, tag):
         "-v", "/tmp/ve1229-tools:/tools:ro",
         "-v", f"{out_dir_host}:/out",
         "eclipse-temurin:17-jre",
-        "java", "-Xms1g", "-Xmx1g", "-XX:+UseG1GC",
+        "java", "-Xms1536m", "-Xmx1536m", "-XX:+UseG1GC", "-XX:+AlwaysPreTouch",
         "-cp", "/tools", "OpenLoopLoadGen",
         "--host", "127.0.0.1", "--port", "8081",
         "--voucher", str(voucher_id),
@@ -538,21 +538,21 @@ def wait_drain_and_reconcile(voucher_id, buckets, per_bucket, ids_tsv_path, expe
     }
 
 
-def interpolate_count(samples, target_epoch_ms):
-    # samples: list of {"epoch_ms": ..., "db_orders": ...}
+def interpolate_count(samples, target_val, key="mono_ns"):
+    # samples: list of {key: ..., "db_orders": ...} (strictly monotonic when key == "mono_ns")
     if not samples:
         return 0.0
-    if target_epoch_ms <= samples[0]["epoch_ms"]:
+    if target_val <= samples[0][key]:
         return float(samples[0]["db_orders"])
-    if target_epoch_ms >= samples[-1]["epoch_ms"]:
+    if target_val >= samples[-1][key]:
         return float(samples[-1]["db_orders"])
     for i in range(1, len(samples)):
-        t0, c0 = samples[i - 1]["epoch_ms"], samples[i - 1]["db_orders"]
-        t1, c1 = samples[i]["epoch_ms"], samples[i]["db_orders"]
-        if t0 <= target_epoch_ms <= t1:
+        t0, c0 = samples[i - 1][key], samples[i - 1]["db_orders"]
+        t1, c1 = samples[i][key], samples[i]["db_orders"]
+        if t0 <= target_val <= t1:
             if t1 == t0:
                 return float(c1)
-            frac = (target_epoch_ms - t0) / (t1 - t0)
+            frac = (target_val - t0) / (t1 - t0)
             return c0 + frac * (c1 - c0)
     return float(samples[-1]["db_orders"])
 
@@ -569,12 +569,14 @@ def run_openloop_tier(args, voucher_id, rate, duration, user_base, out_dir, tag,
     peak_stats = []
     sample_idx = 0
     while proc.poll() is None:
+        now_mono = time.monotonic_ns()
         now_ms = int(time.time() * 1000)
         db_cnt = int(mysql_query(f"SELECT COUNT(*) FROM tb_voucher_order WHERE voucher_id={voucher_id} AND status=0") or "0")
         pend = int(redis_cli("HLEN", f"seckill:pending:{voucher_id}") or "0")
         qs = mq_queues_snapshot(tqs)
         mq_r, mq_u = sum_order_queues(qs, oqs)
         samples.append({
+            "mono_ns": now_mono,
             "epoch_ms": now_ms,
             "db_orders": db_cnt,
             "pending": pend,
@@ -591,28 +593,30 @@ def run_openloop_tier(args, voucher_id, rate, duration, user_base, out_dir, tag,
         raise RuntimeError(f"Loadgen failed (rc={proc.returncode}): {stderr}\n{stdout}")
 
     loadgen = json.loads(pathlib.Path(out_dir, f"{tag}_loadgen.json").read_text(encoding="utf-8"))
-    w_start = loadgen["window_start_epoch_ms"]
-    w_end = loadgen["window_end_epoch_ms"]
+    w_start_ns = loadgen["window_start_mono_ns"]
+    w_end_ns = loadgen["window_end_mono_ns"]
 
     # Keep sampling DB after loadgen completes until DB catches up to accepted_total!
     accepted_total = loadgen["accepted_total"]
-    catchup_epoch_ms = None
+    catchup_mono_ns = None
     post_deadline = time.monotonic() + 120
     while time.monotonic() < post_deadline:
+        now_mono = time.monotonic_ns()
         now_ms = int(time.time() * 1000)
         db_cnt = int(mysql_query(f"SELECT COUNT(*) FROM tb_voucher_order WHERE voucher_id={voucher_id} AND status=0") or "0")
         pend = int(redis_cli("HLEN", f"seckill:pending:{voucher_id}") or "0")
         qs = mq_queues_snapshot(tqs)
         mq_r, mq_u = sum_order_queues(qs, oqs)
         samples.append({
+            "mono_ns": now_mono,
             "epoch_ms": now_ms,
             "db_orders": db_cnt,
             "pending": pend,
             "mq_ready": mq_r,
             "mq_unacked": mq_u,
         })
-        if catchup_epoch_ms is None and db_cnt >= accepted_total:
-            catchup_epoch_ms = now_ms
+        if catchup_mono_ns is None and db_cnt >= accepted_total:
+            catchup_mono_ns = now_mono
         if db_cnt >= accepted_total and pend == 0 and mq_r == 0 and mq_u == 0:
             break
         time.sleep(0.15)
@@ -620,27 +624,27 @@ def run_openloop_tier(args, voucher_id, rate, duration, user_base, out_dir, tag,
     st_after = mysql_status_map()
     mysql_delta = {k: st_after.get(k, 0) - st_before.get(k, 0) for k in st_after}
 
-    db_at_start = interpolate_count(samples, w_start)
-    db_at_end = interpolate_count(samples, w_end)
+    db_at_start = interpolate_count(samples, w_start_ns, key="mono_ns")
+    db_at_end = interpolate_count(samples, w_end_ns, key="mono_ns")
     window_db_persisted = max(0.0, db_at_end - db_at_start)
     window_db_tps = round(window_db_persisted / duration, 2)
 
-    # Steady middle slice [t0+5s, t0+duration-5s] for duration >= 15
+    # Steady middle slice [t0+5s, t0+duration-5s] for duration >= 15 (strictly CLOCK_MONOTONIC)
     steady_tps = None
     mq_ready_slope = None
     if duration >= 15:
-        s_a = w_start + 5000
-        s_b = w_end - 5000
-        c_a = interpolate_count(samples, s_a)
-        c_b = interpolate_count(samples, s_b)
-        steady_tps = round((c_b - c_a) / ((s_b - s_a) / 1000.0), 2)
-        mid_mq = [s for s in samples if s_a <= s["epoch_ms"] <= s_b and s["mq_ready"] >= 0]
+        s_a = w_start_ns + 5_000_000_000
+        s_b = w_end_ns - 5_000_000_000
+        c_a = interpolate_count(samples, s_a, key="mono_ns")
+        c_b = interpolate_count(samples, s_b, key="mono_ns")
+        steady_tps = round((c_b - c_a) / ((s_b - s_a) / 1e9), 2)
+        mid_mq = [s for s in samples if s_a <= s["mono_ns"] <= s_b and s["mq_ready"] >= 0]
         if len(mid_mq) >= 2:
-            dt = (mid_mq[-1]["epoch_ms"] - mid_mq[0]["epoch_ms"]) / 1000.0
+            dt = (mid_mq[-1]["mono_ns"] - mid_mq[0]["mono_ns"]) / 1e9
             if dt > 0:
                 mq_ready_slope = round((mid_mq[-1]["mq_ready"] - mid_mq[0]["mq_ready"]) / dt, 2)
 
-    post_window_catchup_sec = round(max(0.0, (catchup_epoch_ms - w_end) / 1000.0), 3) if catchup_epoch_ms else None
+    post_window_catchup_sec = round(max(0.0, (catchup_mono_ns - w_end_ns) / 1e9), 3) if catchup_mono_ns else None
     mq_ready_peak = max((s["mq_ready"] for s in samples if s["mq_ready"] >= 0), default=0)
     pending_peak = max((s["pending"] for s in samples if s["pending"] >= 0), default=0)
 
@@ -835,7 +839,7 @@ def main():
     p.add_argument("--redis-maxmemory", default="768mb")
     p.add_argument("--loadgen-cpus", default="24-31")
     p.add_argument("--loadgen-groups", type=int, default=16)
-    p.add_argument("--loadgen-sockets-per-group", type=int, default=32)
+    p.add_argument("--loadgen-sockets-per-group", type=int, default=64)
     p.add_argument("--app-extra", default="")
     p.add_argument("--mysql-extra", default="")
     p.add_argument("--redis-extra", default="")

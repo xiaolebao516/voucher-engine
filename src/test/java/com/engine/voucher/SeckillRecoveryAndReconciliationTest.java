@@ -105,8 +105,8 @@ class SeckillRecoveryAndReconciliationTest {
     }
 
     private void waitAllSixQueuesClean(int seconds) {
-        long deadline = System.currentTimeMillis() + seconds * 1000L;
-        while (System.currentTimeMillis() < deadline) {
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(seconds);
+        while (System.nanoTime() < deadline) {
             RabbitQueueInspector.QueueAuditSnapshot snap = rabbitQueueInspector.inspect();
             if (snap.amqpVerified() && snap.managementVerified() && snap.allSixTotal() == 0) {
                 return;
@@ -116,8 +116,8 @@ class SeckillRecoveryAndReconciliationTest {
     }
 
     private void waitCondition(int seconds, java.util.function.BooleanSupplier cond) {
-        long deadline = System.currentTimeMillis() + seconds * 1000L;
-        while (System.currentTimeMillis() < deadline) {
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(seconds);
+        while (System.nanoTime() < deadline) {
             if (cond.getAsBoolean()) {
                 return;
             }
@@ -447,8 +447,8 @@ class SeckillRecoveryAndReconciliationTest {
         try (Connection conn = connectionFactory.createConnection();
              Channel ch = conn.createChannel(false)) {
             GetResponse resp = null;
-            long deadline = System.currentTimeMillis() + 5_000L;
-            while (resp == null && System.currentTimeMillis() < deadline) {
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+            while (resp == null && System.nanoTime() < deadline) {
                 resp = ch.basicGet(RabbitMqConfig.ORDER_DELAY_QUEUE, false);
                 if (resp == null) {
                     sleep(50);

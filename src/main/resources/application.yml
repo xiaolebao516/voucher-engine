@@ -3,9 +3,9 @@ server:
   tomcat:
     max-keep-alive-requests: -1
     threads:
-      max: 400
-      min-spare: 64
-    accept-count: 1000
+      max: 800
+      min-spare: 128
+    accept-count: 2000
 
 spring:
   datasource:

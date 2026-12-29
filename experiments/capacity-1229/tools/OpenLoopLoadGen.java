@@ -27,16 +27,16 @@ import java.util.concurrent.locks.LockSupport;
  */
 public final class OpenLoopLoadGen {
 
-    private static final int FINE_BUCKETS = 20_000;   // 0..200ms in 10us steps
-    private static final int COARSE_BUCKETS = 30_000; // 200ms..30.2s in 1ms steps
+    private static final int FINE_BUCKETS = 10_000;   // 0..100ms in 10us steps
+    private static final int COARSE_BUCKETS = 15_000; // 100ms..15.1s in 1ms steps
     private static final byte[] SUCCESS_PREFIX = "抢券成功，订单号：".getBytes(StandardCharsets.UTF_8);
     private static final byte[] SOLD_OUT_MARKER = "已抢光".getBytes(StandardCharsets.UTF_8);
     private static final byte[] DUP_MARKER = "限领".getBytes(StandardCharsets.UTF_8);
     private static final byte[] PENDING_MARKER = "待确认".getBytes(StandardCharsets.UTF_8);
 
     private static final class Histogram {
-        final long[] fine = new long[FINE_BUCKETS];
-        final long[] coarse = new long[COARSE_BUCKETS];
+        final int[] fine = new int[FINE_BUCKETS];
+        final int[] coarse = new int[COARSE_BUCKETS];
         long overflow = 0;
         long count = 0;
         long maxNs = 0;
@@ -49,7 +49,7 @@ public final class OpenLoopLoadGen {
             if (us10 < FINE_BUCKETS) {
                 fine[(int) us10]++;
             } else {
-                long msOver = (ns / 1_000_000L) - 200L;
+                long msOver = (ns / 1_000_000L) - 100L;
                 if (msOver < 0) msOver = 0;
                 if (msOver < COARSE_BUCKETS) {
                     coarse[(int) msOver]++;
@@ -77,7 +77,7 @@ public final class OpenLoopLoadGen {
             }
             for (int i = 0; i < COARSE_BUCKETS; i++) {
                 cum += coarse[i];
-                if (cum > target) return 200.0 + i;
+                if (cum > target) return 100.0 + i;
             }
             return maxNs / 1_000_000.0;
         }
@@ -300,6 +300,8 @@ public final class OpenLoopLoadGen {
         sb.append("  \"total_lanes\": ").append(totalWorkers).append(",\n");
         sb.append("  \"window_start_epoch_ms\": ").append(startWallMs).append(",\n");
         sb.append("  \"window_end_epoch_ms\": ").append(startWallMs + durationSec * 1000L).append(",\n");
+        sb.append("  \"window_start_mono_ns\": ").append(startMono).append(",\n");
+        sb.append("  \"window_end_mono_ns\": ").append(startMono + durationNs).append(",\n");
         sb.append("  \"finish_epoch_ms\": ").append(finishWallMs).append(",\n");
         sb.append("  \"elapsed_with_tail_sec\": ").append(fmt(elapsedWithTailSec)).append(",\n");
         sb.append("  \"tail_drain_sec\": ").append(fmt(tailDrainSec)).append(",\n");
