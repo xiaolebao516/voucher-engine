@@ -260,12 +260,19 @@ def start_stack(args, use_drain_launcher=False):
     pol = redis_cli("CONFIG", "GET", "maxmemory-policy").splitlines()[-1]
     assert aof == "yes" and afs == "everysec" and pol == "noeviction", f"Redis durability gate failed: {aof}/{afs}/{pol}"
 
-    # Start App
+    # Start App (default: ALL online reliability & protection tasks ENABLED; rate-limit capacity parameterized!)
     app_opts = [
         "--server.port=8081",
-        "--seckill.rate-limit.enabled=false",
-        "--seckill.timeout-scan.enabled=false",
-        "--seckill.reconcile.enabled=false",
+        f"--seckill.rate-limit.enabled={'true' if args.rate_limit_enabled else 'false'}",
+        f"--seckill.rate-limit.user-capacity={args.rate_limit_user_capacity}",
+        f"--seckill.rate-limit.user-rate={args.rate_limit_user_rate}",
+        f"--seckill.rate-limit.global-capacity={args.rate_limit_global_capacity}",
+        f"--seckill.rate-limit.global-rate={args.rate_limit_global_rate}",
+        f"--seckill.timeout-scan.enabled={'true' if args.timeout_scan_enabled else 'false'}",
+        f"--seckill.reconcile.enabled={'true' if args.reconcile_enabled else 'false'}",
+        "--seckill.pending-recovery.enabled=true",
+        "--seckill.refund-relay.enabled=true",
+        "--seckill.cache-refresh.enabled=true",
         "--logging.level.root=WARN",
         f"--spring.datasource.hikari.maximum-pool-size={args.hikari_max_pool}",
         f"--seckill.order-consumer.concurrency={args.consumer_concurrency}",
@@ -358,6 +365,18 @@ def start_stack(args, use_drain_launcher=False):
             "loadgen_cpus": args.loadgen_cpus,
         },
         "app_config": {
+            "features": {
+                "rate_limit_enabled": args.rate_limit_enabled,
+                "rate_limit_user_capacity": args.rate_limit_user_capacity,
+                "rate_limit_user_rate": args.rate_limit_user_rate,
+                "rate_limit_global_capacity": args.rate_limit_global_capacity,
+                "rate_limit_global_rate": args.rate_limit_global_rate,
+                "timeout_scan_enabled": args.timeout_scan_enabled,
+                "reconcile_enabled": args.reconcile_enabled,
+                "pending_recovery_enabled": True,
+                "refund_relay_enabled": True,
+                "cache_refresh_enabled": True,
+            },
             "hikari_max_pool": args.hikari_max_pool,
             "order_queue_shards": args.order_queue_shards,
             "consumer_concurrency": args.consumer_concurrency,
@@ -420,6 +439,14 @@ def run_loadgen(args, voucher_id, rate, duration, user_base, out_dir_host, tag):
     return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
 
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as fb:
+        for chunk in iter(lambda: fb.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def wait_drain_and_reconcile(voucher_id, buckets, per_bucket, ids_tsv_path, expected_count, shards=4, timeout_sec=120):
     tqs = all_tracked_queues(shards)
     t_wait_start = time.monotonic()
@@ -438,18 +465,15 @@ def wait_drain_and_reconcile(voucher_id, buckets, per_bucket, ids_tsv_path, expe
             break
         time.sleep(0.15)
 
-    # Full bidirectional reconciliation
+    # Full bidirectional reconciliation + persisted sorted raw pairs for independent recomputation
     http_pairs = set()
     http_orders = set()
     http_users = set()
     http_lines = 0
     ids_sha256 = ""
+    base_prefix = ids_tsv_path[:-len("_ids.tsv")] if ids_tsv_path.endswith("_ids.tsv") else ids_tsv_path
     if os.path.isfile(ids_tsv_path):
-        h = hashlib.sha256()
-        with open(ids_tsv_path, "rb") as fb:
-            for chunk in iter(lambda: fb.read(1 << 20), b""):
-                h.update(chunk)
-        ids_sha256 = h.hexdigest()
+        ids_sha256 = sha256_file(ids_tsv_path)
         with open(ids_tsv_path, "r", encoding="utf-8") as f:
             for line in f:
                 line = line.strip()
@@ -462,21 +486,41 @@ def wait_drain_and_reconcile(voucher_id, buckets, per_bucket, ids_tsv_path, expe
                 http_orders.add(oid)
                 http_users.add(uid)
 
-    # Export all DB orders directly from container to file via pipe
-    db_out = mysql_query(f"SELECT id, user_id, stock_bucket_id FROM tb_voucher_order WHERE voucher_id={voucher_id} AND status=0")
+    http_sorted_path = f"{base_prefix}_http_pairs_sorted.tsv"
+    with open(http_sorted_path, "w", encoding="utf-8", newline="\n") as f:
+        for oid, uid in sorted(http_pairs):
+            f.write(f"{oid}\t{uid}\n")
+    http_sorted_sha256 = sha256_file(http_sorted_path)
+
+    # Export all DB orders sorted deterministically by id ASC and persist raw DB export to disk
+    db_out = mysql_query(f"SELECT id, user_id, stock_bucket_id FROM tb_voucher_order WHERE voucher_id={voucher_id} AND status=0 ORDER BY id ASC")
+    db_raw_path = f"{base_prefix}_db_rows_raw.tsv"
+    db_sorted_path = f"{base_prefix}_db_pairs_sorted.tsv"
     db_pairs = set()
     db_users = set()
     db_bucket_counts = {}
-    for line in db_out.splitlines():
-        if not line:
-            continue
-        oid_s, uid_s, b_s = line.split("\t")
-        oid, uid, b = int(oid_s), int(uid_s), int(b_s)
-        db_pairs.add((oid, uid))
-        db_users.add(uid)
-        db_bucket_counts[b] = db_bucket_counts.get(b, 0) + 1
+    with open(db_raw_path, "w", encoding="utf-8", newline="\n") as f_raw, \
+         open(db_sorted_path, "w", encoding="utf-8", newline="\n") as f_pairs:
+        for line in db_out.splitlines():
+            if not line:
+                continue
+            f_raw.write(line + "\n")
+            oid_s, uid_s, b_s = line.split("\t")
+            f_pairs.write(f"{oid_s}\t{uid_s}\n")
+            oid, uid, b = int(oid_s), int(uid_s), int(b_s)
+            db_pairs.add((oid, uid))
+            db_users.add(uid)
+            db_bucket_counts[b] = db_bucket_counts.get(b, 0) + 1
+    db_raw_sha256 = sha256_file(db_raw_path)
+    db_sorted_sha256 = sha256_file(db_sorted_path)
 
     bucket_out = mysql_query(f"SELECT bucket_id, stock FROM tb_voucher_stock_bucket WHERE voucher_id={voucher_id} ORDER BY bucket_id ASC")
+    buckets_raw_path = f"{base_prefix}_db_buckets_raw.tsv"
+    with open(buckets_raw_path, "w", encoding="utf-8", newline="\n") as fb:
+        for line in bucket_out.splitlines():
+            if line:
+                fb.write(line + "\n")
+    buckets_raw_sha256 = sha256_file(buckets_raw_path)
     buckets_ok = True
     db_stock_sum = 0
     bucket_count_seen = 0
@@ -510,6 +554,7 @@ def wait_drain_and_reconcile(voucher_id, buckets, per_bucket, ids_tsv_path, expe
     verified = (
         missing_in_db == 0
         and extra_in_db == 0
+        and http_sorted_sha256 == db_sorted_sha256
         and no_dups
         and stock_conserved
         and redis_users_equal
@@ -519,6 +564,11 @@ def wait_drain_and_reconcile(voucher_id, buckets, per_bucket, ids_tsv_path, expe
     return {
         "verified": verified,
         "ids_tsv_sha256": ids_sha256,
+        "http_pairs_sorted_sha256": http_sorted_sha256,
+        "db_pairs_sorted_sha256": db_sorted_sha256,
+        "pairs_sha256_equal": (http_sorted_sha256 == db_sorted_sha256),
+        "db_rows_raw_sha256": db_raw_sha256,
+        "db_buckets_raw_sha256": buckets_raw_sha256,
         "http_accepted_lines": http_lines,
         "db_orders": len(db_pairs),
         "missing_in_db": missing_in_db,
@@ -597,9 +647,10 @@ def run_openloop_tier(args, voucher_id, rate, duration, user_base, out_dir, tag,
     w_start_ns = loadgen["window_start_mono_ns"]
     w_end_ns = loadgen["window_end_mono_ns"]
 
-    # Keep sampling DB after loadgen completes until DB catches up to accepted_total!
+    # Keep sampling DB after loadgen completes until DB catches up AND full tail (pending + all 9 MQ queues) converges!
     accepted_total = loadgen["accepted_total"]
     catchup_mono_ns = None
+    all_quiet_mono_ns = None
     post_deadline = time.monotonic() + 120
     while time.monotonic() < post_deadline:
         now_mono = time.monotonic_ns()
@@ -608,6 +659,7 @@ def run_openloop_tier(args, voucher_id, rate, duration, user_base, out_dir, tag,
         pend = int(redis_cli("HLEN", f"seckill:pending:{voucher_id}") or "0")
         qs = mq_queues_snapshot(tqs)
         mq_r, mq_u = sum_order_queues(qs, oqs)
+        all_tqs_zero = len(qs) == len(tqs) and all(v["ready"] == 0 and v["unacked"] == 0 for v in qs.values())
         samples.append({
             "mono_ns": now_mono,
             "epoch_ms": now_ms,
@@ -615,10 +667,12 @@ def run_openloop_tier(args, voucher_id, rate, duration, user_base, out_dir, tag,
             "pending": pend,
             "mq_ready": mq_r,
             "mq_unacked": mq_u,
+            "all_tracked_zero": all_tqs_zero,
         })
         if catchup_mono_ns is None and db_cnt >= accepted_total:
             catchup_mono_ns = now_mono
-        if db_cnt >= accepted_total and pend == 0 and mq_r == 0 and mq_u == 0:
+        if db_cnt >= accepted_total and pend == 0 and all_tqs_zero:
+            all_quiet_mono_ns = now_mono
             break
         time.sleep(0.15)
 
@@ -646,6 +700,7 @@ def run_openloop_tier(args, voucher_id, rate, duration, user_base, out_dir, tag,
                 mq_ready_slope = round((mid_mq[-1]["mq_ready"] - mid_mq[0]["mq_ready"]) / dt, 2)
 
     post_window_catchup_sec = round(max(0.0, (catchup_mono_ns - w_end_ns) / 1e9), 3) if catchup_mono_ns else None
+    post_window_all_quiet_sec = round(max(0.0, (all_quiet_mono_ns - w_end_ns) / 1e9), 3) if all_quiet_mono_ns else None
     mq_ready_peak = max((s["mq_ready"] for s in samples if s["mq_ready"] >= 0), default=0)
     pending_peak = max((s["pending"] for s in samples if s["pending"] >= 0), default=0)
 
@@ -694,6 +749,7 @@ def run_openloop_tier(args, voucher_id, rate, duration, user_base, out_dir, tag,
             "window_db_tps": window_db_tps,
             "steady_mid_db_tps": steady_tps,
             "post_window_db_catchup_sec": post_window_catchup_sec,
+            "post_window_all_quiet_sec": post_window_all_quiet_sec,
             "mq_ready_peak": mq_ready_peak,
             "mq_ready_mid_slope_per_sec": mq_ready_slope,
             "pending_peak": pending_peak,
@@ -845,6 +901,13 @@ def main():
     p.add_argument("--app-extra", default="")
     p.add_argument("--mysql-extra", default="")
     p.add_argument("--redis-extra", default="")
+    p.add_argument("--rate-limit-enabled", type=lambda s: s.lower() == "true", default=True)
+    p.add_argument("--rate-limit-user-capacity", type=int, default=5)
+    p.add_argument("--rate-limit-user-rate", type=int, default=2)
+    p.add_argument("--rate-limit-global-capacity", type=int, default=100000)
+    p.add_argument("--rate-limit-global-rate", type=int, default=100000)
+    p.add_argument("--timeout-scan-enabled", type=lambda s: s.lower() == "true", default=True)
+    p.add_argument("--reconcile-enabled", type=lambda s: s.lower() == "true", default=True)
     args = p.parse_args()
 
     out_dir = pathlib.Path(args.out_dir)
@@ -879,8 +942,8 @@ def main():
                     f"acc_qps={lg['accepted_in_window_qps']} disp_p99={lg['dispatch_delay_ms']['p99']}ms "
                     f"http_p99={lg['http_resp_ms']['p99']}ms e2e_p99={lg['e2e_ms']['p99']}ms | "
                     f"db_win_tps={dp['window_db_tps']} db_mid_tps={dp['steady_mid_db_tps']} "
-                    f"catchup={dp['post_window_db_catchup_sec']}s mq_peak={dp['mq_ready_peak']} mq_slope={dp['mq_ready_mid_slope_per_sec']} | "
-                    f"recon={rc['verified']} (miss={rc['missing_in_db']},extra={rc['extra_in_db']},buckets={rc['buckets_conserved']},rset={rc['redis_users_equal_db']})",
+                    f"db_catchup={dp['post_window_db_catchup_sec']}s all_quiet={dp['post_window_all_quiet_sec']}s mq_peak={dp['mq_ready_peak']} mq_slope={dp['mq_ready_mid_slope_per_sec']} | "
+                    f"recon={rc['verified']} (miss={rc['missing_in_db']},extra={rc['extra_in_db']},sha_eq={rc['pairs_sha256_equal']},buckets={rc['buckets_conserved']},rset={rc['redis_users_equal_db']})",
                     flush=True
                 )
                 # Clean voucher data from Redis to keep memory bounded across multiple tiers

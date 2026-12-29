@@ -100,7 +100,8 @@ class LateBrokerCallbackRaceTest {
             BASE_VOUCHER + 7,
             BASE_VOUCHER + 8,
             BASE_VOUCHER + 9,
-            BASE_VOUCHER + 10
+            BASE_VOUCHER + 10,
+            BASE_VOUCHER + 11
     );
 
     @BeforeEach
@@ -872,5 +873,96 @@ class LateBrokerCallbackRaceTest {
         Assertions.assertTrue(report.executed() && report.consistentAfter(), "skipReason=" + report.skipReason());
         Assertions.assertEquals(0, report.redisOnlyFound());
         Assertions.assertEquals(0, report.dbOnlyFound());
+    }
+
+    @Test
+    @DisplayName("10. [巡检缺项 fail-closed] 真实缺失队列(AMQP null/Mgmt 缺项)与 HTTP 200 缺计数字段均必须拒绝恢复补偿与静默对账")
+    void missingTrackedQueueOrCounterFieldMustBlockCompensationAndReconciliation() {
+        long v = BASE_VOUCHER + 11;
+        long u = 91291101L;
+        long orderId = 800000122900000011L;
+        seedVoucher(v);
+        reserveViaRealLua(v, u, orderId, 1000L);
+        String member = PendingOrderTracker.member(orderId, u);
+        redis.opsForHash().put(PendingOrderTracker.pendingRetryKey(v), member, "5");
+        waitAllSixQueuesClean(10);
+
+        // 10A: 真实 RabbitMQ 缺少追踪队列（将 inspector 追踪分片数临时扩为 5，order.create.queue.4 在真实 Broker 不存在：
+        //      真实 AMQP getQueueInfo=null 且真实 Management HTTP 200 响应缺少该队列）
+        Object origShards = ReflectionTestUtils.getField(rabbitQueueInspector, "orderQueueShards");
+        ReflectionTestUtils.setField(rabbitQueueInspector, "orderQueueShards", 5);
+        try {
+            RabbitQueueInspector.QueueAuditSnapshot snapMissing = rabbitQueueInspector.inspect();
+            Assertions.assertFalse(snapMissing.amqpVerified(), "真实缺失队列必须使 amqpVerified=false");
+            Assertions.assertFalse(snapMissing.managementVerified(), "真实 HTTP 200 缺队列必须使 managementVerified=false");
+            Assertions.assertEquals("amqp_queue_missing:order.create.queue.4", snapMissing.errorReason());
+
+            // 拒绝提前补偿退库
+            SeckillPendingRecoveryTask.RecoveryStats recA = pendingRecoveryTask.recoverVoucherOnce(v, 2000L);
+            Assertions.assertEquals(0, recA.compensated(), "缺队列时严禁写入墓碑并补偿退库");
+            Assertions.assertEquals(1, recA.deferred());
+            Assertions.assertEquals("127", redis.opsForValue().get("seckill:stock:" + v));
+
+            // 即使 pending 为空也必须拒绝静默对账
+            redis.opsForHash().delete(PendingOrderTracker.pendingKey(v), member);
+            try {
+                SeckillReconciliationTask.ReconciliationReport repA = reconciliationTask.reconcileVoucher(v, true);
+                Assertions.assertFalse(repA.executed(), "缺队列时必须拒绝静默对账");
+                Assertions.assertTrue(repA.skipReason().contains("mq_amqp_unverifiable"), repA.skipReason());
+            } finally {
+                redis.opsForHash().put(PendingOrderTracker.pendingKey(v), member, "1000");
+            }
+        } finally {
+            ReflectionTestUtils.setField(rabbitQueueInspector, "orderQueueShards", origShards);
+        }
+
+        // 10B: AMQP 全部正常，但 Management HTTP 200 缺少 messages_unacknowledged 计数字段 -> 同样拒绝补偿与对账
+        Object origFetcher = ReflectionTestUtils.getField(rabbitQueueInspector, "managementFetcher");
+        try {
+            String incompleteJson = "["
+                    + "{\"name\":\"order.create.queue\",\"messages_ready\":0,\"messages_unacknowledged\":0},"
+                    + "{\"name\":\"order.create.queue.1\",\"messages_ready\":0,\"messages_unacknowledged\":0},"
+                    + "{\"name\":\"order.create.queue.2\",\"messages_ready\":0},"
+                    + "{\"name\":\"order.create.queue.3\",\"messages_ready\":0,\"messages_unacknowledged\":0},"
+                    + "{\"name\":\"order.retry.5s.queue\",\"messages_ready\":0,\"messages_unacknowledged\":0},"
+                    + "{\"name\":\"order.retry.30s.queue\",\"messages_ready\":0,\"messages_unacknowledged\":0},"
+                    + "{\"name\":\"order.dlq.queue\",\"messages_ready\":0,\"messages_unacknowledged\":0},"
+                    + "{\"name\":\"order.delay.queue\",\"messages_ready\":0,\"messages_unacknowledged\":0},"
+                    + "{\"name\":\"order.timeout.dlq\",\"messages_ready\":0,\"messages_unacknowledged\":0}"
+                    + "]";
+            Object stubFetcher = java.lang.reflect.Proxy.newProxyInstance(
+                    RabbitQueueInspector.class.getClassLoader(),
+                    new Class<?>[]{Class.forName("com.engine.voucher.service.RabbitQueueInspector$ManagementQueuesFetcher")},
+                    (proxy, method, args) -> {
+                        var ctor = Class.forName("com.engine.voucher.service.RabbitQueueInspector$ManagementHttpResult")
+                                .getDeclaredConstructor(int.class, String.class);
+                        ctor.setAccessible(true);
+                        return ctor.newInstance(200, incompleteJson);
+                    }
+            );
+            ReflectionTestUtils.setField(rabbitQueueInspector, "managementFetcher", stubFetcher);
+
+            RabbitQueueInspector.QueueAuditSnapshot snapField = rabbitQueueInspector.inspect();
+            Assertions.assertTrue(snapField.amqpVerified());
+            Assertions.assertFalse(snapField.managementVerified(), "HTTP 200 缺计数字段必须使 managementVerified=false");
+            Assertions.assertEquals("mgmt_fields_missing:order.create.queue.2", snapField.errorReason());
+
+            SeckillPendingRecoveryTask.RecoveryStats recB = pendingRecoveryTask.recoverVoucherOnce(v, 2000L);
+            Assertions.assertEquals(0, recB.compensated(), "缺计数字段时严禁补偿退库");
+            Assertions.assertEquals(1, recB.deferred());
+
+            redis.opsForHash().delete(PendingOrderTracker.pendingKey(v), member);
+            try {
+                SeckillReconciliationTask.ReconciliationReport repB = reconciliationTask.reconcileVoucher(v, true);
+                Assertions.assertFalse(repB.executed(), "缺计数字段时必须拒绝静默对账");
+                Assertions.assertTrue(repB.skipReason().contains("mq_unacked_unverifiable"), repB.skipReason());
+            } finally {
+                redis.opsForHash().put(PendingOrderTracker.pendingKey(v), member, "1000");
+            }
+        } catch (ReflectiveOperationException e) {
+            Assertions.fail("构造测试 stub 失败", e);
+        } finally {
+            ReflectionTestUtils.setField(rabbitQueueInspector, "managementFetcher", origFetcher);
+        }
     }
 }
