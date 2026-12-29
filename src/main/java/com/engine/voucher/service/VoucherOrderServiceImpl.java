@@ -18,6 +18,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
 import org.springframework.amqp.rabbit.connection.CorrelationData;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
@@ -48,6 +49,9 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     private final StockBucketService stockBucketService;
     private final VoucherMetrics voucherMetrics;
     private final LocalMessageService localMessageService;
+
+    @Value("${seckill.mq.order-queue-shards:4}")
+    private int orderQueueShards = 4;
 
 
     @Override
@@ -146,11 +150,12 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                         .append('}')
                         .toString();
 
-                // 2. 发送到 RabbitMQ 异步下单队列
+                // 2. 发送到 RabbitMQ 异步下单持久化分片队列（按 orderId 确定性分片，与恢复重投保持同分片）
                 String traceId = MDC.get(TraceConstant.TRACE_ID_KEY);
+                String routingKey = RabbitMqConfig.orderCreateRoutingKey(orderId, orderQueueShards);
                 rabbitTemplate.convertAndSend(
                         RabbitMqConfig.ORDER_EXCHANGE,
-                        RabbitMqConfig.ORDER_CREATE_ROUTING_KEY,
+                        routingKey,
                         msgJson,
                         message -> {
                             if (traceId != null) {

@@ -48,6 +48,9 @@ mybatis-plus:
 #    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl # 打印SQL，方便你观察缓存有没有穿透打到数据库
 
 seckill:
+  mq:
+    # 持久化下单队列分片数（分片 0 保持 order.create.queue，其余 order.create.queue.1..N-1），突破单队列 Erlang Actor 吞吐瓶颈
+    order-queue-shards: 4
   mq-publisher:
     # 独立分片发布连接池：固定连接与长生命周期 Confirm 通道，避免 CachingConnectionFactory 在
     # correlated confirm 下的通道扣留/反复开闭与无界 waitForConfirms 线程风暴，同时完整保留

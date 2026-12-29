@@ -12,14 +12,13 @@ if (stock == nil or stock <= 0) then
     return 1
 end
 
--- 2. 判断当前用户 ID 是否已经在 Set 集合里，返回 1 表示已存在，则脚本返回 2（代表重复下单）
-if (redis.call('sismember', KEYS[2], ARGV[1]) == 1) then
+-- 2. 单次原子 SADD 兼具一人一单查重与写入（已存在时返回 0、零写变更与零 AOF，省去高基数 Set 的二次哈希查找）
+if (redis.call('sadd', KEYS[2], ARGV[1]) == 0) then
     return 2
 end
 
--- 3. 校验全通过！同一原子 Lua（同条 Redis AOF 事务）内完成扣库存、记用户、O(1) 落盘 pending 恢复凭据
-redis.call('incrby', KEYS[1], -1)
-redis.call('sadd', KEYS[2], ARGV[1])
+-- 3. 校验全通过！同一原子 Lua（同条 Redis AOF 事务）内完成扣库存、O(1) 落盘 pending 恢复凭据
+redis.call('decr', KEYS[1])
 if (KEYS[3] ~= nil and ARGV[2] ~= nil and ARGV[3] ~= nil) then
     redis.call('hset', KEYS[3], ARGV[2] .. ':' .. ARGV[1], ARGV[3])
 end

@@ -22,14 +22,36 @@ import time
 import urllib.request
 import base64
 
-SIX_QUEUES = [
-    "order.create.queue",
+AUX_QUEUES = [
     "order.retry.5s.queue",
     "order.retry.30s.queue",
     "order.dlq.queue",
     "order.delay.queue",
     "order.timeout.dlq",
 ]
+
+
+def order_queue_names(shards):
+    count = max(1, int(shards))
+    return ["order.create.queue"] + [f"order.create.queue.{i}" for i in range(1, count)]
+
+
+def all_tracked_queues(shards):
+    return order_queue_names(shards) + AUX_QUEUES
+
+
+def sum_order_queues(qs, oqs):
+    if not oqs:
+        return -1, -1
+    total_r = 0
+    total_u = 0
+    for q in oqs:
+        info = qs.get(q)
+        if info is None:
+            return -1, -1
+        total_r += info["ready"]
+        total_u += info["unacked"]
+    return total_r, total_u
 
 ANCHOR = "ve1229-bench-anchor"
 C_MYSQL = "ve1229-bench-mysql"
@@ -78,7 +100,7 @@ def redis_cli(*args):
     return docker_exec(C_REDIS, ["redis-cli", "-h", "127.0.0.1", "-p", "6379", *args]).stdout.strip()
 
 
-def mq_queues_snapshot():
+def mq_queues_snapshot(tracked_queues):
     out = docker_exec(
         C_MQ,
         ["sh", "-c", "wget -q -O- http://guest:guest@127.0.0.1:15672/api/queues/%2f"],
@@ -87,10 +109,11 @@ def mq_queues_snapshot():
     if not out:
         return {}
     data = json.loads(out)
+    tracked_set = set(tracked_queues)
     res = {}
     for q in data:
         name = q.get("name")
-        if name in SIX_QUEUES:
+        if name in tracked_set:
             res[name] = {
                 "ready": int(q.get("messages_ready", 0)),
                 "unacked": int(q.get("messages_unacknowledged", 0)),
@@ -249,6 +272,7 @@ def start_stack(args, use_drain_launcher=False):
         f"--seckill.order-consumer.batch-size={args.consumer_batch_size}",
         f"--seckill.order-consumer.prefetch={args.consumer_prefetch}",
         f"--seckill.order-consumer.receive-timeout-ms={args.consumer_receive_timeout}",
+        f"--seckill.mq.order-queue-shards={args.order_queue_shards}",
         f"--seckill.mq-publisher.connections={args.pub_connections}",
         f"--seckill.mq-publisher.channels-per-connection={args.pub_channels}",
         f"--seckill.mq-publisher.callback-threads={args.pub_callbacks}",
@@ -302,8 +326,11 @@ def start_stack(args, use_drain_launcher=False):
                 break
             time.sleep(0.2)
 
-    qs = mq_queues_snapshot()
-    assert qs.get("order.create.queue", {}).get("durable") is True, f"order.create.queue not durable: {qs}"
+    oqs = order_queue_names(args.order_queue_shards)
+    tqs = all_tracked_queues(args.order_queue_shards)
+    qs = mq_queues_snapshot(tqs)
+    for qname in oqs:
+        assert qs.get(qname, {}).get("durable") is True, f"{qname} not durable: {qs}"
 
     jar_path = pathlib.Path(wt) / "target" / "voucher-engine-1.0.0.jar"
     jar_sha = hashlib.sha256(jar_path.read_bytes()).hexdigest() if jar_path.is_file() else ""
@@ -321,7 +348,7 @@ def start_stack(args, use_drain_launcher=False):
             "max_connections": int(db_vars[5]),
         },
         "redis": {"appendonly": aof, "appendfsync": afs, "maxmemory_policy": pol, "maxmemory": args.redis_maxmemory, "extra": args.redis_extra},
-        "rabbitmq": {"order_create_durable": True, "erl_args": args.mq_erl_args},
+        "rabbitmq": {"order_create_durable": True, "order_queue_shards": args.order_queue_shards, "order_queues": oqs, "erl_args": args.mq_erl_args},
         "resources": {
             "app_cpus": args.app_cpus, "app_mem": args.app_mem, "app_heap": args.app_heap,
             "mysql_cpus": args.mysql_cpus, "mysql_mem": args.mysql_mem,
@@ -331,6 +358,7 @@ def start_stack(args, use_drain_launcher=False):
         },
         "app_config": {
             "hikari_max_pool": args.hikari_max_pool,
+            "order_queue_shards": args.order_queue_shards,
             "consumer_concurrency": args.consumer_concurrency,
             "consumer_batch_size": args.consumer_batch_size,
             "consumer_prefetch": args.consumer_prefetch,
@@ -391,7 +419,8 @@ def run_loadgen(args, voucher_id, rate, duration, user_base, out_dir_host, tag):
     return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
 
-def wait_drain_and_reconcile(voucher_id, buckets, per_bucket, ids_tsv_path, expected_count, timeout_sec=120):
+def wait_drain_and_reconcile(voucher_id, buckets, per_bucket, ids_tsv_path, expected_count, shards=4, timeout_sec=120):
+    tqs = all_tracked_queues(shards)
     t_wait_start = time.monotonic()
     db_catchup_sec = None
     all_quiet_sec = None
@@ -401,8 +430,8 @@ def wait_drain_and_reconcile(voucher_id, buckets, per_bucket, ids_tsv_path, expe
         if db_catchup_sec is None and db_cnt == expected_count:
             db_catchup_sec = time.monotonic() - t_wait_start
         pending_len = int(redis_cli("HLEN", f"seckill:pending:{voucher_id}") or "0")
-        qs = mq_queues_snapshot()
-        all_q_zero = len(qs) == 6 and all(v["ready"] == 0 and v["unacked"] == 0 for v in qs.values())
+        qs = mq_queues_snapshot(tqs)
+        all_q_zero = len(qs) == len(tqs) and all(v["ready"] == 0 and v["unacked"] == 0 for v in qs.values())
         if db_cnt == expected_count and pending_len == 0 and all_q_zero:
             all_quiet_sec = time.monotonic() - t_wait_start
             break
@@ -413,7 +442,13 @@ def wait_drain_and_reconcile(voucher_id, buckets, per_bucket, ids_tsv_path, expe
     http_orders = set()
     http_users = set()
     http_lines = 0
+    ids_sha256 = ""
     if os.path.isfile(ids_tsv_path):
+        h = hashlib.sha256()
+        with open(ids_tsv_path, "rb") as fb:
+            for chunk in iter(lambda: fb.read(1 << 20), b""):
+                h.update(chunk)
+        ids_sha256 = h.hexdigest()
         with open(ids_tsv_path, "r", encoding="utf-8") as f:
             for line in f:
                 line = line.strip()
@@ -461,8 +496,8 @@ def wait_drain_and_reconcile(voucher_id, buckets, per_bucket, ids_tsv_path, expe
     redis_users_raw = docker_exec(C_REDIS, ["redis-cli", "-h", "127.0.0.1", "-p", "6379",
                                             "SMEMBERS", f"seckill:order:{voucher_id}"]).stdout
     redis_users = {int(x) for x in redis_users_raw.splitlines() if x.strip()}
-    qs = mq_queues_snapshot()
-    all_six_zero = len(qs) == 6 and all(v["ready"] == 0 and v["unacked"] == 0 for v in qs.values())
+    qs = mq_queues_snapshot(tqs)
+    all_tracked_zero = len(qs) == len(tqs) and all(v["ready"] == 0 and v["unacked"] == 0 for v in qs.values())
 
     missing_in_db = len(http_pairs - db_pairs)
     extra_in_db = len(db_pairs - http_pairs)
@@ -478,10 +513,11 @@ def wait_drain_and_reconcile(voucher_id, buckets, per_bucket, ids_tsv_path, expe
         and stock_conserved
         and redis_users_equal
         and redis_pending == 0
-        and all_six_zero
+        and all_tracked_zero
     )
     return {
         "verified": verified,
+        "ids_tsv_sha256": ids_sha256,
         "http_accepted_lines": http_lines,
         "db_orders": len(db_pairs),
         "missing_in_db": missing_in_db,
@@ -494,7 +530,8 @@ def wait_drain_and_reconcile(voucher_id, buckets, per_bucket, ids_tsv_path, expe
         "redis_users_count": len(redis_users),
         "redis_users_equal_db": redis_users_equal,
         "redis_pending": redis_pending,
-        "all_six_queues_zero": all_six_zero,
+        "all_tracked_queues_zero": all_tracked_zero,
+        "all_six_queues_zero": all_tracked_zero,
         "queues_final": qs,
         "db_catchup_from_poll_start_sec": round(db_catchup_sec, 3) if db_catchup_sec is not None else None,
         "all_quiet_from_poll_start_sec": round(all_quiet_sec, 3) if all_quiet_sec is not None else None,
@@ -521,6 +558,8 @@ def interpolate_count(samples, target_epoch_ms):
 
 
 def run_openloop_tier(args, voucher_id, rate, duration, user_base, out_dir, tag, mode):
+    oqs = order_queue_names(args.order_queue_shards)
+    tqs = all_tracked_queues(args.order_queue_shards)
     total_stock = rate * duration + 50000
     per_bucket, actual_total = seed_voucher(voucher_id, total_stock, args.buckets)
     st_before = mysql_status_map()
@@ -533,14 +572,14 @@ def run_openloop_tier(args, voucher_id, rate, duration, user_base, out_dir, tag,
         now_ms = int(time.time() * 1000)
         db_cnt = int(mysql_query(f"SELECT COUNT(*) FROM tb_voucher_order WHERE voucher_id={voucher_id} AND status=0") or "0")
         pend = int(redis_cli("HLEN", f"seckill:pending:{voucher_id}") or "0")
-        qs = mq_queues_snapshot()
-        ocq = qs.get("order.create.queue", {"ready": -1, "unacked": -1})
+        qs = mq_queues_snapshot(tqs)
+        mq_r, mq_u = sum_order_queues(qs, oqs)
         samples.append({
             "epoch_ms": now_ms,
             "db_orders": db_cnt,
             "pending": pend,
-            "mq_ready": ocq["ready"],
-            "mq_unacked": ocq["unacked"],
+            "mq_ready": mq_r,
+            "mq_unacked": mq_u,
         })
         if sample_idx % 8 == 4:
             peak_stats.append(container_stats())
@@ -563,18 +602,18 @@ def run_openloop_tier(args, voucher_id, rate, duration, user_base, out_dir, tag,
         now_ms = int(time.time() * 1000)
         db_cnt = int(mysql_query(f"SELECT COUNT(*) FROM tb_voucher_order WHERE voucher_id={voucher_id} AND status=0") or "0")
         pend = int(redis_cli("HLEN", f"seckill:pending:{voucher_id}") or "0")
-        qs = mq_queues_snapshot()
-        ocq = qs.get("order.create.queue", {"ready": -1, "unacked": -1})
+        qs = mq_queues_snapshot(tqs)
+        mq_r, mq_u = sum_order_queues(qs, oqs)
         samples.append({
             "epoch_ms": now_ms,
             "db_orders": db_cnt,
             "pending": pend,
-            "mq_ready": ocq["ready"],
-            "mq_unacked": ocq["unacked"],
+            "mq_ready": mq_r,
+            "mq_unacked": mq_u,
         })
         if catchup_epoch_ms is None and db_cnt >= accepted_total:
             catchup_epoch_ms = now_ms
-        if db_cnt >= accepted_total and pend == 0 and ocq["ready"] == 0 and ocq["unacked"] == 0:
+        if db_cnt >= accepted_total and pend == 0 and mq_r == 0 and mq_u == 0:
             break
         time.sleep(0.15)
 
@@ -608,7 +647,7 @@ def run_openloop_tier(args, voucher_id, rate, duration, user_base, out_dir, tag,
     recon = wait_drain_and_reconcile(
         voucher_id, args.buckets, per_bucket,
         str(pathlib.Path(out_dir, f"{tag}_ids.tsv")),
-        accepted_total, timeout_sec=120
+        accepted_total, shards=args.order_queue_shards, timeout_sec=120
     )
 
     # Gates
@@ -665,6 +704,8 @@ def run_openloop_tier(args, voucher_id, rate, duration, user_base, out_dir, tag,
 
 
 def run_pure_drain(args, voucher_id, backlog_n, preload_rate, user_base, out_dir, tag):
+    oqs = order_queue_names(args.order_queue_shards)
+    tqs = all_tracked_queues(args.order_queue_shards)
     total_stock = backlog_n + 10000
     per_bucket, _ = seed_voucher(voucher_id, total_stock, args.buckets)
 
@@ -682,13 +723,15 @@ def run_pure_drain(args, voucher_id, backlog_n, preload_rate, user_base, out_dir
     loadgen = json.loads(pathlib.Path(out_dir, f"{tag}_preload_loadgen.json").read_text(encoding="utf-8"))
     assert loadgen["accepted_total"] == actual_n and loadgen["uncertain_count"] == 0, f"Preload incomplete: {loadgen}"
 
-    # Wait until pending==0 and exact backlog in order.create.queue with db==0
+    # Wait until pending==0 and exact backlog summed across all order shards with db==0
+    preload_per_shard = {}
     for _ in range(150):
-        qs = mq_queues_snapshot()
+        qs = mq_queues_snapshot(tqs)
         pend = int(redis_cli("HLEN", f"seckill:pending:{voucher_id}") or "-1")
         db_cnt = int(mysql_query(f"SELECT COUNT(*) FROM tb_voucher_order WHERE voucher_id={voucher_id} AND status=0") or "0")
-        ocq = qs.get("order.create.queue", {"ready": -1, "unacked": -1})
-        if ocq["ready"] == actual_n and ocq["unacked"] == 0 and pend == 0 and db_cnt == 0:
+        mq_r, mq_u = sum_order_queues(qs, oqs)
+        if mq_r == actual_n and mq_u == 0 and pend == 0 and db_cnt == 0:
+            preload_per_shard = {q: qs[q]["ready"] for q in oqs}
             break
         time.sleep(0.2)
     else:
@@ -732,7 +775,7 @@ def run_pure_drain(args, voucher_id, backlog_n, preload_rate, user_base, out_dir
     recon = wait_drain_and_reconcile(
         voucher_id, args.buckets, per_bucket,
         str(pathlib.Path(out_dir, f"{tag}_preload_ids.tsv")),
-        actual_n, timeout_sec=60
+        actual_n, shards=args.order_queue_shards, timeout_sec=60
     )
 
     result = {
@@ -740,6 +783,7 @@ def run_pure_drain(args, voucher_id, backlog_n, preload_rate, user_base, out_dir
         "mode": "pure-drain",
         "voucher_id": voucher_id,
         "backlog_n": actual_n,
+        "preload_per_shard": preload_per_shard,
         "total_drain_sec": round(drain_sec, 4),
         "total_drain_tps": round(actual_n / drain_sec, 2),
         "steady_10_90_tps": steady_10_90_tps,
@@ -767,6 +811,7 @@ def main():
     p.add_argument("--warmup-rate", type=int, default=6000)
     p.add_argument("--warmup-sec", type=int, default=4)
     p.add_argument("--buckets", type=int, default=16)
+    p.add_argument("--order-queue-shards", type=int, default=4)
     p.add_argument("--hikari-max-pool", type=int, default=10)
     p.add_argument("--consumer-concurrency", type=int, default=4)
     p.add_argument("--consumer-batch-size", type=int, default=250)

@@ -11,11 +11,14 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+import java.util.ArrayList;
+import java.util.List;
+
 @Slf4j
 @Configuration
 public class RabbitMqConfig {
 
-    // 1. 正常异步下单队列（durable = true 开启持久化，断电不丢消息）
+    // 1. 正常异步下单队列（durable = true 开启持久化，断电不丢消息；支持多分片并行突破单队列 Erlang Actor 瓶颈）
     public static final String ORDER_EXCHANGE = "order.direct.exchange";
     public static final String ORDER_CREATE_QUEUE = "order.create.queue";
     public static final String ORDER_CREATE_ROUTING_KEY = "order.create";
@@ -39,6 +42,57 @@ public class RabbitMqConfig {
 
     public static final String ORDER_DLQ_QUEUE = "order.dlq.queue";
     public static final String ORDER_DLQ_ROUTING_KEY = "order.dlq";
+
+    public static String orderCreateQueueName(int shard) {
+        return shard == 0 ? ORDER_CREATE_QUEUE : ORDER_CREATE_QUEUE + "." + shard;
+    }
+
+    public static String orderCreateRoutingKeyForShard(int shard) {
+        return shard == 0 ? ORDER_CREATE_ROUTING_KEY : ORDER_CREATE_ROUTING_KEY + "." + shard;
+    }
+
+    public static String orderCreateRoutingKey(long orderId, int shardCount) {
+        int count = Math.max(1, shardCount);
+        int shard = count == 1 ? 0 : Math.floorMod(orderId, count);
+        return orderCreateRoutingKeyForShard(shard);
+    }
+
+    public static List<String> allOrderCreateQueueNames(int shardCount) {
+        int count = Math.max(1, shardCount);
+        List<String> names = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            names.add(orderCreateQueueName(i));
+        }
+        return List.copyOf(names);
+    }
+
+    @Bean("orderCreateQueueNames")
+    public String[] orderCreateQueueNames(
+            @Value("${seckill.mq.order-queue-shards:4}") int orderQueueShards) {
+        return allOrderCreateQueueNames(orderQueueShards).toArray(new String[0]);
+    }
+
+    /**
+     * 声明全部下单分片持久化队列及其绑定（分片 0 保持原名 order.create.queue / order.create 兼容全部历史路由与测试）。
+     */
+    @Bean
+    public Declarables orderCreateShardDeclarables(
+            DirectExchange orderExchange,
+            @Value("${seckill.mq.order-queue-shards:4}") int orderQueueShards) {
+        int count = Math.max(1, orderQueueShards);
+        List<Declarable> list = new ArrayList<>(count * 2);
+        for (int i = 0; i < count; i++) {
+            Queue q = QueueBuilder.durable(orderCreateQueueName(i))
+                    .deadLetterExchange(ORDER_DLX_EXCHANGE)
+                    .deadLetterRoutingKey(ORDER_DLQ_ROUTING_KEY)
+                    .build();
+            Binding b = BindingBuilder.bind(q).to(orderExchange).with(orderCreateRoutingKeyForShard(i));
+            list.add(q);
+            list.add(b);
+        }
+        log.info("Declared {} durable order-create queue shards: {}", count, allOrderCreateQueueNames(count));
+        return new Declarables(list);
+    }
 
     /**
      * Wire a fixed striped publisher ConnectionFactory into RabbitTemplate when
@@ -68,16 +122,58 @@ public class RabbitMqConfig {
     }
 
     /**
+     * 消费者独立连接池持有器（不直接暴露为 ConnectionFactory Bean，避免覆盖 Spring Boot
+     * 自动装配的主 ConnectionFactory，同时通过 DisposableBean 在容器关闭时干净释放所有 TCP 连接）。
+     */
+    public static final class ConsumerConnectionPool implements DisposableBean {
+        private final ConnectionFactory connectionFactory;
+        private final CachingConnectionFactory ownedToDestroy;
+
+        ConsumerConnectionPool(ConnectionFactory connectionFactory, CachingConnectionFactory ownedToDestroy) {
+            this.connectionFactory = connectionFactory;
+            this.ownedToDestroy = ownedToDestroy;
+        }
+
+        public ConnectionFactory getConnectionFactory() {
+            return connectionFactory;
+        }
+
+        @Override
+        public void destroy() {
+            if (ownedToDestroy != null) {
+                ownedToDestroy.destroy();
+            }
+        }
+    }
+
+    /**
+     * 独立多连接消费者池（CacheMode.CONNECTION）：
+     * 避免高吞吐批量消费时所有消费者通道挤在单条 TCP socket 读线程上，且与发布侧 StripedPublisherConnectionFactory 物理隔离。
+     */
+    @Bean("batchConsumerConnectionPool")
+    public ConsumerConnectionPool batchConsumerConnectionPool(
+            ConnectionFactory connectionFactory,
+            @Value("${seckill.order-consumer.concurrency:4}") int concurrency) {
+        if (connectionFactory instanceof CachingConnectionFactory ccf) {
+            CachingConnectionFactory consumerCf = new CachingConnectionFactory(ccf.getRabbitConnectionFactory());
+            consumerCf.setCacheMode(CachingConnectionFactory.CacheMode.CONNECTION);
+            consumerCf.setConnectionCacheSize(Math.max(4, concurrency));
+            return new ConsumerConnectionPool(consumerCf, consumerCf);
+        }
+        return new ConsumerConnectionPool(connectionFactory, null);
+    }
+
+    /**
      * P0 批量消费容器工厂：手动 ACK + 消费者侧微批聚合（最多攒够 batchSize 条或等待 receiveTimeoutMs 毫秒）。
      */
     @Bean("batchRabbitListenerContainerFactory")
     public SimpleRabbitListenerContainerFactory batchRabbitListenerContainerFactory(
-            ConnectionFactory connectionFactory,
+            ConsumerConnectionPool batchConsumerConnectionPool,
             @Value("${seckill.order-consumer.batch-size:250}") int batchSize,
             @Value("${seckill.order-consumer.receive-timeout-ms:10}") long receiveTimeoutMs,
             @Value("${seckill.order-consumer.prefetch:500}") int prefetch) {
         SimpleRabbitListenerContainerFactory factory = new SimpleRabbitListenerContainerFactory();
-        factory.setConnectionFactory(connectionFactory);
+        factory.setConnectionFactory(batchConsumerConnectionPool.getConnectionFactory());
         factory.setAcknowledgeMode(AcknowledgeMode.MANUAL);
         factory.setBatchListener(true);
         factory.setConsumerBatchEnabled(true);
@@ -134,19 +230,6 @@ public class RabbitMqConfig {
     @Bean
     public DirectExchange orderExchange() {
         return new DirectExchange(ORDER_EXCHANGE, true, false);
-    }
-
-    @Bean
-    public Queue orderCreateQueue() {
-        return QueueBuilder.durable(ORDER_CREATE_QUEUE)
-                .deadLetterExchange(ORDER_DLX_EXCHANGE)
-                .deadLetterRoutingKey(ORDER_DLQ_ROUTING_KEY)
-                .build();
-    }
-
-    @Bean
-    public Binding orderCreateBinding() {
-        return BindingBuilder.bind(orderCreateQueue()).to(orderExchange()).with(ORDER_CREATE_ROUTING_KEY);
     }
 
     @Bean

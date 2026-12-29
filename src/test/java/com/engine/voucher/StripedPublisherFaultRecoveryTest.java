@@ -19,6 +19,7 @@ import org.springframework.amqp.rabbit.connection.CorrelationData;
 import org.springframework.amqp.rabbit.core.RabbitAdmin;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -57,6 +58,7 @@ class StripedPublisherFaultRecoveryTest {
     @Autowired StringRedisTemplate redis;
     @Autowired RabbitTemplate rabbitTemplate;
     @Autowired RabbitAdmin rabbitAdmin;
+    @Value("${seckill.mq.order-queue-shards:4}") int orderQueueShards;
 
     @BeforeEach
     void setup() {
@@ -73,7 +75,9 @@ class StripedPublisherFaultRecoveryTest {
 
     @AfterEach
     void cleanup() {
-        waitQueueDrained(RabbitMqConfig.ORDER_CREATE_QUEUE, 15);
+        for (String q : RabbitMqConfig.allOrderCreateQueueNames(orderQueueShards)) {
+            waitQueueDrained(q, 15);
+        }
         jdbc.update("DELETE l FROM tb_local_message l JOIN tb_voucher_order o ON l.biz_id=CAST(o.id AS CHAR) WHERE o.voucher_id=?", VOUCHER);
         jdbc.update("DELETE FROM tb_voucher_order WHERE voucher_id=?", VOUCHER);
         jdbc.update("DELETE FROM tb_voucher_stock_bucket WHERE voucher_id=?", VOUCHER);

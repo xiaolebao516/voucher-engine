@@ -119,7 +119,7 @@ public class OrderCreateConsumer {
     private static final class PartialStockException extends RuntimeException {}
 
     @RabbitListener(
-            queues = RabbitMqConfig.ORDER_CREATE_QUEUE,
+            queues = "#{@orderCreateQueueNames}",
             containerFactory = "batchRabbitListenerContainerFactory",
             concurrency = "${seckill.order-consumer.concurrency:4}"
     )

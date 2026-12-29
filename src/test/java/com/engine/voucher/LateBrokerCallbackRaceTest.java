@@ -33,6 +33,7 @@ import org.springframework.amqp.rabbit.connection.PendingConfirm;
 import org.springframework.amqp.rabbit.connection.PublisherCallbackChannel;
 import org.springframework.amqp.rabbit.core.RabbitAdmin;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.amqp.rabbit.listener.RabbitListenerEndpointRegistry;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -74,6 +75,7 @@ class LateBrokerCallbackRaceTest {
     @Autowired StringRedisTemplate redis;
     @Autowired RabbitTemplate liveRabbitTemplate;
     @Autowired RabbitAdmin rabbitAdmin;
+    @Autowired RabbitListenerEndpointRegistry listenerEndpointRegistry;
     @Autowired RabbitQueueInspector rabbitQueueInspector;
     @Autowired SeckillPendingRecoveryTask pendingRecoveryTask;
     @Autowired SeckillReconciliationTask reconciliationTask;
@@ -97,7 +99,8 @@ class LateBrokerCallbackRaceTest {
             BASE_VOUCHER + 6,
             BASE_VOUCHER + 7,
             BASE_VOUCHER + 8,
-            BASE_VOUCHER + 9
+            BASE_VOUCHER + 9,
+            BASE_VOUCHER + 10
     );
 
     @BeforeEach
@@ -791,6 +794,79 @@ class LateBrokerCallbackRaceTest {
                 "重放 O1 回滚绝不得误删 O2 用户去重集合");
         Assertions.assertEquals(127, jdbc.queryForObject(
                 "SELECT SUM(stock) FROM tb_voucher_stock_bucket WHERE voucher_id=?", Integer.class, v));
+
+        SeckillReconciliationTask.ReconciliationReport report = reconciliationTask.reconcileVoucher(v, true);
+        Assertions.assertTrue(report.executed() && report.consistentAfter(), "skipReason=" + report.skipReason());
+        Assertions.assertEquals(0, report.redisOnlyFound());
+        Assertions.assertEquals(0, report.dbOnlyFound());
+    }
+
+    @Test
+    @DisplayName("9. [分片持久化队列] 全部 4 分片纳入 fail-closed 队列巡检：非 0 分片在途消息阻止提前补偿与对账，恢复消费后正常落库收敛")
+    void shardedOrderQueuesAreAuditedFailClosedAndConsumedEndToEnd() throws Exception {
+        long v = BASE_VOUCHER + 10;
+        long u = 91291001L;
+        long orderId = 800000122900000010L;
+        seedVoucher(v);
+        reserveViaRealLua(v, u, orderId, 1000L);
+
+        RabbitQueueInspector.QueueAuditSnapshot baselineSnap = rabbitQueueInspector.inspect();
+        Assertions.assertTrue(baselineSnap.amqpVerified() && baselineSnap.managementVerified());
+        for (String shardQ : RabbitMqConfig.allOrderCreateQueueNames(4)) {
+            Assertions.assertTrue(baselineSnap.perQueue().containsKey(shardQ),
+                    "RabbitQueueInspector 必须覆盖全部分片队列: " + shardQ);
+        }
+
+        // 暂停消费者，将真实订单路由至非 0 分片 order.create.queue.2，并模拟 pending 已达重试上限
+        String shard2Queue = RabbitMqConfig.orderCreateQueueName(2);
+        String shard2Rk = RabbitMqConfig.orderCreateRoutingKeyForShard(2);
+        redis.opsForHash().put(PendingOrderTracker.pendingRetryKey(v), PendingOrderTracker.member(orderId, u), "5");
+
+        listenerEndpointRegistry.stop();
+        try {
+            CorrelationData cd = new CorrelationData("SHARD2_TEST:" + orderId);
+            String payload = "{\"orderId\":" + orderId + ",\"userId\":" + u + ",\"voucherId\":" + v + "}";
+            liveRabbitTemplate.convertAndSend(RabbitMqConfig.ORDER_EXCHANGE, shard2Rk, payload, cd);
+            CorrelationData.Confirm confirm = cd.getFuture().get(5, TimeUnit.SECONDS);
+            Assertions.assertTrue(confirm.isAck() && cd.getReturned() == null, "分片 2 队列必须已声明绑定并确认入队");
+
+            waitCondition(5, () -> {
+                RabbitQueueInspector.QueueAuditSnapshot s = rabbitQueueInspector.inspect();
+                RabbitQueueInspector.QueueCounts c = s.perQueue().get(shard2Queue);
+                return c != null && c.ready() >= 1 && s.orderPipelineTotal() >= 1;
+            });
+
+            // fail-closed 1: 恢复任务不得提前把在途订单写墓碑退库
+            SeckillPendingRecoveryTask.RecoveryStats deferred = pendingRecoveryTask.recoverVoucherOnce(v, 2000L);
+            Assertions.assertEquals(0, deferred.compensated(), "非 0 分片有在途消息时严禁提前补偿退库");
+            Assertions.assertEquals(1, deferred.deferred(), "非 0 分片有在途消息时必须延迟补偿");
+
+            // fail-closed 2: 即使 pending 已空，只要非 0 分片有在途消息，对账任务也必须按 mq_backlog_non_empty 拦截执行
+            String member = PendingOrderTracker.member(orderId, u);
+            redis.opsForHash().delete(PendingOrderTracker.pendingKey(v), member);
+            try {
+                SeckillReconciliationTask.ReconciliationReport blocked = reconciliationTask.reconcileVoucher(v, true);
+                Assertions.assertFalse(blocked.executed(), "非 0 分片有在途消息时对账必须跳过");
+                Assertions.assertTrue(blocked.skipReason().contains("mq_backlog_non_empty"), blocked.skipReason());
+            } finally {
+                redis.opsForHash().put(PendingOrderTracker.pendingKey(v), member, "1000");
+            }
+        } finally {
+            listenerEndpointRegistry.start();
+        }
+
+        // 恢复消费后，分片 2 的真实订单应正常落库并全量收敛
+        waitCondition(10, () -> snapshot(v, u, orderId).activeDbOrders() == 1);
+        waitAllSixQueuesClean(10);
+        SeckillPendingRecoveryTask.RecoveryStats cleared = pendingRecoveryTask.recoverVoucherOnce(v, Long.MAX_VALUE);
+        Assertions.assertEquals(1, cleared.alreadyCommittedCleared());
+
+        LedgerSnapshot fin = snapshot(v, u, orderId);
+        Assertions.assertEquals(1, fin.activeDbOrders());
+        Assertions.assertEquals(127, fin.dbStock());
+        Assertions.assertEquals(127, fin.redisStock());
+        Assertions.assertTrue(fin.userInRedisSet());
+        Assertions.assertFalse(fin.pendingPresent());
 
         SeckillReconciliationTask.ReconciliationReport report = reconciliationTask.reconcileVoucher(v, true);
         Assertions.assertTrue(report.executed() && report.consistentAfter(), "skipReason=" + report.skipReason());
