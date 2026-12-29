@@ -28,8 +28,10 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -157,11 +159,16 @@ public class SeckillPendingRecoveryTask {
 
         List<ParsedPending> valid = new ArrayList<>();
         List<String> malformed = new ArrayList<>();
+        Set<String> seenFields = new HashSet<>(Math.max(batchSize * 2, 64));
         try (Cursor<Map.Entry<Object, Object>> cursor = stringRedisTemplate.opsForHash().scan(
                 pendingKey, ScanOptions.scanOptions().count(Math.max(batchSize, 200)).build())) {
             while (cursor.hasNext() && (valid.size() + malformed.size()) < batchSize) {
                 Map.Entry<Object, Object> e = cursor.next();
                 String field = e.getKey() != null ? e.getKey().toString() : null;
+                // Redis HSCAN 允许在 rehash 期间返回重复 field；批内去重避免同轮重复处理同一订单
+                if (field == null || !seenFields.add(field)) {
+                    continue;
+                }
                 String valStr = e.getValue() != null ? e.getValue().toString() : null;
                 long ts;
                 try {
@@ -361,8 +368,14 @@ public class SeckillPendingRecoveryTask {
     private Long executeRollbackWithFence(long voucherId, String pendingKey, String fenceKey, ParsedPending item) {
         return stringRedisTemplate.execute(
                 SECKILL_ROLLBACK_SCRIPT,
-                Arrays.asList("seckill:stock:" + voucherId, "seckill:order:" + voucherId, pendingKey, fenceKey),
-                Long.toString(item.userId()), item.member()
+                Arrays.asList(
+                        "seckill:stock:" + voucherId,
+                        "seckill:order:" + voucherId,
+                        pendingKey,
+                        fenceKey,
+                        PendingOrderTracker.rollbackGuardKey(item.orderId())
+                ),
+                Long.toString(item.userId()), item.member(), Long.toString(TimeUnit.DAYS.toSeconds(RETRY_HASH_TTL_DAYS))
         );
     }
 

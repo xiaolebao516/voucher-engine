@@ -1,5 +1,11 @@
 server:
   port: 8081
+  tomcat:
+    max-keep-alive-requests: -1
+    threads:
+      max: 400
+      min-spare: 64
+    accept-count: 1000
 
 spring:
   datasource:

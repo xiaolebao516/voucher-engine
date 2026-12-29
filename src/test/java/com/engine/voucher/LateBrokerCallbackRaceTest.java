@@ -96,7 +96,8 @@ class LateBrokerCallbackRaceTest {
             BASE_VOUCHER + 5,
             BASE_VOUCHER + 6,
             BASE_VOUCHER + 7,
-            BASE_VOUCHER + 8
+            BASE_VOUCHER + 8,
+            BASE_VOUCHER + 9
     );
 
     @BeforeEach
@@ -125,6 +126,10 @@ class LateBrokerCallbackRaceTest {
                     PendingOrderTracker.pendingRetryKey(v),
                     PendingOrderTracker.reconcileFenceKey(v)
             ));
+        }
+        var rbKeys = redis.keys(PendingOrderTracker.ROLLBACK_GUARD_PREFIX + "*");
+        if (rbKeys != null && !rbKeys.isEmpty()) {
+            redis.delete(rbKeys);
         }
     }
 
@@ -727,5 +732,69 @@ class LateBrokerCallbackRaceTest {
         Assertions.assertEquals("127", redis.opsForValue().get("seckill:stock:" + v));
         Assertions.assertEquals(127, jdbc.queryForObject(
                 "SELECT SUM(stock) FROM tb_voucher_stock_bucket WHERE voucher_id=?", Integer.class, v));
+    }
+
+    @Test
+    @DisplayName("8. [退库幂等防重放] 迟到 ACK 先删 pending 仍能首退不漏库，且同 O1 重复重放绝不误退同用户新单 O2")
+    void rollbackIdempotencyGuardProtectsNewOrderEvenOnDuplicateReplayAndLateAckHdel() {
+        long v = BASE_VOUCHER + 9;
+        long u = 91290901L;
+        long firstOrderId = 800000122900000009L;
+        seedVoucher(v);
+        reserveViaRealLua(v, u, firstOrderId, 1000L);
+
+        DefaultRedisScript<Long> rollbackScript = LuaScripts.loadLong("lua/seckill_rollback.lua");
+        List<String> keysO1 = List.of(
+                "seckill:stock:" + v,
+                "seckill:order:" + v,
+                PendingOrderTracker.pendingKey(v),
+                PendingOrderTracker.reconcileFenceKey(v),
+                PendingOrderTracker.rollbackGuardKey(firstOrderId)
+        );
+        String memberO1 = PendingOrderTracker.member(firstOrderId, u);
+
+        // 8A: 模拟迟到 ACK 的 PendingOrderTracker 已提前 HDEL 删除 pending 中的 O1:U，
+        // 首次执行 O1 回滚脚本（不依赖 HDEL==1）仍必须正确退库并置位 seckill:rollback:O1！
+        redis.opsForHash().delete(PendingOrderTracker.pendingKey(v), memberO1);
+        Long rb1 = redis.execute(rollbackScript, keysO1, Long.toString(u), memberO1, "604800");
+        Assertions.assertEquals(1L, rb1, "迟到 ACK 先删 pending 后首次回滚 O1 仍必须执行退库，防止库存泄漏");
+        Assertions.assertEquals("128", redis.opsForValue().get("seckill:stock:" + v));
+        Assertions.assertEquals(Boolean.FALSE, redis.opsForSet().isMember("seckill:order:" + v, Long.toString(u)));
+
+        // 8B: 用户立即用新订单 O2 再次抢券并落库成功
+        VoucherOrderServiceImpl liveSvc = new VoucherOrderServiceImpl(
+                redis, liveRabbitTemplate, voucherOrderMapper, voucherMapper,
+                rateLimiter, stockBucketService, voucherMetrics, localMessageService
+        );
+        String resp2 = liveSvc.seckillByRedis(v, u);
+        Assertions.assertTrue(resp2.startsWith("抢券成功，订单号："), resp2);
+        long secondOrderId = Long.parseLong(resp2.substring("抢券成功，订单号：".length()));
+        waitCondition(10, () -> Integer.valueOf(1).equals(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM tb_voucher_order WHERE voucher_id=? AND id=? AND status=0",
+                Integer.class, v, secondOrderId)));
+        waitAllSixQueuesClean(10);
+        waitCondition(5, () -> {
+            pendingOrderTracker.flushNow();
+            Long hl = redis.opsForHash().size(PendingOrderTracker.pendingKey(v));
+            return hl == null || hl == 0L;
+        });
+
+        // 8C: 模拟 HSCAN 重复字段或锁过期后的过期恢复线程重放旧 O1 的回滚脚本 -> 必须被 seckill:rollback:O1 拦住返回 3，
+        // 绝不得误删用户去重或把 O2 的库存 127 错补成 128！
+        Long rbReplay = redis.execute(rollbackScript, keysO1, Long.toString(u), memberO1, "604800");
+        System.out.println("ROLLBACK_GUARD_REPLAY rb1=" + rb1 + " rbReplay=" + rbReplay
+                + " redisStock=" + redis.opsForValue().get("seckill:stock:" + v)
+                + " inRedisSet=" + redis.opsForSet().isMember("seckill:order:" + v, Long.toString(u)));
+        Assertions.assertEquals(3L, rbReplay, "同一 orderId 重复回滚必须命中幂等保护返回 3");
+        Assertions.assertEquals("127", redis.opsForValue().get("seckill:stock:" + v), "重放 O1 回滚绝不得误退 O2 库存");
+        Assertions.assertEquals(Boolean.TRUE, redis.opsForSet().isMember("seckill:order:" + v, Long.toString(u)),
+                "重放 O1 回滚绝不得误删 O2 用户去重集合");
+        Assertions.assertEquals(127, jdbc.queryForObject(
+                "SELECT SUM(stock) FROM tb_voucher_stock_bucket WHERE voucher_id=?", Integer.class, v));
+
+        SeckillReconciliationTask.ReconciliationReport report = reconciliationTask.reconcileVoucher(v, true);
+        Assertions.assertTrue(report.executed() && report.consistentAfter(), "skipReason=" + report.skipReason());
+        Assertions.assertEquals(0, report.redisOnlyFound());
+        Assertions.assertEquals(0, report.dbOnlyFound());
     }
 }
