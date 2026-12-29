@@ -6,7 +6,7 @@
 - **Base `origin/main`**: `df87f19d0e70cd08b14719b851a8f60ac075ce05`
 - **Working Branch / Worktree**: `feat/voucher-callback-capacity-1229` (`D:/wyl/voucher-engine-wt-1229`)
 - **Final Candidate Application Code SHA (`src/` + `pom.xml` 零漂移)**: `c4aa42f426c824122a8086f03cab577bf5d47601`（Dot 已独审通过 77/77 & 14/14，未见新增生产重大阻断；**未改动生产限流默认配置**）
-- **Final Candidate Branch Head SHA（含证据层 fail-closed 加固、Owner 主链路口径 3/3 临界复测、B0 多变量归因与 V2.2 独审措辞纠偏）**: `ede12865319bf8c71d3290f9dbd1d005759a12af`（`git diff c4aa42f..ede12865319bf8c71d3290f9dbd1d005759a12af -- src/ pom.xml` 为空）
+- **Final Candidate Branch Head SHA（含证据层 fail-closed 加固、独立解析器单测脚本与实跑日志、Owner 主链路口径 3/3 临界复测、B0 多变量归因与独审措辞纠偏）**: `4f2e13700703b505763d47ca58f033e0837d7250`（`git diff c4aa42f..4f2e13700703b505763d47ca58f033e0837d7250 -- src/ pom.xml` 为空）
 - **Built Artifact JAR SHA-256**: `2c465f92e92f64f7ebc2e129f117416aa56b56221ac5bb260d2f17640059b1a3`（`target/voucher-engine-1.0.0.jar`）
 - **Status**: **已按 Owner 22:59 口径澄清完成主链路口径（仅关限流，其余可靠性全开）fail-closed 临界复测、B0 多变量归因补充与全量本地归档，待 Dot 终审确认关闭后再正式集成 `main`**。未合入、未改 `README.md`、未清工作树。
 
@@ -14,7 +14,7 @@
 
 ## 一、主链路口径实证（Owner 22:59 明确口径：`c4aa42f`，仅关闭限流 `rate-limit=false`，其余全部可靠性功能开启）
 
-- **配置与红线**：`rate-limit=false`（仅测试口径，不改生产默认 `true`）；`timeout-scan=true`、`reconcile=true`、`pending-recovery=true`、`refund-relay=true`、`cache-refresh=true` 全部开启；固定 32 vCPU（App 12c / MySQL 6c 双 1 / MQ 4c 4 持久化分片 / Redis 2c AOF / LoadGen 8c 1024 lanes），真实 ext4 Docker 卷；使用已加固 fail-closed `run_bench.py`（6/6 解析器单测通过，9/9 追踪队列 `durable=true`，每轮落盘终态原始 `/api/queues/%2f` JSON + 排序 HTTP/DB pair TSV + 排序 Redis/DB user TSV + Raw MySQL 导出 TSV）。
+- **配置与红线**：`rate-limit=false`（仅测试口径，不改生产默认 `true`）；`timeout-scan=true`、`reconcile=true`、`pending-recovery=true`、`refund-relay=true`、`cache-refresh=true` 全部开启；固定 32 vCPU（App 12c / MySQL 6c 双 1 / MQ 4c 4 持久化分片 / Redis 2c AOF / LoadGen 8c 1024 lanes），真实 ext4 Docker 卷；使用已加固 fail-closed `run_bench.py`（配套单测脚本 `experiments/capacity-1229/test_run_bench_fail_closed.py` 与实跑日志 `experiments/capacity-1229/reliability/run_bench_fail_closed_parser.log` 10/10 全通，9/9 追踪队列 `durable=true`，每轮落盘终态原始 `/api/queues/%2f` JSON + 排序 HTTP/DB pair TSV + 排序 Redis/DB user TSV + Raw MySQL 导出 TSV）。
 - **紧凑结果与原始 `/api/queues/%2f` JSON 入库路径**：`experiments/capacity-1229/results/v2_2_fc_confirm/`、`experiments/capacity-1229/results/v2_2_main_pipeline_fc/` 与 `CAPACITY-ROLLUP.json`。
 
 | 指标 | 主链路口径实测结果（`c4aa42f`，fail-closed 落盘核验） | 紧邻高档 / 首失败档 | 全轮可靠性强门禁 |
@@ -45,10 +45,11 @@
 
 ---
 
-## 四、可靠性与证据层闭环总览（`c4aa42f` + `ede12865319bf8c71d3290f9dbd1d005759a12af`）
-- **可靠性回归与 V2.2 独立复核进展**：
+## 四、可靠性与证据层闭环总览（`c4aa42f` + `4f2e13700703b505763d47ca58f033e0837d7250`）
+- **可靠性回归与独立复核进展**：
   - Dot 已独审通过 `c4aa42f`：`after_v2_2_77_full.log`（18 类 **77/77 PASS**）、`after_v2_2_failclosed_14.log`（**14/14 PASS**，严格区分 **10A 真实 Broker 缺失队列 `order.create.queue.4`** 与 **10B 确定性注入 HTTP 200 缺 `messages_unacknowledged` 字段**）、`ddl_migration_003_verify.log`（已有 Docker MySQL 卷上线前必须先执行 `spec/migrations/003_tombstone_active_unique_key.sql`）、7 天（604,800s）原子 `orderId` 退库守卫 + HSCAN 批内去重（不称永久幂等）。
   - Dot 已独立完成 `v2_2_full_features.tar.gz` 复核：431/431 文件 SHA 匹配，18 轮有效订单集合/唯一用户/逐桶库存/TPS 独算一致（误差 ≤ 0.01）。
+  - Dot 已独立完成 `1303ede` 证据层验收并关闭：`v2_2_fc_confirm.tar.gz` 120/120 文件 SHA、5/5 原始 HTTP/DB pair、Redis/DB 用户集、每桶库存、采样 TPS 与真实 MQ 终态 9/9 durable 及严格整数 0 均独立一致；本提交已补齐独立单测脚本 `experiments/capacity-1229/test_run_bench_fail_closed.py` 及真实运行日志 `experiments/capacity-1229/reliability/run_bench_fail_closed_parser.log`（10/10 PASS，不重跑业务实验）。
 - **导出口径与历史证据边界如实说明**：
   - `run_bench.py` MySQL 原始导出 SQL 为 `WHERE voucher_id=... AND status=0 ORDER BY id ASC`（仅导出 `status=0` 有效订单行，未导出非 0 状态行）。
   - 早期 `ve1229-runs.tar.gz` 与 `v2_2_full_features.tar.gz`（旧 18 轮，不重跑）未落盘原始 `/api/queues/%2f` JSON 与排序 Redis 用户集 TSV，旧 Redis 用户集与 MQ 缺项不能离线重算；新增 `v2_2_fc_confirm.tar.gz` 与 `v2_2_main_pipeline_fc.tar.gz` 在已加固 fail-closed 脚本下完整补证，新/旧证据与口径严格分列。
@@ -61,5 +62,5 @@
 ---
 
 ## 尚未验证 / 待 Dot 终审关闭后收尾
-- [ ] **待 Dot 独立核验 `ede12865319bf8c71d3290f9dbd1d005759a12af` 与 `v2_2_main_pipeline_fc.tar.gz` / `v2_2_fc_confirm.tar.gz`**（fail-closed `run_bench.py`、主链路口径 3/3 临界复测与首失败档、B0 多变量归因及措辞纠偏；自测不冒充独立验收）。
+- [ ] **待 Dot 独立核验 `4f2e13700703b505763d47ca58f033e0837d7250` 与 `v2_2_main_pipeline_fc.tar.gz`**（`test_run_bench_fail_closed.py` + `run_bench_fail_closed_parser.log` 10/10 日志、主链路口径 3/3 临界复测与首失败档、B0 多变量归因及措辞纠偏；自测不冒充独立验收）。
 - [ ] **待 Dot 确认关闭门禁后执行正式收尾**：对齐主仓库 `main` 至 `origin/main`（`df87f19`）、正式集成 `feat/voucher-callback-capacity-1229`（不合并 PR #5）、按需更新 `README.md`（主链路口径 + 全功能对照 + B0 多变量归因 + `003` 迁移前置）、同步 Notion（若可用/授权）、安全清理工作树 `D:/wyl/voucher-engine-wt-1229` 与临时目录，并在 PR #5 通知 Dot 关闭监听。
