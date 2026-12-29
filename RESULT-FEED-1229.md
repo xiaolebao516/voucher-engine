@@ -5,47 +5,48 @@
 - **Protocol**: `v1.3.0` (`sha256:4407e45736efd7c07cc1a2fb7b55aa107bee7624400bf28fd6bc51c2d5fe56b9`)
 - **Base `origin/main`**: `df87f19d0e70cd08b14719b851a8f60ac075ce05`
 - **Working Branch / Worktree**: `feat/voucher-callback-capacity-1229` (`D:/wyl/voucher-engine-wt-1229`)
-- **Status**: Milestone 1（迟到 NACK/RETURN 与同步发送异常修复 + 真实 Broker 竞态对照与 68/68 可靠性回归）已完成自测并固定提交；Milestone 2（三口径容量寻顶与优化）即将开始。尚未进入独立审查/合入。
+- **Status**: Milestone 1.1（含 Dot 独立审查提出的 `status=4` 墓碑占 `uk_user_voucher` 实质缺陷复现、修复、DDL 迁移校验、原始修复前/后日志留证与连续 70/70 全量回归）已完成并推送至分支；正基于修复后提交 `565e3c0` 推进三口径基准、瓶颈优化与寻顶。尚未合入，待全部候选完成后再行终审。
 
 ---
 
-## Milestone 1｜迟到 Broker 回调与同步发送异常修复（已固定提交，待独立复核）
+## Milestone 1 + 1.1｜迟到 Broker 回调、同步异常与 `status=4` 墓碑复购缺陷完整闭环（待独立复核）
 
-- **固定候选提交**: `c56cdd8b6321dea2a7ab01edff1c6f00dea2d03a`（branch `feat/voucher-callback-capacity-1229`，父提交 `df87f19d0e70cd08b14719b851a8f60ac075ce05`）
-- **改动文件**:
-  - `src/main/java/com/engine/voucher/config/RabbitConfirmConfig.java`：移除 `SECKILL:` 负确认分支的直接 `seckill_rollback.lua` 补偿；显式按信号分型日志记录（`mandatory_return` / `broker_basic_nack` / `client_synthesized_nack`），保留持久化 `seckill:pending:{voucherId}` 交由 `SeckillPendingRecoveryTask` + MySQL 主键/唯一键/`status=4` 墓碑统一线性化裁决。
-  - `src/main/java/com/engine/voucher/service/VoucherOrderServiceImpl.java`：移除同步 `convertAndSend` 异常分支的直接 `seckill_rollback.lua` 回滚（防半写/内核缓冲已发送或并发恢复已重投落库时误回补导致超卖），保留 `pending` 并返回「系统繁忙，抢券结果待确认，请稍后查询」交由恢复任务统一裁决。
-  - `src/test/java/com/engine/voucher/LateBrokerCallbackRaceTest.java`：新增 5 项真实 Broker/DB/Redis 集成竞态对照测试，严格区分三类信号。
-  - `src/test/java/com/engine/voucher/StripedPublisherFaultRecoveryTest.java`：更新用例 1/2 断言为保留 `pending` + 显式核对真实 Broker 信号字段（`mandatory return`: `ack=true, cause=null, returned.replyText=NO_ROUTE`；`broker basic.nack`: `ack=false, cause=null, returned=null`）。
-  - `src/test/java/com/engine/voucher/BatchOrderAndTimeoutTest.java`：关闭后台定时任务干扰以消除手工调用 `relayOneBatch()` 的测试竞态。
-
-### 真实环境与持久化门禁（实测回读）
-- 隔离 Docker 网络命名空间（`ve1229-it-anchor`，无宿主端口暴露，真实 ext4 卷，无 tmpfs）
-- **MySQL 8.0**: `@@sync_binlog=1`, `@@innodb_flush_log_at_trx_commit=1`, `@@log_bin=1`, `@@transaction_isolation=REPEATABLE-READ`, `@@innodb_buffer_pool_size=268435456`, `TZ=Asia/Shanghai (+08:00)`
-- **Redis 7-alpine**: `appendonly=yes`, `appendfsync=everysec`, `maxmemory-policy=noeviction`
-- **RabbitMQ 3.13.7 + Management API 15672**: durable exchange/queues, `publisher-confirm-type=correlated`, `publisher-returns=true`, `mandatory=true`, manual ACK
-
-### 修复前后真实 Broker 竞态对照（`LateBrokerCallbackRaceTest`）
-
-| 场景与真实信号类型（实测字段核对） | 修复前 (`df87f19`) | 修复后 (`c56cdd8`) |
-|---|---|---|
-| **1. 真实 Broker `basic.nack`** (`x-max-length=1, reject-publish`, 实测 `ack=false, cause=null, returned=null`) 迟到竞态 | **FAIL (超卖/丢去重)**：恢复落库后 `committed=[redis=127, db=127, bought=true, pending=true, orders=1]`；迟到回调后 `afterLateCallback=[redis=128, db=127, bought=false, pending=false, orders=1]` | **PASS**：`afterLateCallback=[redis=127, db=127, bought=true, pending=true, orders=1]`；恢复清 `pending` 后 `127/127`、静默对账 0 漂移 |
-| **2. 真实 Broker `mandatory basic.return + basic.ack`** (`replyCode=312, replyText=NO_ROUTE`, 实测 `ack=true, cause=null, returned!=null`) 迟到竞态 | **FAIL (超卖/丢去重)**：`committed=[redis=127, db=127, bought=true, pending=true, orders=1]`；迟到回调后 `afterLateCallback=[redis=128, db=127, bought=false, pending=false, orders=1]` | **PASS**：`afterLateCallback=[redis=127, db=127, bought=true, pending=true, orders=1]`；恢复清 `pending` 后 `127/127`、静默对账 0 漂移 |
-| **3. 客户端合成 NACK** (`PublisherCallbackChannelImpl.shutdownCompleted`, 实测 `ack=false, cause="clean channel shutdown; ...", returned=null`) | **PASS**（旧版已排除 `cause!=null` 不直接回滚；本次明确校验字段与真实 `basic.nack` 区分） | **PASS**：早/晚送达均保留 `pending` 且 `127/127` 收敛 |
-| **4. 同步发送异常半写/并发竞态** (`convertAndSend` 在消息已落库后抛出 `AmqpIOException`) | **FAIL (超卖/丢去重)**：`afterSyncEx=[redis=128, db=127, bought=false, pending=false, orders=1]` | **PASS**：返回待确认，`afterSyncEx=[redis=127, db=127, bought=true, orders=1]`，同用户复购正确拦截 |
-| **5. 真实失败未入队收敛**（临时同步失败恢复成单 + 永久 `NO_ROUTE` 耗尽重试后 6 队列围栏 + MySQL `status=4` 墓碑退库） | **FAIL**（同步失败直接回滚未留 pending） | **PASS**：临时失败自动恢复落库 `127/127`（零丢单）；永久失败写 `status=4` 墓碑后退回 `128/128`（零库存泄漏） |
-
-### 全量可靠性回归自测结果
-- 运行命令：Docker `maven:3.9.9-eclipse-temurin-17` (`-DreuseForks=false`, `TZ=Asia/Shanghai`) 对接真实双 1 MySQL 8.0 + Redis 7 AOF + RabbitMQ 3.13
-- 结果：17 个测试类、**68/68 用例全部通过**（含 `LateBrokerCallbackRaceTest` 5/5、`StripedPublisherFaultRecoveryTest` 4/4、`SeckillRecoveryAndReconciliationTest` 10/10、`BatchOrderAndTimeoutTest` 2/2、`RedisRefundOutboxTest` 4/4、`RateLimiterTest`、`SeckillConcurrencyTest`、`MixedPathSeckillTest` 等；注：初次全跑中 `RedisRefundOutboxTest` 与 `BatchOrderAndTimeoutTest` 受 `VoucherCacheTask`/`RedisRefundRelayTask` 启动期并发及 UTC 时区偏移影响，对齐 `+08:00` 与测试隔离后均 100% 通过）。
+- **最新固定提交**: `565e3c0c7b087f0e36ae6740d1854ec061c37390`（`feat/voucher-callback-capacity-1229`，建立于 M1 `c56cdd8b6321dea2a7ab01edff1c6f00dea2d03a` 之上，均已推送至 `origin`）
+- **针对 Dot M1 独审意见的核查与修复**:
+  1. **实证确认缺陷成立**（原始日志已归档至 `experiments/capacity-1229/reliability/before_fix_c56cdd8_tombstone.log`）：
+     - **路径 A（永久发布失败写 `status=4` 墓碑退库 → 服务恢复 → 同用户再抢券且正常发布）**：`c56cdd8` 返回 HTTP 200「抢券成功，订单号：2137876890428510208」，但消费者 `INSERT IGNORE` 撞上旧 `status=4` 墓碑占用的 `uk_user_voucher(user_id, voucher_id)`，实测 `activeOrders=0, secondOrderStatus=0, dbStock=128, redisStock=127, inRedisSet=true`（**返回成功却无有效订单**）。
+     - **路径 B（同用户二次发布继续失败并耗尽重试）**：`SeckillPendingRecoveryTask` 执行 `insertCancelledTombstone(O2)` 撞上旧墓碑返回 `0` 且 `selectById(O2)==null`，误落入 `PENDING_RECOVERY_USER_COMMITTED` 直接清 `pending` 不退库，实测 `comp2=RecoveryStats[alreadyCommittedCleared=1, compensated=0], activeOrders=0, tombstones=1, dbStock=128, redisStock=127, inRedisSet=true, pending=0`（**无有效订单却泄漏库存与用户占位**）。
+  2. **线性化修复方案（`565e3c0`）**:
+     - `src/main/resources/init.sql` & `spec/migrations/003_tombstone_active_unique_key.sql`：新增 `STORED` 生成列 `active_user_id = CASE WHEN status = 4 THEN NULL ELSE user_id END`，将 `UNIQUE KEY uk_user_voucher` 调整为 `(active_user_id, voucher_id)`。`PRIMARY KEY (id)` 永久拦截迟到僵尸同 `orderId` 消息，同时释放已作废墓碑对一人一单的占用。已在真实 MySQL 8.0 上实测对旧表执行 `003` 迁移脚本通过。
+     - `VoucherOrderMapper.java` & `SeckillPendingRecoveryTask.java`：同一 InnoDB 事务内先以临时 `status=5`（`active_user_id=user_id`）原子抢占 `PRIMARY(id)` 与 `uk_user_voucher`，成功后同事务立即 `UPDATE status=4`（`active_user_id=NULL`，外部事务不可见 `5`）；占位返回 `0` 时显式区分「本单已有 `status=4` 中断墓碑」「库中确有 `status<>4` 真实单 (`countActiveByUserAndVoucher > 0`)」与「瞬时并发回滚（fail-closed 延后退避，严禁误删 `pending`）」。
+     - `VoucherOrderServiceImpl.java`：`seckillByDb` 预查亦排除 `status=4`。
+     - `RedisRefundRelayTask.java` / `VoucherCacheTask.java`：补齐与其他定时任务一致的默认开启开关（`enabled:true`），并在 `BatchOrderAndTimeoutTest` / `RedisRefundOutboxTest` 关闭启动即跑干扰以消除全量测试偶发竞态。
+  3. **真实修复前后对照与原始日志留证（已随提交存入 Git）**:
+     - `experiments/capacity-1229/reliability/before_fix_df87f19_race.log`（`df87f19` 修复前 4/5 失败，实证迟到 `basic.nack`、`mandatory basic.return + basic.ack` 与同步发送异常均将 Redis 错补为 128 而 DB 为 127）
+     - `experiments/capacity-1229/reliability/before_fix_c56cdd8_tombstone.log`（`c56cdd8` 修复前 2/2 失败，实证路径 A/B 缺陷）
+     - `experiments/capacity-1229/reliability/after_fix_7_race.log`（`565e3c0` 修复后 `LateBrokerCallbackRaceTest` **7/7 PASS**：路径 A `activeOrders=1, secondOrderStatus=1, dbStock=127, redisStock=127, inRedisSet=true` 且僵尸 `O1` 仍被主键拦截；路径 B `comp2=[alreadyCommittedCleared=0, compensated=1], tombstones=2, dbStock=128, redisStock=128, inRedisSet=false, pending=0`，随后第 3 次恢复抢券正常落库 `127/127`；注：测试 4 为消息真实发送并落库后确定性抛出 `AmqpIOException` 注入，非内核级 TCP reset 模拟，已如实标明边界）
+  4. **连续全量回归自测（`565e3c0`）**:
+     - 真实双 1 MySQL 8.0 (`sync_binlog=1, innodb_flush_log_at_trx_commit=1, REPEATABLE-READ, +08:00`) + Redis 7 AOF (`everysec/noeviction`) + RabbitMQ 3.13.7 (`-DreuseForks=false`)
+     - 单次连续无中断结果：**17 个测试类，70/70 PASS（Failures=0, Errors=0, Skipped=0）**。
 
 ---
 
-## 尚未验证 / 下一阶段计划
-- [ ] 空靶校准发压器（排除发压器瓶颈）
-- [ ] 不降可靠性下三口径基准与优化后寻顶：
-  1. HTTP 成功受理 QPS（15s 开环，含逐单双向对账）
-  2. 正常开环持续落库 TPS（30s 持续稳态无积压漂移，临界复测）
-  3. 充足 MQ 积压无新 HTTP 请求的纯排空 TPS
-- [ ] 独立审查（由 Dot 另行安排；上述均为 Leader 自测，不冒充独立验收）
-- [ ] 正式合入 `main`、Notion 同步与工作树/分支清理
+## Milestone 2｜基线校准与初步摸底（进行中）
+
+- **发压器空靶校准（已通过）**：自研零反射 Keep-Alive 开环发压器 `OpenLoopLoadGen`（8 专属 vCPU `--cpuset-cpus=24-31`）对接 `NullHttpServer`：
+  - `35,000 QPS × 5s`：`175,000/175,000`（100% 窗内写出），`dispatch_delay P99 = 0.310 ms`，0 错
+  - `50,000 QPS × 5s`：`250,000/250,000`（100% 窗内写出），`dispatch_delay P99 = 0.310 ms`，0 错
+  - `65,000 QPS × 5s`：`324,989/325,000`，`dispatch_delay P99 = 0.130 ms`，0 错
+- **B0 默认参数初步摸底（基于 `c56cdd8`，双 1 / AOF / 12c App / 6c MySQL 256M / 4c MQ / 2c Redis / 4 消费者×250 批）**：
+  - `18k × 15s`：受理 `17,999.73/s`，HTTP P99 `7.27ms`，DB 中段 `17,853/s`，追齐 `0.447s`，全量逐单双向对账通过（0 漏 0 多）
+  - `24k × 15s`：受理 `23,997.87/s`，HTTP P99 `16.74ms`，但 DB 落后 `8.482s`，Redis 单核 `93.4%`、App `847%`
+  - `30k / 36k × 15s`：受理触顶 `23.3k–25.2k/s`，HTTP P99 升至 `210–214ms`，Redis `97.1%`、App `1041%`，MySQL CPU 仅 `43–82%`（4 消费者×250 批限速在 ~18.6k TPS）；全 4 档逐单双向对账均 100% 通过。
+  - （注：最终对比与寻顶全部将以修复墓碑后的 `565e3c0` 及后续优化 SHA 为准。）
+
+---
+
+## 尚未验证 / 下一步
+- [ ] 基于 `565e3c0` 完成 B0 纯排空 TPS 与 30s 持续落库基准
+- [ ] 实施有据优化（不降双 1/AOF/可靠确认与墓碑语义），分别寻顶三项指标（HTTP 受理 QPS / 开环持续落库 TPS / 纯排空 TPS），含临界档复测与首失败档
+- [ ] 全量 70/70 可靠性回归再验 + 独立审查（自测不冒充独立验收）
+- [ ] 独验关闭后正式集成 `main`、Notion 同步与工作树清理
