@@ -30,12 +30,13 @@ CREATE TABLE `tb_voucher_order` (
   `user_id` BIGINT NOT NULL COMMENT '用户ID',
   `voucher_id` BIGINT NOT NULL COMMENT '优惠券ID',
   `stock_bucket_id` INT NULL COMMENT '实际扣减桶，NULL 表示旧模式',
-  `status` TINYINT NOT NULL DEFAULT 0 COMMENT '状态机：0-待核销 1-锁定中 2-已核销 3-已过期退还',
+  `status` TINYINT NOT NULL DEFAULT 0 COMMENT '状态机：0-待核销 1-锁定中 2-已核销 3-已过期退还 4-已补偿作废墓碑(不占一人一单)',
+  `active_user_id` BIGINT GENERATED ALWAYS AS (CASE WHEN `status` = 4 THEN NULL ELSE `user_id` END) STORED COMMENT '仅非墓碑订单参与一人一单唯一约束',
   `create_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '抢券时间',
   `use_time` DATETIME NULL COMMENT '核销时间',
   `refund_time` DATETIME NULL COMMENT '过期退还时间',
   PRIMARY KEY (`id`),
-  UNIQUE KEY `uk_user_voucher` (`user_id`, `voucher_id`),
+  UNIQUE KEY `uk_user_voucher` (`active_user_id`, `voucher_id`),
   KEY `idx_status_create_time` (`status`, `create_time`, `id`, `voucher_id`, `user_id`, `stock_bucket_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='优惠券订单表';
 

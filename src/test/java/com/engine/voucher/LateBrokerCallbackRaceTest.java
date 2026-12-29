@@ -94,7 +94,9 @@ class LateBrokerCallbackRaceTest {
             BASE_VOUCHER + 3,
             BASE_VOUCHER + 4,
             BASE_VOUCHER + 5,
-            BASE_VOUCHER + 6
+            BASE_VOUCHER + 6,
+            BASE_VOUCHER + 7,
+            BASE_VOUCHER + 8
     );
 
     @BeforeEach
@@ -563,5 +565,167 @@ class LateBrokerCallbackRaceTest {
         Assertions.assertEquals(Boolean.FALSE, redis.opsForSet().isMember("seckill:order:" + vB, Long.toString(uB)));
         Assertions.assertEquals(SeckillPendingRecoveryTask.STATUS_COMPENSATED_CANCELLED,
                 jdbc.queryForObject("SELECT status FROM tb_voucher_order WHERE id=?", Integer.class, orderIdB));
+    }
+
+    @Test
+    @DisplayName("6. [墓碑复购语义] 永久发布失败写 status=4 墓碑并退库后，服务恢复同用户再次抢券必须落出真实有效订单（绝不可返回成功却无有效订单）")
+    void tombstoneAfterPermanentFailureMustAllowSameUserRepurchaseAfterRecovery() throws Exception {
+        long v = BASE_VOUCHER + 7;
+        long u = 91290701L;
+        long firstOrderId = 800000122900000007L;
+        seedVoucher(v);
+        reserveViaRealLua(v, u, firstOrderId, 1000L);
+
+        // 1. 首次永久发布失败（真实 mandatory basic.return NO_ROUTE + 耗尽重试）-> 写入 status=4 墓碑并退库
+        CorrelationData cd1 = new CorrelationData("SECKILL:" + firstOrderId + ":" + v + ":" + u);
+        liveRabbitTemplate.convertAndSend(RabbitMqConfig.ORDER_EXCHANGE, "test.tomb.perm1." + System.currentTimeMillis(),
+                "{\"orderId\":" + firstOrderId + ",\"userId\":" + u + ",\"voucherId\":" + v + "}", cd1);
+        CorrelationData.Confirm c1 = cd1.getFuture().get(5, TimeUnit.SECONDS);
+        Assertions.assertTrue(c1.isAck() && cd1.getReturned() != null);
+
+        redis.opsForHash().put(PendingOrderTracker.pendingRetryKey(v), PendingOrderTracker.member(firstOrderId, u), "5");
+        waitAllSixQueuesClean(10);
+        SeckillPendingRecoveryTask.RecoveryStats comp1 = pendingRecoveryTask.recoverVoucherOnce(v, 2000L);
+        Assertions.assertEquals(1, comp1.compensated());
+        Assertions.assertEquals("128", redis.opsForValue().get("seckill:stock:" + v));
+        Assertions.assertEquals(Boolean.FALSE, redis.opsForSet().isMember("seckill:order:" + v, Long.toString(u)));
+        Assertions.assertEquals(SeckillPendingRecoveryTask.STATUS_COMPENSATED_CANCELLED,
+                jdbc.queryForObject("SELECT status FROM tb_voucher_order WHERE id=?", Integer.class, firstOrderId));
+
+        // 2. 服务恢复后，同一用户再次走真实业务路径抢券 -> 返回 HTTP 成功订单号 O2
+        VoucherOrderServiceImpl liveSvc = new VoucherOrderServiceImpl(
+                redis, liveRabbitTemplate, voucherOrderMapper, voucherMapper,
+                rateLimiter, stockBucketService, voucherMetrics, localMessageService
+        );
+        String resp2 = liveSvc.seckillByRedis(v, u);
+        Assertions.assertTrue(resp2.startsWith("抢券成功，订单号："), "恢复后同用户再次抢券应受理成功: " + resp2);
+        long secondOrderId = Long.parseLong(resp2.substring("抢券成功，订单号：".length()));
+        Assertions.assertNotEquals(firstOrderId, secondOrderId);
+
+        // 等待消费者完成落库、队列排空与 pending 清理
+        waitCondition(10, () -> Integer.valueOf(1).equals(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM tb_voucher_order WHERE voucher_id=? AND id=? AND status=0",
+                Integer.class, v, secondOrderId)));
+        waitAllSixQueuesClean(10);
+        waitCondition(5, () -> {
+            pendingOrderTracker.flushNow();
+            Long hl = redis.opsForHash().size(PendingOrderTracker.pendingKey(v));
+            return hl == null || hl == 0L;
+        });
+
+        Integer activeOrders = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM tb_voucher_order WHERE voucher_id=? AND user_id=? AND status IN (0,1,2)",
+                Integer.class, v, u);
+        Integer secondOrderStatus = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM tb_voucher_order WHERE id=? AND status=0",
+                Integer.class, secondOrderId);
+        Integer dbStock = jdbc.queryForObject(
+                "SELECT COALESCE(SUM(stock),0) FROM tb_voucher_stock_bucket WHERE voucher_id=?",
+                Integer.class, v);
+        String redisStock = redis.opsForValue().get("seckill:stock:" + v);
+        boolean inRedisSet = Boolean.TRUE.equals(redis.opsForSet().isMember("seckill:order:" + v, Long.toString(u)));
+
+        System.out.println("TOMBSTONE_REPURCHASE_OK firstOid=" + firstOrderId + " secondOid=" + secondOrderId
+                + " activeOrders=" + activeOrders + " secondOrderStatus=" + secondOrderStatus
+                + " dbStock=" + dbStock + " redisStock=" + redisStock + " inRedisSet=" + inRedisSet);
+
+        // 严格断言：不能返回成功却无有效订单！
+        Assertions.assertEquals(1, activeOrders, "服务恢复后同用户再次抢券成功，MySQL 必须存在 1 笔有效订单");
+        Assertions.assertEquals(1, secondOrderStatus, "返回的 secondOrderId 必须实际落库且为 status=0");
+        Assertions.assertEquals(127, dbStock, "DB 分桶库存必须扣减为 127");
+        Assertions.assertEquals("127", redisStock, "Redis 库存必须与 DB 一致为 127");
+        Assertions.assertTrue(inRedisSet, "Redis 用户集合必须保留该用户");
+
+        // 3. 迟到僵尸 O1 消息即使在 O2 落库后再到达，也必须仍被 PRIMARY(firstOrderId) 墓碑拦截，零扣库零二次补库
+        liveRabbitTemplate.convertAndSend(RabbitMqConfig.ORDER_EXCHANGE, RabbitMqConfig.ORDER_CREATE_ROUTING_KEY,
+                "{\"orderId\":" + firstOrderId + ",\"userId\":" + u + ",\"voucherId\":" + v + "}");
+        Thread.sleep(500);
+        waitAllSixQueuesClean(10);
+        Assertions.assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM tb_voucher_order WHERE voucher_id=? AND status IN (0,1,2)", Integer.class, v));
+        Assertions.assertEquals(127, jdbc.queryForObject(
+                "SELECT SUM(stock) FROM tb_voucher_stock_bucket WHERE voucher_id=?", Integer.class, v));
+        Assertions.assertEquals("127", redis.opsForValue().get("seckill:stock:" + v));
+
+        // 4. 一人一单仍严格生效：第 3 次下单被拒 + 静默对账零漂移
+        Assertions.assertEquals("每人限领一张，请勿重复抢购", liveSvc.seckillByRedis(v, u));
+        SeckillReconciliationTask.ReconciliationReport report = reconciliationTask.reconcileVoucher(v, true);
+        Assertions.assertTrue(report.executed() && report.consistentAfter(), "skipReason=" + report.skipReason());
+        Assertions.assertEquals(0, report.redisOnlyFound());
+        Assertions.assertEquals(0, report.dbOnlyFound());
+        Assertions.assertFalse(report.stockCasAligned());
+    }
+
+    @Test
+    @DisplayName("7. [二次失败墓碑] 首次永久失败写墓碑后，同用户二次发布继续失败耗尽重试，绝不可误判为并发已成单而泄漏库存")
+    void secondPermanentFailureForSameUserMustTombstoneAndCompensateWithoutLeakingStock() throws Exception {
+        long v = BASE_VOUCHER + 8;
+        long u = 91290801L;
+        long firstOrderId = 800000122900000008L;
+        long secondOrderId = 800000122900000018L;
+        seedVoucher(v);
+
+        // 1. 首次永久失败 -> 写入 O1 status=4 墓碑并退库
+        reserveViaRealLua(v, u, firstOrderId, 1000L);
+        redis.opsForHash().put(PendingOrderTracker.pendingRetryKey(v), PendingOrderTracker.member(firstOrderId, u), "5");
+        waitAllSixQueuesClean(10);
+        SeckillPendingRecoveryTask.RecoveryStats comp1 = pendingRecoveryTask.recoverVoucherOnce(v, 2000L);
+        Assertions.assertEquals(1, comp1.compensated());
+        Assertions.assertEquals("128", redis.opsForValue().get("seckill:stock:" + v));
+        Assertions.assertEquals(Boolean.FALSE, redis.opsForSet().isMember("seckill:order:" + v, Long.toString(u)));
+
+        // 2. 同用户再次预扣 O2，并再次遭遇永久发布失败（耗尽最大重试且全 6 队列空）
+        reserveViaRealLua(v, u, secondOrderId, 1500L);
+        redis.opsForHash().put(PendingOrderTracker.pendingRetryKey(v), PendingOrderTracker.member(secondOrderId, u), "5");
+        waitAllSixQueuesClean(10);
+
+        SeckillPendingRecoveryTask.RecoveryStats comp2 = pendingRecoveryTask.recoverVoucherOnce(v, 2000L);
+        Integer activeOrders = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM tb_voucher_order WHERE voucher_id=? AND status IN (0,1,2)", Integer.class, v);
+        Integer tombstones = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM tb_voucher_order WHERE voucher_id=? AND status=4", Integer.class, v);
+        Integer dbStock = jdbc.queryForObject(
+                "SELECT COALESCE(SUM(stock),0) FROM tb_voucher_stock_bucket WHERE voucher_id=?", Integer.class, v);
+        String redisStock = redis.opsForValue().get("seckill:stock:" + v);
+        boolean inRedisSet = Boolean.TRUE.equals(redis.opsForSet().isMember("seckill:order:" + v, Long.toString(u)));
+        Long pendingSize = redis.opsForHash().size(PendingOrderTracker.pendingKey(v));
+
+        System.out.println("TOMBSTONE_SECOND_FAIL comp2=" + comp2 + " activeOrders=" + activeOrders
+                + " tombstones=" + tombstones + " dbStock=" + dbStock + " redisStock=" + redisStock
+                + " inRedisSet=" + inRedisSet + " pending=" + pendingSize);
+
+        // 未修复版此处会因 uk_user_voucher 撞上 O1 墓碑而返回 alreadyCommittedCleared=1, compensated=0, redisStock=127 泄漏库存！
+        Assertions.assertEquals(1, comp2.compensated(), "二次永久失败必须真实写入 O2 墓碑并补偿 Redis，不得误判为已成单");
+        Assertions.assertEquals(0, comp2.alreadyCommittedCleared(), "库中并无有效订单，绝不可记为 alreadyCommittedCleared");
+        Assertions.assertEquals(0, activeOrders);
+        Assertions.assertEquals(2, tombstones, "O1 与 O2 两个作废订单均应保留 status=4 墓碑以拦截各自僵尸消息");
+        Assertions.assertEquals(128, dbStock);
+        Assertions.assertEquals("128", redisStock, "Redis 库存必须完整退回 128，零泄漏");
+        Assertions.assertFalse(inRedisSet, "Redis 用户集合必须移除该用户，允许服务恢复后再抢");
+        Assertions.assertEquals(0L, pendingSize);
+
+        // 3. 静默对账 0 漂移，且第 3 次服务恢复后仍可正常抢券成单
+        SeckillReconciliationTask.ReconciliationReport report1 = reconciliationTask.reconcileVoucher(v, true);
+        Assertions.assertTrue(report1.executed() && report1.consistentAfter(), "skipReason=" + report1.skipReason());
+        Assertions.assertEquals(0, report1.redisOnlyFound());
+        Assertions.assertEquals(0, report1.dbOnlyFound());
+
+        VoucherOrderServiceImpl liveSvc = new VoucherOrderServiceImpl(
+                redis, liveRabbitTemplate, voucherOrderMapper, voucherMapper,
+                rateLimiter, stockBucketService, voucherMetrics, localMessageService
+        );
+        String resp3 = liveSvc.seckillByRedis(v, u);
+        Assertions.assertTrue(resp3.startsWith("抢券成功，订单号："), "两次失败退库后第 3 次恢复抢券应成功: " + resp3);
+        waitCondition(10, () -> Integer.valueOf(1).equals(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM tb_voucher_order WHERE voucher_id=? AND status=0", Integer.class, v)));
+        waitAllSixQueuesClean(10);
+        waitCondition(5, () -> {
+            pendingOrderTracker.flushNow();
+            Long hl = redis.opsForHash().size(PendingOrderTracker.pendingKey(v));
+            return hl == null || hl == 0L;
+        });
+        Assertions.assertEquals("127", redis.opsForValue().get("seckill:stock:" + v));
+        Assertions.assertEquals(127, jdbc.queryForObject(
+                "SELECT SUM(stock) FROM tb_voucher_stock_bucket WHERE voucher_id=?", Integer.class, v));
     }
 }

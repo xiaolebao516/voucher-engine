@@ -11,6 +11,7 @@ import com.engine.voucher.entity.VoucherOrder;
 import com.engine.voucher.exception.RateLimitedException;
 import com.engine.voucher.mapper.VoucherMapper;
 import com.engine.voucher.mapper.VoucherOrderMapper;
+import com.engine.voucher.task.SeckillPendingRecoveryTask;
 import com.engine.voucher.util.MonotonicSnowflake;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -59,8 +60,12 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                 if (!Integer.valueOf(1).equals(voucher.getStatus())) return "优惠券未上架或已下架";
                 if (LocalDateTime.now().isAfter(voucher.getEndTime()) || LocalDateTime.now().isBefore(voucher.getBeginTime()))
                     return "不在抢购时间范围内";
-                // 校验“一人一单”（先在代码层拦一道，减少无效更新）
-                 Long count = lambdaQuery().eq(VoucherOrder::getUserId, userId).eq(VoucherOrder::getVoucherId, voucherId).count();
+                // 校验“一人一单”（先在代码层拦一道，减少无效更新；忽略已补偿作废墓碑 status=4）
+                Long count = lambdaQuery()
+                        .eq(VoucherOrder::getUserId, userId)
+                        .eq(VoucherOrder::getVoucherId, voucherId)
+                        .ne(VoucherOrder::getStatus, SeckillPendingRecoveryTask.STATUS_COMPENSATED_CANCELLED)
+                        .count();
                 // 如果 count > 0，直接 return "每人限领一张，请勿重复抢购";
                 if (count > 0) return "每人限领一张，请勿重复抢购";
                 // 创建订单并写入 tb_voucher_order 表

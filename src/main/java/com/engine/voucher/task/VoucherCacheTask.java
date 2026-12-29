@@ -8,6 +8,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -24,8 +25,14 @@ public class VoucherCacheTask {
     private final RedissonClient redissonClient;
     private final StringRedisTemplate stringRedisTemplate;
 
+    @Value("${seckill.cache-refresh.enabled:true}")
+    private boolean enabled;
+
     @Scheduled(fixedDelay = 300_000)
     public void refreshActiveVoucherCache() {
+        if (!enabled) {
+            return;
+        }
         RLock lock = redissonClient.getLock("lock:task:voucher:cache:refresh");
         if (!lock.tryLock()) {
             return;
