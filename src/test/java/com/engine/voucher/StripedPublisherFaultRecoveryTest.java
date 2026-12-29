@@ -37,8 +37,8 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * 新版 MQ 发布通道池（StripedPublisherConnectionFactory）与互斥分桶消费者的真实 Broker 故障恢复集成测试：
- * 1. mandatory=true 路由失败（basic.return）-> ReturnsCallback + ConfirmCallback(returned!=null) -> Redis 精确回滚；
- * 2. 真实 Broker basic.nack（队列 x-max-length=1 + x-overflow=reject-publish 拒绝入队）-> ConfirmCallback(ack=false) -> Redis 精确回滚；
+ * 1. mandatory=true 路由失败（basic.return + basic.ack）-> ReturnsCallback + ConfirmCallback(returned!=null) -> 保留 pending，统一交由恢复任务与 MySQL 裁决；
+ * 2. 真实 Broker basic.nack（队列 x-max-length=1 + x-overflow=reject-publish 拒绝入队）-> ConfirmCallback(ack=false, cause=null) -> 保留 pending，统一交由恢复任务与 MySQL 裁决；
  * 3. 强制关闭全部发布 TCP 连接 -> 自动透明重连并保持 confirm=true，后续消息 100% 确认并落库；
  * 4. 互斥分桶 4 消费者高并发混合重复消费（新单 + 重投 orderId + 重复 userId + 重复单二次重投）-> 零超卖、精确补偿、16 桶逐桶守恒。
  */
@@ -68,7 +68,7 @@ class StripedPublisherFaultRecoveryTest {
                     VOUCHER, b, STOCK_PER_BUCKET);
         }
         redis.opsForValue().set("seckill:stock:" + VOUCHER, String.valueOf(INITIAL_STOCK));
-        redis.delete(List.of("seckill:order:" + VOUCHER, "seckill:refund:" + VOUCHER));
+        redis.delete(List.of("seckill:order:" + VOUCHER, "seckill:refund:" + VOUCHER, "seckill:pending:" + VOUCHER));
     }
 
     @AfterEach
@@ -78,7 +78,7 @@ class StripedPublisherFaultRecoveryTest {
         jdbc.update("DELETE FROM tb_voucher_order WHERE voucher_id=?", VOUCHER);
         jdbc.update("DELETE FROM tb_voucher_stock_bucket WHERE voucher_id=?", VOUCHER);
         jdbc.update("DELETE FROM tb_voucher WHERE id=?", VOUCHER);
-        redis.delete(List.of("seckill:stock:" + VOUCHER, "seckill:order:" + VOUCHER, "seckill:refund:" + VOUCHER));
+        redis.delete(List.of("seckill:stock:" + VOUCHER, "seckill:order:" + VOUCHER, "seckill:refund:" + VOUCHER, "seckill:pending:" + VOUCHER));
         var compKeys = redis.keys("seckill:comp:990*");
         if (compKeys != null && !compKeys.isEmpty()) {
             redis.delete(compKeys);
@@ -115,8 +115,8 @@ class StripedPublisherFaultRecoveryTest {
     }
 
     @Test
-    @DisplayName("1. 真实 Broker basic.return（mandatory=true 路由失败）经 StripedPublisherConnectionFactory 触发 Redis 精确回滚")
-    void unroutableMessageTriggersReturnAndConfirmRollback() throws Exception {
+    @DisplayName("1. 真实 Broker basic.return（mandatory=true 路由失败）经 StripedPublisherConnectionFactory 保留 pending 等待恢复裁决")
+    void unroutableMessageLeavesPendingForRecovery() throws Exception {
         ConnectionFactory cf = rabbitTemplate.getConnectionFactory();
         Assertions.assertInstanceOf(StripedPublisherConnectionFactory.class, cf,
                 "RabbitTemplate 必须使用 StripedPublisherConnectionFactory");
@@ -125,9 +125,10 @@ class StripedPublisherFaultRecoveryTest {
 
         long orderId = 9901000001L;
         long userId = 99010001L;
-        // 模拟秒杀 Lua 预扣成功状态
+        // 模拟秒杀 Lua 预扣成功状态（含持久化 pending 凭据）
         redis.opsForValue().set("seckill:stock:" + VOUCHER, String.valueOf(INITIAL_STOCK - 1));
         redis.opsForSet().add("seckill:order:" + VOUCHER, String.valueOf(userId));
+        redis.opsForHash().put("seckill:pending:" + VOUCHER, orderId + ":" + userId, Long.toString(System.currentTimeMillis() + 60_000));
 
         String payload = JSONUtil.toJsonStr(Map.of("orderId", orderId, "userId", userId, "voucherId", VOUCHER));
         CorrelationData cd = new CorrelationData("SECKILL:" + orderId + ":" + VOUCHER + ":" + userId);
@@ -136,23 +137,17 @@ class StripedPublisherFaultRecoveryTest {
 
         CorrelationData.Confirm confirm = cd.getFuture().get(5, TimeUnit.SECONDS);
         Assertions.assertNotNull(confirm);
+        Assertions.assertTrue(confirm.isAck(), "mandatory basic.return 后的确认帧为 basic.ack");
+        Assertions.assertNull(confirm.getReason(), "真实 Broker mandatory return + ack 的 cause 为 null");
         Assertions.assertNotNull(cd.getReturned(), "mandatory=true 不可路由消息必须收到 Broker basic.return");
         Assertions.assertEquals("NO_ROUTE", cd.getReturned().getReplyText());
 
-        // RabbitConfirmConfig 回调异步在 confirmCallbackExecutor 中执行，等待 Redis 回滚完成
-        waitCondition(5, () ->
-                String.valueOf(INITIAL_STOCK).equals(redis.opsForValue().get("seckill:stock:" + VOUCHER))
-                        && Boolean.FALSE.equals(redis.opsForSet().isMember("seckill:order:" + VOUCHER, String.valueOf(userId))));
-
-        Assertions.assertEquals(String.valueOf(INITIAL_STOCK), redis.opsForValue().get("seckill:stock:" + VOUCHER),
-                "basic.return 后 Redis 库存必须回滚恢复");
-        Assertions.assertEquals(Boolean.FALSE, redis.opsForSet().isMember("seckill:order:" + VOUCHER, String.valueOf(userId)),
-                "basic.return 后 Redis 已购用户集合必须移除该用户");
+        assertReservationRetained(orderId, userId);
     }
 
     @Test
-    @DisplayName("2. 真实 Broker basic.nack（reject-publish 队列溢出）经 StripedPublisherConnectionFactory 触发 Redis 精确回滚")
-    void brokerRejectPublishTriggersRealNackAndRollback() throws Exception {
+    @DisplayName("2. 真实 Broker basic.nack（reject-publish 队列溢出）经 StripedPublisherConnectionFactory 保留 pending 等待恢复裁决")
+    void brokerRejectPublishLeavesPendingForRecovery() throws Exception {
         String tempQueueName = "test.nack.reject.publish.queue." + System.currentTimeMillis();
         String tempRk = "test.nack.reject.publish.rk." + System.currentTimeMillis();
         Queue tempQueue = new Queue(tempQueueName, false, false, true, Map.of(
@@ -171,11 +166,12 @@ class StripedPublisherFaultRecoveryTest {
             CorrelationData.Confirm c1 = cd1.getFuture().get(5, TimeUnit.SECONDS);
             Assertions.assertTrue(c1.isAck(), "第一条填充消息应被 Broker ACK");
 
-            // 模拟秒杀 Lua 已预扣库存
+            // 模拟秒杀 Lua 已预扣库存（含持久化 pending 凭据）
             long orderId = 9902000002L;
             long userId = 99020002L;
             redis.opsForValue().set("seckill:stock:" + VOUCHER, String.valueOf(INITIAL_STOCK - 1));
             redis.opsForSet().add("seckill:order:" + VOUCHER, String.valueOf(userId));
+            redis.opsForHash().put("seckill:pending:" + VOUCHER, orderId + ":" + userId, Long.toString(System.currentTimeMillis() + 60_000));
 
             // 第二条消息触发 RabbitMQ 原生 reject-publish -> 发送真实 basic.nack
             String payload = JSONUtil.toJsonStr(Map.of("orderId", orderId, "userId", userId, "voucherId", VOUCHER));
@@ -184,19 +180,26 @@ class StripedPublisherFaultRecoveryTest {
 
             CorrelationData.Confirm c2 = cd2.getFuture().get(5, TimeUnit.SECONDS);
             Assertions.assertFalse(c2.isAck(), "队列 reject-publish 溢出必须返回真实 Broker basic.nack (ack=false)");
+            Assertions.assertNull(c2.getReason(), "真实 Broker basic.nack 的 cause 必须为 null");
+            Assertions.assertNull(cd2.getReturned(), "真实 Broker basic.nack 不附带 basic.return");
 
-            waitCondition(5, () ->
-                    String.valueOf(INITIAL_STOCK).equals(redis.opsForValue().get("seckill:stock:" + VOUCHER))
-                            && Boolean.FALSE.equals(redis.opsForSet().isMember("seckill:order:" + VOUCHER, String.valueOf(userId))));
-
-            Assertions.assertEquals(String.valueOf(INITIAL_STOCK), redis.opsForValue().get("seckill:stock:" + VOUCHER),
-                    "真实 Broker NACK 后 Redis 库存必须回滚恢复");
-            Assertions.assertEquals(Boolean.FALSE, redis.opsForSet().isMember("seckill:order:" + VOUCHER, String.valueOf(userId)),
-                    "真实 Broker NACK 后 Redis 已购用户集合必须移除该用户");
+            assertReservationRetained(orderId, userId);
         } finally {
             rabbitAdmin.removeBinding(binding);
             rabbitAdmin.deleteQueue(tempQueueName);
         }
+    }
+
+    private void assertReservationRetained(long orderId, long userId) {
+        String stockKey = "seckill:stock:" + VOUCHER;
+        // 等待回调线程执行窗口，确认未误回滚 Redis 库存、用户去重集合或 pending 凭据
+        waitCondition(2, () -> !String.valueOf(INITIAL_STOCK - 1).equals(redis.opsForValue().get(stockKey)));
+        Assertions.assertEquals(String.valueOf(INITIAL_STOCK - 1), redis.opsForValue().get(stockKey),
+                "发布回调不得直接回滚 Redis 库存");
+        Assertions.assertEquals(Boolean.TRUE, redis.opsForSet().isMember("seckill:order:" + VOUCHER, String.valueOf(userId)),
+                "发布回调不得直接移除用户去重记录");
+        Assertions.assertEquals(Boolean.TRUE, redis.opsForHash().hasKey("seckill:pending:" + VOUCHER, orderId + ":" + userId),
+                "发布回调必须保留 pending 凭据交由恢复任务统一裁决");
     }
 
     @Test

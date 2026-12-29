@@ -34,11 +34,9 @@ import java.util.Map;
 public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, VoucherOrder> implements VoucherOrderService {
     // 类成员变量区域：提前加载 Lua 脚本
     private static final DefaultRedisScript<Long> SECKILL_SCRIPT;
-    private static final DefaultRedisScript<Long> SECKILL_SCRIPT_ROLLBACK;
 
     static {
         SECKILL_SCRIPT = LuaScripts.loadLong("lua/seckill.lua");
-        SECKILL_SCRIPT_ROLLBACK = LuaScripts.loadLong("lua/seckill_rollback.lua");
     }
 
     private final StringRedisTemplate stringRedisTemplate;
@@ -123,7 +121,6 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         long orderId = MonotonicSnowflake.nextId();
         long nowMs = System.currentTimeMillis();
         String pendingKey = PendingOrderTracker.pendingKey(voucherId);
-        String pendingMember = PendingOrderTracker.member(orderId, userId);
         String fenceKey = PendingOrderTracker.reconcileFenceKey(voucherId);
 
         // 执行 Lua 脚本（原子预扣库存 + 用户去重 + 写入持久化 pending 凭据 + 若存在对账栅栏则原子击碎）
@@ -158,16 +155,12 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                         new CorrelationData("SECKILL:" + orderId + ":" + voucherId + ":" + userId)
                 );
             }
-            catch (Exception mqRx) {
-                log.error("抢券消息投递mq失败，准备回滚Redis库存与pending凭据，orderId={}", orderId, mqRx);
-                // 同步发送异常时消息尚未离开本机或写帧失败，立即原子回滚库存、用户集合与 pending 凭据
-                try {
-                    stringRedisTemplate.execute(SECKILL_SCRIPT_ROLLBACK,
-                            Arrays.asList("seckill:stock:" + voucherId, "seckill:order:" + voucherId, pendingKey, fenceKey),
-                            userId.toString(), pendingMember);
-                } catch (Exception redisEx) {
-                    log.error("MQ投递失败后，Redis回滚也异常，交由 pending 恢复与最终对账闭环修复，orderId={}, userId={}, voucherId={}", orderId, userId, voucherId, redisEx);
-                }
+            catch (Exception publishFailure) {
+                // 同步发送异常同样不是全局未入队证明：消息可能已进入内核缓冲/Broker，或并发恢复任务
+                // 已携带相同 orderId 重投并落库。禁止在此直接回滚 Redis 库存或用户去重集合，
+                // 保留持久化 pending 凭据统一由 SeckillPendingRecoveryTask 与 MySQL 终态唯一裁决。
+                log.warn("[SECKILL_MQ_PUBLISH_INCOMPLETE] 抢券消息初始投递异常，保留持久化 pending 凭据交由恢复任务裁决，orderId={}, voucherId={}, userId={}",
+                        orderId, voucherId, userId, publishFailure);
                 return "系统繁忙，抢券结果待确认，请稍后查询";
             }
 
