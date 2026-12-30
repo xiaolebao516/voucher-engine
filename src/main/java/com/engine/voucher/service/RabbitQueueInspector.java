@@ -18,9 +18,11 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -87,6 +89,27 @@ public class RabbitQueueInspector {
     @Value("${seckill.reconcile.rabbitmq-management-timeout-ms:2000}")
     private long managementTimeoutMs;
 
+    @Value("${seckill.mq.order-queue-shards:1}")
+    private int orderQueueShards = 1;
+
+    private List<String> allTrackedQueues() {
+        List<String> list = new ArrayList<>(RabbitMqConfig.allOrderCreateQueueNames(orderQueueShards));
+        list.add(RabbitMqConfig.ORDER_RETRY_5S_QUEUE);
+        list.add(RabbitMqConfig.ORDER_RETRY_30S_QUEUE);
+        list.add(RabbitMqConfig.ORDER_DLQ_QUEUE);
+        list.add(RabbitMqConfig.ORDER_DELAY_QUEUE);
+        list.add(RabbitMqConfig.ORDER_TIMEOUT_DLQ);
+        return list;
+    }
+
+    private Set<String> orderPipelineQueueSet() {
+        Set<String> set = new LinkedHashSet<>(RabbitMqConfig.allOrderCreateQueueNames(orderQueueShards));
+        set.add(RabbitMqConfig.ORDER_RETRY_5S_QUEUE);
+        set.add(RabbitMqConfig.ORDER_RETRY_30S_QUEUE);
+        set.add(RabbitMqConfig.ORDER_DLQ_QUEUE);
+        return set;
+    }
+
     public RabbitQueueInspector(AmqpAdmin amqpAdmin, RabbitProperties rabbitProperties) {
         this.amqpAdmin = amqpAdmin;
         this.rabbitProperties = rabbitProperties;
@@ -97,10 +120,12 @@ public class RabbitQueueInspector {
 
     /** 检查全部 6 条订单/重试/延迟/死信队列的 ready + unacked 状态。 */
     public QueueAuditSnapshot inspect() {
+        List<String> trackedQueues = allTrackedQueues();
+        Set<String> orderPipelineSet = orderPipelineQueueSet();
         Map<String, Integer> amqpReadyMap = new LinkedHashMap<>();
         boolean amqpOk = true;
         String err = null;
-        for (String q : ALL_SIX_QUEUES) {
+        for (String q : trackedQueues) {
             try {
                 QueueInformation info = amqpAdmin.getQueueInfo(q);
                 amqpReadyMap.put(q, info != null ? Math.max(0, info.getMessageCount()) : 0);
@@ -138,7 +163,7 @@ public class RabbitQueueInspector {
                         continue;
                     }
                     String name = obj.getStr("name");
-                    if (name == null || !ALL_SIX_QUEUES.contains(name)) {
+                    if (name == null || !trackedQueues.contains(name)) {
                         continue;
                     }
                     int ready = obj.getInt("messages_ready", 0);
@@ -163,7 +188,7 @@ public class RabbitQueueInspector {
         int orderReady = 0;
         int orderUnacked = 0;
 
-        for (String q : ALL_SIX_QUEUES) {
+        for (String q : trackedQueues) {
             int amqpR = amqpReadyMap.getOrDefault(q, 0);
             QueueCounts mc = mgmtMap.get(q);
             int ready = mc != null ? Math.max(amqpR, mc.ready()) : amqpR;
@@ -172,7 +197,7 @@ public class RabbitQueueInspector {
             merged.put(q, counts);
             allSixReady += ready;
             allSixUnacked += unacked;
-            if (ORDER_PIPELINE_QUEUES.contains(q)) {
+            if (orderPipelineSet.contains(q)) {
                 orderReady += ready;
                 orderUnacked += unacked;
             }

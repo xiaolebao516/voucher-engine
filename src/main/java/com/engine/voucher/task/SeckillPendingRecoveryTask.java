@@ -90,6 +90,9 @@ public class SeckillPendingRecoveryTask {
     @Value("${seckill.reconcile.require-management-unacked-check:true}")
     private boolean requireManagementUnackedCheck;
 
+    @Value("${seckill.mq.order-queue-shards:1}")
+    private int orderQueueShards = 1;
+
     public record RecoveryStats(
             int alreadyCommittedCleared,
             int republished,
@@ -375,7 +378,7 @@ public class SeckillPendingRecoveryTask {
             String msgJson = JSONUtil.toJsonStr(msgMap);
             rabbitTemplate.convertAndSend(
                     RabbitMqConfig.ORDER_EXCHANGE,
-                    RabbitMqConfig.ORDER_CREATE_ROUTING_KEY,
+                    RabbitMqConfig.orderCreateRoutingKey(item.orderId(), orderQueueShards),
                     msgJson,
                     new CorrelationData("PENDING_RETRY:" + item.orderId() + ":" + voucherId + ":" + item.userId())
             );

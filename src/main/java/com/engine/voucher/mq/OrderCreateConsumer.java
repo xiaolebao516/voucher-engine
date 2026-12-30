@@ -18,16 +18,23 @@ import org.slf4j.MDC;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.jdbc.datasource.DataSourceUtils;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import javax.sql.DataSource;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -62,6 +69,7 @@ public class OrderCreateConsumer {
     private static final String RETRY_COUNT_HEADER = "x-retry-count";
     private static final String SECKILL_STOCK_PREFIX = "seckill:stock:";
     private static final String SECKILL_COMP_PREFIX = "seckill:comp:";
+    private static final DateTimeFormatter SQL_TS_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final DefaultRedisScript<Long> COMPENSATE_STOCK_SCRIPT =
             LuaScripts.loadLong("lua/seckill_compensate_stock.lua");
 
@@ -72,8 +80,14 @@ public class OrderCreateConsumer {
     private final TransactionTemplate transactionTemplate;
     private final VoucherMetrics voucherMetrics;
 
+    @Autowired(required = false)
+    private DataSource dataSource;
+
     @Value("${seckill.order-consumer.concurrency:4}")
     private int consumerConcurrency = 4;
+
+    @Value("${seckill.order-consumer.jdbc-batch-enabled:false}")
+    private boolean jdbcBatchEnabled = false;
 
     private final AtomicInteger consumerSlotSeq = new AtomicInteger(0);
     private final ThreadLocal<ConsumerBucketCursor> consumerBucketCursor =
@@ -108,7 +122,7 @@ public class OrderCreateConsumer {
     private static final class PartialStockException extends RuntimeException {}
 
     @RabbitListener(
-            queues = RabbitMqConfig.ORDER_CREATE_QUEUE,
+            queues = "#{orderCreateQueueNames}",
             containerFactory = "batchRabbitListenerContainerFactory",
             concurrency = "${seckill.order-consumer.concurrency:4}"
     )
@@ -250,7 +264,9 @@ public class OrderCreateConsumer {
             for (ParsedOrder item : group) {
                 orders.add(buildOrder(item, batchBucket, now));
             }
-            int inserted = voucherOrderMapper.insertIgnoreBatch(orders);
+            int inserted = jdbcBatchEnabled
+                    ? insertIgnoreBatchFast(orders)
+                    : voucherOrderMapper.insertIgnoreBatch(orders);
             if (inserted < orders.size()) {
                 throw new BatchConflictException();
             }
@@ -361,7 +377,9 @@ public class OrderCreateConsumer {
                 orders.add(buildOrder(item, assigned, now));
             }
 
-            int inserted = voucherOrderMapper.insertIgnoreBatch(orders);
+            int inserted = jdbcBatchEnabled
+                    ? insertIgnoreBatchFast(orders)
+                    : voucherOrderMapper.insertIgnoreBatch(orders);
             Map<Integer, Integer> actualDeltas = new TreeMap<>();
             List<ParsedOrder> duplicateOrders = new ArrayList<>();
             if (inserted == orders.size()) {
@@ -483,6 +501,36 @@ public class OrderCreateConsumer {
         } catch (Exception e) {
             log.error("[ALERT][REDIS_COMP_ERROR] 重复下单补偿Redis库存异常，需对账修复，orderId={}, voucherId={}",
                     dup.orderId(), dup.voucherId(), e);
+        }
+    }
+
+    private int insertIgnoreBatchFast(List<VoucherOrder> orders) {
+        if (dataSource == null || orders.isEmpty()) {
+            return voucherOrderMapper.insertIgnoreBatch(orders);
+        }
+        StringBuilder sql = new StringBuilder(96 + orders.size() * 68);
+        sql.append("INSERT IGNORE INTO tb_voucher_order (id, user_id, voucher_id, stock_bucket_id, status, create_time) VALUES ");
+        String tsLiteral = SQL_TS_FMT.format(orders.get(0).getCreateTime());
+        for (int i = 0; i < orders.size(); i++) {
+            if (i > 0) {
+                sql.append(',');
+            }
+            VoucherOrder o = orders.get(i);
+            sql.append('(')
+                    .append(o.getId()).append(',')
+                    .append(o.getUserId()).append(',')
+                    .append(o.getVoucherId()).append(',')
+                    .append(o.getStockBucketId() == null ? "NULL" : o.getStockBucketId()).append(',')
+                    .append(o.getStatus()).append(",'")
+                    .append(tsLiteral).append("')");
+        }
+        Connection conn = DataSourceUtils.getConnection(dataSource);
+        try (Statement stmt = conn.createStatement()) {
+            return stmt.executeUpdate(sql.toString());
+        } catch (SQLException e) {
+            throw new org.springframework.jdbc.UncategorizedSQLException("insertIgnoreBatchFast", "INSERT IGNORE batch", e);
+        } finally {
+            DataSourceUtils.releaseConnection(conn, dataSource);
         }
     }
 
