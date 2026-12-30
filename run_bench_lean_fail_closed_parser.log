@@ -1,0 +1,19 @@
+# Command: python3 -B /tmp/ve1230-lean-harness/test_run_bench_lean_fail_closed.py
+# run_bench_lean.py SHA256: fb005cb452dcf789ae98e4d03961a8d75b0e5c463f603c3dfc306f8b44a9c959
+# test_run_bench_lean_fail_closed.py SHA256: 2b6729c26257c06d98f805a90f0eb6bd5b735761cbb7f8f5cf640e6f31c589a5
+---
+test_01_valid_6_and_9_durable_zero_queues (__main__.RunBenchLeanFailClosedTest.test_01_valid_6_and_9_durable_zero_queues) ... ok
+test_02_missing_tracked_queue_fails_closed (__main__.RunBenchLeanFailClosedTest.test_02_missing_tracked_queue_fails_closed) ... ok
+test_03_missing_messages_ready_fails_closed (__main__.RunBenchLeanFailClosedTest.test_03_missing_messages_ready_fails_closed) ... ok
+test_04_missing_messages_unacked_fails_closed (__main__.RunBenchLeanFailClosedTest.test_04_missing_messages_unacked_fails_closed) ... ok
+test_05_bool_as_int_fails_closed (__main__.RunBenchLeanFailClosedTest.test_05_bool_as_int_fails_closed) ... ok
+test_06_string_or_float_non_int_fails_closed (__main__.RunBenchLeanFailClosedTest.test_06_string_or_float_non_int_fails_closed) ... ok
+test_07_negative_count_fails_closed (__main__.RunBenchLeanFailClosedTest.test_07_negative_count_fails_closed) ... ok
+test_08_non_durable_or_non_bool_durable_fails_closed (__main__.RunBenchLeanFailClosedTest.test_08_non_durable_or_non_bool_durable_fails_closed) ... ok
+test_09_nonzero_ready_or_unacked_fails_clean_gate (__main__.RunBenchLeanFailClosedTest.test_09_nonzero_ready_or_unacked_fails_clean_gate) ... ok
+test_10_empty_or_malformed_json_fails_closed (__main__.RunBenchLeanFailClosedTest.test_10_empty_or_malformed_json_fails_closed) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 0.001s
+
+OK

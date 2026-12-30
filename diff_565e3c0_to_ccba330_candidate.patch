@@ -1,0 +1,658 @@
+diff --git a/src/main/java/com/engine/voucher/config/RabbitMqConfig.java b/src/main/java/com/engine/voucher/config/RabbitMqConfig.java
+index c810a3d..960aa11 100644
+--- a/src/main/java/com/engine/voucher/config/RabbitMqConfig.java
++++ b/src/main/java/com/engine/voucher/config/RabbitMqConfig.java
+@@ -11,11 +11,14 @@ import org.springframework.beans.factory.annotation.Value;
+ import org.springframework.context.annotation.Bean;
+ import org.springframework.context.annotation.Configuration;
+ 
++import java.util.ArrayList;
++import java.util.List;
++
+ @Slf4j
+ @Configuration
+ public class RabbitMqConfig {
+ 
+-    // 1. 正常异步下单队列（durable = true 开启持久化，断电不丢消息）
++    // 1. 正常异步下单队列（durable = true 开启持久化，断电不丢消息；支持多分片并行突破单队列 Erlang Actor 瓶颈）
+     public static final String ORDER_EXCHANGE = "order.direct.exchange";
+     public static final String ORDER_CREATE_QUEUE = "order.create.queue";
+     public static final String ORDER_CREATE_ROUTING_KEY = "order.create";
+@@ -40,6 +43,93 @@ public class RabbitMqConfig {
+     public static final String ORDER_DLQ_QUEUE = "order.dlq.queue";
+     public static final String ORDER_DLQ_ROUTING_KEY = "order.dlq";
+ 
++    public static String orderCreateQueueName(int shard) {
++        return shard == 0 ? ORDER_CREATE_QUEUE : ORDER_CREATE_QUEUE + "." + shard;
++    }
++
++    public static String orderCreateRoutingKeyForShard(int shard) {
++        return shard == 0 ? ORDER_CREATE_ROUTING_KEY : ORDER_CREATE_ROUTING_KEY + "." + shard;
++    }
++
++    public static String orderCreateRoutingKey(long orderId, int shardCount) {
++        int count = Math.max(1, shardCount);
++        int shard = count == 1 ? 0 : Math.floorMod(orderId, count);
++        return orderCreateRoutingKeyForShard(shard);
++    }
++
++    public static List<String> allOrderCreateQueueNames(int shardCount) {
++        int count = Math.max(1, shardCount);
++        List<String> names = new ArrayList<>(count);
++        for (int i = 0; i < count; i++) {
++            names.add(orderCreateQueueName(i));
++        }
++        return List.copyOf(names);
++    }
++
++    @Bean("orderCreateQueueNames")
++    public String[] orderCreateQueueNames(
++            @Value("${seckill.mq.order-queue-shards:4}") int orderQueueShards) {
++        return allOrderCreateQueueNames(orderQueueShards).toArray(new String[0]);
++    }
++
++    @Bean
++    public Declarables orderCreateShardDeclarables(
++            DirectExchange orderExchange,
++            @Value("${seckill.mq.order-queue-shards:4}") int orderQueueShards) {
++        int count = Math.max(1, orderQueueShards);
++        List<Declarable> list = new ArrayList<>(count * 2);
++        for (int i = 0; i < count; i++) {
++            Queue q = QueueBuilder.durable(orderCreateQueueName(i))
++                    .deadLetterExchange(ORDER_DLX_EXCHANGE)
++                    .deadLetterRoutingKey(ORDER_DLQ_ROUTING_KEY)
++                    .build();
++            Binding b = BindingBuilder.bind(q).to(orderExchange).with(orderCreateRoutingKeyForShard(i));
++            list.add(q);
++            list.add(b);
++        }
++        log.info("Declared {} durable order-create queue shards: {}", count, allOrderCreateQueueNames(count));
++        return new Declarables(list);
++    }
++
++    public static final class ConsumerConnectionPool implements DisposableBean {
++        private final ConnectionFactory connectionFactory;
++        private final CachingConnectionFactory ownedToDestroy;
++
++        ConsumerConnectionPool(ConnectionFactory connectionFactory, CachingConnectionFactory ownedToDestroy) {
++            this.connectionFactory = connectionFactory;
++            this.ownedToDestroy = ownedToDestroy;
++        }
++
++        public ConnectionFactory getConnectionFactory() {
++            return connectionFactory;
++        }
++
++        @Override
++        public void destroy() {
++            if (ownedToDestroy != null) {
++                ownedToDestroy.destroy();
++            }
++        }
++    }
++
++    @Bean("batchConsumerConnectionPool")
++    public ConsumerConnectionPool batchConsumerConnectionPool(
++            ConnectionFactory primaryConnectionFactory,
++            @Value("${seckill.order-consumer.concurrency:8}") int concurrency) {
++        if (!(primaryConnectionFactory instanceof CachingConnectionFactory ccf)) {
++            return new ConsumerConnectionPool(primaryConnectionFactory, null);
++        }
++        CachingConnectionFactory consumerCf = new CachingConnectionFactory(ccf.getRabbitConnectionFactory());
++        consumerCf.setCacheMode(CachingConnectionFactory.CacheMode.CONNECTION);
++        int poolSize = Math.max(2, Math.min(8, concurrency));
++        consumerCf.setConnectionCacheSize(poolSize);
++        consumerCf.setChannelCacheSize(Math.max(16, concurrency * 4));
++        consumerCf.setPublisherConfirmType(CachingConnectionFactory.ConfirmType.NONE);
++        consumerCf.setPublisherReturns(false);
++        log.info("Configured independent ConsumerConnectionPool: connections={}, concurrency={}", poolSize, concurrency);
++        return new ConsumerConnectionPool(consumerCf, consumerCf);
++    }
++
+     /**
+      * Wire a fixed striped publisher ConnectionFactory into RabbitTemplate when
+      * correlated publisher confirms are enabled, eliminating CachingConnectionFactory's
+@@ -72,12 +162,12 @@ public class RabbitMqConfig {
+      */
+     @Bean("batchRabbitListenerContainerFactory")
+     public SimpleRabbitListenerContainerFactory batchRabbitListenerContainerFactory(
+-            ConnectionFactory connectionFactory,
++            ConsumerConnectionPool batchConsumerConnectionPool,
+             @Value("${seckill.order-consumer.batch-size:250}") int batchSize,
+             @Value("${seckill.order-consumer.receive-timeout-ms:10}") long receiveTimeoutMs,
+             @Value("${seckill.order-consumer.prefetch:500}") int prefetch) {
+         SimpleRabbitListenerContainerFactory factory = new SimpleRabbitListenerContainerFactory();
+-        factory.setConnectionFactory(connectionFactory);
++        factory.setConnectionFactory(batchConsumerConnectionPool.getConnectionFactory());
+         factory.setAcknowledgeMode(AcknowledgeMode.MANUAL);
+         factory.setBatchListener(true);
+         factory.setConsumerBatchEnabled(true);
+@@ -136,19 +226,6 @@ public class RabbitMqConfig {
+         return new DirectExchange(ORDER_EXCHANGE, true, false);
+     }
+ 
+-    @Bean
+-    public Queue orderCreateQueue() {
+-        return QueueBuilder.durable(ORDER_CREATE_QUEUE)
+-                .deadLetterExchange(ORDER_DLX_EXCHANGE)
+-                .deadLetterRoutingKey(ORDER_DLQ_ROUTING_KEY)
+-                .build();
+-    }
+-
+-    @Bean
+-    public Binding orderCreateBinding() {
+-        return BindingBuilder.bind(orderCreateQueue()).to(orderExchange()).with(ORDER_CREATE_ROUTING_KEY);
+-    }
+-
+     @Bean
+     public DirectExchange orderDelayExchange() {
+         return new DirectExchange(ORDER_DELAY_EXCHANGE, true, false);
+diff --git a/src/main/java/com/engine/voucher/mq/OrderCreateConsumer.java b/src/main/java/com/engine/voucher/mq/OrderCreateConsumer.java
+index 8d597c6..e3cc1c6 100644
+--- a/src/main/java/com/engine/voucher/mq/OrderCreateConsumer.java
++++ b/src/main/java/com/engine/voucher/mq/OrderCreateConsumer.java
+@@ -108,7 +108,7 @@ public class OrderCreateConsumer {
+     private static final class PartialStockException extends RuntimeException {}
+ 
+     @RabbitListener(
+-            queues = RabbitMqConfig.ORDER_CREATE_QUEUE,
++            queues = "#{orderCreateQueueNames}",
+             containerFactory = "batchRabbitListenerContainerFactory",
+             concurrency = "${seckill.order-consumer.concurrency:4}"
+     )
+diff --git a/src/main/java/com/engine/voucher/service/RabbitQueueInspector.java b/src/main/java/com/engine/voucher/service/RabbitQueueInspector.java
+index d216e36..a25128c 100644
+--- a/src/main/java/com/engine/voucher/service/RabbitQueueInspector.java
++++ b/src/main/java/com/engine/voucher/service/RabbitQueueInspector.java
+@@ -18,9 +18,11 @@ import java.net.http.HttpRequest;
+ import java.net.http.HttpResponse;
+ import java.nio.charset.StandardCharsets;
+ import java.time.Duration;
++import java.util.ArrayList;
+ import java.util.Base64;
+ import java.util.Collections;
+ import java.util.LinkedHashMap;
++import java.util.LinkedHashSet;
+ import java.util.List;
+ import java.util.Map;
+ import java.util.Set;
+@@ -87,6 +89,27 @@ public class RabbitQueueInspector {
+     @Value("${seckill.reconcile.rabbitmq-management-timeout-ms:2000}")
+     private long managementTimeoutMs;
+ 
++    @Value("${seckill.mq.order-queue-shards:4}")
++    private int orderQueueShards = 4;
++
++    private List<String> allTrackedQueues() {
++        List<String> list = new ArrayList<>(RabbitMqConfig.allOrderCreateQueueNames(orderQueueShards));
++        list.add(RabbitMqConfig.ORDER_RETRY_5S_QUEUE);
++        list.add(RabbitMqConfig.ORDER_RETRY_30S_QUEUE);
++        list.add(RabbitMqConfig.ORDER_DLQ_QUEUE);
++        list.add(RabbitMqConfig.ORDER_DELAY_QUEUE);
++        list.add(RabbitMqConfig.ORDER_TIMEOUT_DLQ);
++        return list;
++    }
++
++    private Set<String> orderPipelineQueueSet() {
++        Set<String> set = new LinkedHashSet<>(RabbitMqConfig.allOrderCreateQueueNames(orderQueueShards));
++        set.add(RabbitMqConfig.ORDER_RETRY_5S_QUEUE);
++        set.add(RabbitMqConfig.ORDER_RETRY_30S_QUEUE);
++        set.add(RabbitMqConfig.ORDER_DLQ_QUEUE);
++        return set;
++    }
++
+     public RabbitQueueInspector(AmqpAdmin amqpAdmin, RabbitProperties rabbitProperties) {
+         this.amqpAdmin = amqpAdmin;
+         this.rabbitProperties = rabbitProperties;
+@@ -97,10 +120,12 @@ public class RabbitQueueInspector {
+ 
+     /** 检查全部 6 条订单/重试/延迟/死信队列的 ready + unacked 状态。 */
+     public QueueAuditSnapshot inspect() {
++        List<String> trackedQueues = allTrackedQueues();
++        Set<String> orderPipelineSet = orderPipelineQueueSet();
+         Map<String, Integer> amqpReadyMap = new LinkedHashMap<>();
+         boolean amqpOk = true;
+         String err = null;
+-        for (String q : ALL_SIX_QUEUES) {
++        for (String q : trackedQueues) {
+             try {
+                 QueueInformation info = amqpAdmin.getQueueInfo(q);
+                 amqpReadyMap.put(q, info != null ? Math.max(0, info.getMessageCount()) : 0);
+@@ -138,7 +163,7 @@ public class RabbitQueueInspector {
+                         continue;
+                     }
+                     String name = obj.getStr("name");
+-                    if (name == null || !ALL_SIX_QUEUES.contains(name)) {
++                    if (name == null || !trackedQueues.contains(name)) {
+                         continue;
+                     }
+                     int ready = obj.getInt("messages_ready", 0);
+@@ -163,7 +188,7 @@ public class RabbitQueueInspector {
+         int orderReady = 0;
+         int orderUnacked = 0;
+ 
+-        for (String q : ALL_SIX_QUEUES) {
++        for (String q : trackedQueues) {
+             int amqpR = amqpReadyMap.getOrDefault(q, 0);
+             QueueCounts mc = mgmtMap.get(q);
+             int ready = mc != null ? Math.max(amqpR, mc.ready()) : amqpR;
+@@ -172,7 +197,7 @@ public class RabbitQueueInspector {
+             merged.put(q, counts);
+             allSixReady += ready;
+             allSixUnacked += unacked;
+-            if (ORDER_PIPELINE_QUEUES.contains(q)) {
++            if (orderPipelineSet.contains(q)) {
+                 orderReady += ready;
+                 orderUnacked += unacked;
+             }
+diff --git a/src/main/java/com/engine/voucher/service/VoucherOrderServiceImpl.java b/src/main/java/com/engine/voucher/service/VoucherOrderServiceImpl.java
+index 7a1a66f..ffb55f9 100644
+--- a/src/main/java/com/engine/voucher/service/VoucherOrderServiceImpl.java
++++ b/src/main/java/com/engine/voucher/service/VoucherOrderServiceImpl.java
+@@ -18,6 +18,7 @@ import lombok.extern.slf4j.Slf4j;
+ import org.slf4j.MDC;
+ import org.springframework.amqp.rabbit.connection.CorrelationData;
+ import org.springframework.amqp.rabbit.core.RabbitTemplate;
++import org.springframework.beans.factory.annotation.Value;
+ import org.springframework.dao.DuplicateKeyException;
+ import org.springframework.data.redis.core.StringRedisTemplate;
+ import org.springframework.data.redis.core.script.DefaultRedisScript;
+@@ -49,6 +50,9 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
+     private final VoucherMetrics voucherMetrics;
+     private final LocalMessageService localMessageService;
+ 
++    @Value("${seckill.mq.order-queue-shards:4}")
++    private int orderQueueShards = 4;
++
+ 
+     @Override
+     public String seckillByDb(Long voucherId, Long userId) {
+@@ -145,11 +149,12 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
+                 msgMap.put("voucherId", voucherId);
+                 String msgJson = JSONUtil.toJsonStr(msgMap);
+ 
+-                // 2. 发送到 RabbitMQ 异步下单队列
++                // 2. 发送到 RabbitMQ 异步下单持久化分片队列（按 orderId 确定性分片，与恢复重投保持同分片）
+                 String traceId = MDC.get(TraceConstant.TRACE_ID_KEY);
++                String routingKey = RabbitMqConfig.orderCreateRoutingKey(orderId, orderQueueShards);
+                 rabbitTemplate.convertAndSend(
+                         RabbitMqConfig.ORDER_EXCHANGE,
+-                        RabbitMqConfig.ORDER_CREATE_ROUTING_KEY,
++                        routingKey,
+                         msgJson,
+                         message -> {
+                             if (traceId != null) {
+diff --git a/src/main/java/com/engine/voucher/task/SeckillPendingRecoveryTask.java b/src/main/java/com/engine/voucher/task/SeckillPendingRecoveryTask.java
+index d0aad56..ec467cb 100644
+--- a/src/main/java/com/engine/voucher/task/SeckillPendingRecoveryTask.java
++++ b/src/main/java/com/engine/voucher/task/SeckillPendingRecoveryTask.java
+@@ -90,6 +90,9 @@ public class SeckillPendingRecoveryTask {
+     @Value("${seckill.reconcile.require-management-unacked-check:true}")
+     private boolean requireManagementUnackedCheck;
+ 
++    @Value("${seckill.mq.order-queue-shards:4}")
++    private int orderQueueShards = 4;
++
+     public record RecoveryStats(
+             int alreadyCommittedCleared,
+             int republished,
+@@ -375,7 +378,7 @@ public class SeckillPendingRecoveryTask {
+             String msgJson = JSONUtil.toJsonStr(msgMap);
+             rabbitTemplate.convertAndSend(
+                     RabbitMqConfig.ORDER_EXCHANGE,
+-                    RabbitMqConfig.ORDER_CREATE_ROUTING_KEY,
++                    RabbitMqConfig.orderCreateRoutingKey(item.orderId(), orderQueueShards),
+                     msgJson,
+                     new CorrelationData("PENDING_RETRY:" + item.orderId() + ":" + voucherId + ":" + item.userId())
+             );
+diff --git a/src/main/resources/application.yml b/src/main/resources/application.yml
+index a960c45..7811065 100644
+--- a/src/main/resources/application.yml
++++ b/src/main/resources/application.yml
+@@ -1,5 +1,11 @@
+ server:
+   port: 8081
++  tomcat:
++    max-keep-alive-requests: -1
++    threads:
++      max: 400
++      min-spare: 64
++    accept-count: 1000
+ 
+ spring:
+   datasource:
+@@ -8,8 +14,8 @@ spring:
+     password: root
+     driver-class-name: com.mysql.cj.jdbc.Driver
+     hikari:
+-      # 保持 10 连接池，不增加硬件/连接开销；P0 靠批量消费大幅降低单单持锁与连接占用。
+-      maximum-pool-size: 10
++      # 4 分片 × 8 消费者批量落库下 16 连接池兼顾吞吐与低连接开销
++      maximum-pool-size: 16
+   data:
+     redis:
+       host: 127.0.0.1
+@@ -42,21 +48,24 @@ mybatis-plus:
+ #    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl # 打印SQL，方便你观察缓存有没有穿透打到数据库
+ 
+ seckill:
++  mq:
++    # 4 条持久化下单队列分片（分片 0 兼容 order.create.queue），突破单队列 Erlang Actor 瓶颈
++    order-queue-shards: 4
+   mq-publisher:
+     # 独立分片发布连接池：固定连接与长生命周期 Confirm 通道，避免 CachingConnectionFactory 在
+     # correlated confirm 下的通道扣留/反复开闭与无界 waitForConfirms 线程风暴，同时完整保留
+     # publisher-confirm-type=correlated、ConfirmCallback 与 ReturnsCallback。
+     striped-enabled: true
+-    connections: 4
++    connections: 8
+     channels-per-connection: 8
+-    callback-threads: 4
++    callback-threads: 8
+     checkout-timeout-ms: 5000
+   order-consumer:
+-    # P0 批量消费：4 消费者 × 250 批大小，单事务合批落库，将 MySQL 刷盘与行锁分摊 250 倍
+-    concurrency: 4
+-    batch-size: 250
+-    receive-timeout-ms: 10
+-    prefetch: 500
++    # 8 消费者 × 500 批大小，保留标准 MyBatis 批量落库与单事务合批
++    concurrency: 8
++    batch-size: 500
++    receive-timeout-ms: 15
++    prefetch: 150
+   timeout-scan:
+     # P0 超时扫描替代逐单延迟队列与本地消息表写入
+     enabled: true
+diff --git a/src/test/java/com/engine/voucher/LeanShardingAndBoundaryTest.java b/src/test/java/com/engine/voucher/LeanShardingAndBoundaryTest.java
+new file mode 100644
+index 0000000..32c20c2
+--- /dev/null
++++ b/src/test/java/com/engine/voucher/LeanShardingAndBoundaryTest.java
+@@ -0,0 +1,255 @@
++package com.engine.voucher;
++
++import com.engine.voucher.config.LuaScripts;
++import com.engine.voucher.config.RabbitMqConfig;
++import com.engine.voucher.service.PendingOrderTracker;
++import com.engine.voucher.service.RabbitQueueInspector;
++import com.engine.voucher.service.VoucherOrderService;
++import com.engine.voucher.task.SeckillPendingRecoveryTask;
++import com.engine.voucher.task.SeckillReconciliationTask;
++import org.junit.jupiter.api.AfterEach;
++import org.junit.jupiter.api.Assertions;
++import org.junit.jupiter.api.BeforeEach;
++import org.junit.jupiter.api.DisplayName;
++import org.junit.jupiter.api.Test;
++import org.springframework.amqp.rabbit.connection.CorrelationData;
++import org.springframework.amqp.rabbit.core.RabbitTemplate;
++import org.springframework.amqp.rabbit.listener.RabbitListenerEndpointRegistry;
++import org.springframework.beans.factory.annotation.Autowired;
++import org.springframework.boot.test.context.SpringBootTest;
++import org.springframework.data.redis.core.StringRedisTemplate;
++import org.springframework.data.redis.core.script.DefaultRedisScript;
++import org.springframework.jdbc.core.JdbcTemplate;
++
++import java.util.Arrays;
++import java.util.HashSet;
++import java.util.List;
++import java.util.Set;
++import java.util.concurrent.TimeUnit;
++import java.util.function.BooleanSupplier;
++
++/**
++ * Lean-MQ-MyBatis 候选方案分片路由与事务边界专项可靠性回归（基于 565e3c0）：
++ * 1) 确定性分片路由契约（shard 0 兼容 order.create.queue/order.create，跨初始投递与 Pending 重投一致）；
++ * 2) 真实 RabbitMQ 4 条持久化分片队列声明与非 0 分片积压拦截恢复补偿与静默对账；
++ * 3) 4 分片 + 标准 MyBatis 批量落库在混合重复单（BatchConflictException 回滚重跑）与单桶不足重分配场景下的事务原子性与库存守恒。
++ */
++@SpringBootTest(properties = {
++        "seckill.rate-limit.enabled=false",
++        "seckill.timeout-scan.enabled=false",
++        "seckill.pending-recovery.enabled=false",
++        "seckill.reconcile.enabled=false"
++})
++class LeanShardingAndBoundaryTest {
++
++    private static final long V_SHARD = 9130001L;
++    private static final long V_TX_BOUNDARY = 9130002L;
++    private static final int BUCKETS = 16;
++    private static final DefaultRedisScript<Long> SECKILL_SCRIPT = LuaScripts.loadLong("lua/seckill.lua");
++
++    @Autowired JdbcTemplate jdbc;
++    @Autowired StringRedisTemplate redis;
++    @Autowired RabbitTemplate rabbitTemplate;
++    @Autowired RabbitListenerEndpointRegistry listenerEndpointRegistry;
++    @Autowired RabbitQueueInspector rabbitQueueInspector;
++    @Autowired SeckillPendingRecoveryTask pendingRecoveryTask;
++    @Autowired SeckillReconciliationTask reconciliationTask;
++    @Autowired VoucherOrderService voucherOrderService;
++
++    @BeforeEach
++    void setup() {
++        listenerEndpointRegistry.start();
++        cleanup();
++    }
++
++    @AfterEach
++    void cleanup() {
++        listenerEndpointRegistry.start();
++        for (long v : List.of(V_SHARD, V_TX_BOUNDARY)) {
++            jdbc.update("DELETE FROM tb_voucher_order WHERE voucher_id = ?", v);
++            jdbc.update("DELETE FROM tb_voucher_stock_bucket WHERE voucher_id = ?", v);
++            jdbc.update("DELETE FROM tb_voucher WHERE id = ?", v);
++            redis.delete(List.of(
++                    "seckill:stock:" + v,
++                    "seckill:order:" + v,
++                    PendingOrderTracker.pendingKey(v),
++                    PendingOrderTracker.pendingRetryKey(v),
++                    PendingOrderTracker.reconcileFenceKey(v),
++                    "seckill:refund:" + v
++            ));
++        }
++    }
++
++    private void seedVoucher(long voucherId, int perBucket) {
++        jdbc.update(
++                "INSERT INTO tb_voucher (id, title, stock, stock_bucket_count, status, begin_time, end_time, expire_seconds) " +
++                        "VALUES (?, ?, 0, ?, 1, '2020-01-01 00:00:00', '2099-12-31 23:59:59', 3600)",
++                voucherId, "lean-test-" + voucherId, BUCKETS
++        );
++        for (int b = 0; b < BUCKETS; b++) {
++            jdbc.update(
++                    "INSERT INTO tb_voucher_stock_bucket (voucher_id, bucket_id, stock) VALUES (?, ?, ?)",
++                    voucherId, b, perBucket
++            );
++        }
++        redis.opsForValue().set("seckill:stock:" + voucherId, Integer.toString(perBucket * BUCKETS));
++    }
++
++    private void waitCondition(int maxSec, BooleanSupplier cond) throws InterruptedException {
++        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(maxSec);
++        while (System.nanoTime() < deadline) {
++            if (cond.getAsBoolean()) {
++                return;
++            }
++            Thread.sleep(50);
++        }
++        Assertions.assertTrue(cond.getAsBoolean(), "Condition timed out after " + maxSec + "s");
++    }
++
++    @Test
++    @DisplayName("1. 分片路由契约：shard0 兼容原名、多 orderId 均匀命中 4 分片且边界值确定性路由")
++    void deterministicShardRoutingContract() {
++        Assertions.assertEquals(List.of("order.create.queue"), RabbitMqConfig.allOrderCreateQueueNames(1));
++        Assertions.assertEquals(
++                List.of("order.create.queue", "order.create.queue.1", "order.create.queue.2", "order.create.queue.3"),
++                RabbitMqConfig.allOrderCreateQueueNames(4)
++        );
++        Assertions.assertEquals("order.create", RabbitMqConfig.orderCreateRoutingKey(100L, 1));
++        Assertions.assertEquals("order.create", RabbitMqConfig.orderCreateRoutingKey(100L, 4));
++        Assertions.assertEquals("order.create.1", RabbitMqConfig.orderCreateRoutingKey(101L, 4));
++        Assertions.assertEquals("order.create.2", RabbitMqConfig.orderCreateRoutingKey(102L, 4));
++        Assertions.assertEquals("order.create.3", RabbitMqConfig.orderCreateRoutingKey(103L, 4));
++        Assertions.assertEquals("order.create.3", RabbitMqConfig.orderCreateRoutingKey(-1L, 4));
++    }
++
++    @Test
++    @DisplayName("2. 真实 4 分片持久化队列：非 0 分片在途积压阻止提前补偿与静默对账，恢复消费后完整收敛")
++    void nonZeroShardBacklogBlocksRecoveryAndReconcileUntilConsumed() throws Exception {
++        seedVoucher(V_SHARD, 8);
++        long userId = 91301001L;
++        long orderId = 800000123000000002L; // mod 4 == 2 -> order.create.queue.2
++        Long luaRes = redis.execute(
++                SECKILL_SCRIPT,
++                Arrays.asList("seckill:stock:" + V_SHARD, "seckill:order:" + V_SHARD,
++                        PendingOrderTracker.pendingKey(V_SHARD), PendingOrderTracker.reconcileFenceKey(V_SHARD)),
++                Long.toString(userId), Long.toString(orderId), "1000"
++        );
++        Assertions.assertEquals(0L, luaRes);
++
++        RabbitQueueInspector.QueueAuditSnapshot initSnap = rabbitQueueInspector.inspect();
++        Assertions.assertTrue(initSnap.amqpVerified() && initSnap.managementVerified());
++        for (String q : RabbitMqConfig.allOrderCreateQueueNames(4)) {
++            Assertions.assertTrue(initSnap.perQueue().containsKey(q), "Missing tracked shard queue: " + q);
++        }
++
++        String shard2Queue = RabbitMqConfig.orderCreateQueueName(2);
++        String shard2Rk = RabbitMqConfig.orderCreateRoutingKey(orderId, 4);
++        Assertions.assertEquals("order.create.2", shard2Rk);
++        String member = PendingOrderTracker.member(orderId, userId);
++        redis.opsForHash().put(PendingOrderTracker.pendingRetryKey(V_SHARD), member, "5");
++
++        listenerEndpointRegistry.stop();
++        try {
++            CorrelationData cd = new CorrelationData("LEAN_SHARD2:" + orderId);
++            String payload = "{\"orderId\":" + orderId + ",\"userId\":" + userId + ",\"voucherId\":" + V_SHARD + "}";
++            rabbitTemplate.convertAndSend(RabbitMqConfig.ORDER_EXCHANGE, shard2Rk, payload, cd);
++            CorrelationData.Confirm confirm = cd.getFuture().get(5, TimeUnit.SECONDS);
++            Assertions.assertTrue(confirm.isAck() && cd.getReturned() == null, "Shard 2 confirm must succeed");
++
++            waitCondition(5, () -> {
++                RabbitQueueInspector.QueueAuditSnapshot s = rabbitQueueInspector.inspect();
++                RabbitQueueInspector.QueueCounts c = s.perQueue().get(shard2Queue);
++                return c != null && c.ready() >= 1 && s.orderPipelineTotal() >= 1;
++            });
++
++            // 恢复任务必须因非 0 分片积压而延迟补偿
++            SeckillPendingRecoveryTask.RecoveryStats stats = pendingRecoveryTask.recoverVoucherOnce(V_SHARD, 2000L);
++            Assertions.assertEquals(0, stats.compensated());
++            Assertions.assertEquals(1, stats.deferred());
++
++            // 即使 pending 已空，静默对账也必须因非 0 分片积压跳过
++            redis.opsForHash().delete(PendingOrderTracker.pendingKey(V_SHARD), member);
++            try {
++                SeckillReconciliationTask.ReconciliationReport blocked = reconciliationTask.reconcileVoucher(V_SHARD, true);
++                Assertions.assertFalse(blocked.executed());
++                Assertions.assertTrue(blocked.skipReason().contains("mq_backlog_non_empty"), blocked.skipReason());
++            } finally {
++                redis.opsForHash().put(PendingOrderTracker.pendingKey(V_SHARD), member, "1000");
++            }
++        } finally {
++            listenerEndpointRegistry.start();
++        }
++
++        waitCondition(10, () -> Integer.valueOf(1).equals(
++                jdbc.queryForObject("SELECT COUNT(*) FROM tb_voucher_order WHERE voucher_id=? AND status=0", Integer.class, V_SHARD)
++        ));
++        waitCondition(10, () -> rabbitQueueInspector.inspect().allSixTotal() == 0);
++        SeckillPendingRecoveryTask.RecoveryStats cleared = pendingRecoveryTask.recoverVoucherOnce(V_SHARD, Long.MAX_VALUE);
++        Assertions.assertEquals(1, cleared.alreadyCommittedCleared());
++
++        Integer dbStock = jdbc.queryForObject("SELECT SUM(stock) FROM tb_voucher_stock_bucket WHERE voucher_id=?", Integer.class, V_SHARD);
++        Assertions.assertEquals(BUCKETS * 8 - 1, dbStock);
++        Assertions.assertEquals(Integer.toString(BUCKETS * 8 - 1), redis.opsForValue().get("seckill:stock:" + V_SHARD));
++        Assertions.assertEquals(0L, redis.opsForHash().size(PendingOrderTracker.pendingKey(V_SHARD)));
++    }
++
++    @Test
++    @DisplayName("3. 分片 + 标准 MyBatis 事务边界：冲突回滚重跑与跨桶库存耗尽重分配保持严格原子性与零超卖")
++    void shardedMyBatisBatchConflictRollbackAndBucketFallbackConserveStock() throws Exception {
++        // 每桶仅 2 件（总库存 32），同时投递 32 个真实用户（必触发多桶耗尽换桶）+ 8 条重复 orderId/同用户冲突消息，分散到全部 4 个分片
++        int perBucket = 2;
++        int totalStock = BUCKETS * perBucket; // 32
++        seedVoucher(V_TX_BOUNDARY, perBucket);
++
++        Set<Long> expectedUsers = new HashSet<>();
++        // 先暂停消费，使合法订单（跨 16 桶耗尽触发换桶）与同用户重复 orderId 冲突消息进入同一消费批次，
++        // 真实触发 executeFastBatchTx 的 BatchConflictException 事务回滚 -> executeConflictAwareBatchTx 重跑 + 换桶重分配。
++        listenerEndpointRegistry.stop();
++        try {
++            for (int i = 0; i < totalStock; i++) {
++                long uid = 91302000L + i;
++                String resp = voucherOrderService.seckillByRedis(V_TX_BOUNDARY, uid);
++                Assertions.assertTrue(resp.startsWith("抢券成功"), "Unexpected response for uid=" + uid + ": " + resp);
++                expectedUsers.add(uid);
++            }
++            // 已售罄后追加请求必须返回售罄且不超卖
++            Assertions.assertEquals("手慢了，优惠券已抢光", voucherOrderService.seckillByRedis(V_TX_BOUNDARY, 91309999L));
++
++            for (int s = 0; s < 4; s++) {
++                long dupOrderId = 800000123099000000L + s;
++                long existingUser = 91302000L + s;
++                String payload = "{\"orderId\":" + dupOrderId + ",\"userId\":" + existingUser + ",\"voucherId\":" + V_TX_BOUNDARY + "}";
++                rabbitTemplate.convertAndSend(
++                        RabbitMqConfig.ORDER_EXCHANGE,
++                        RabbitMqConfig.orderCreateRoutingKey(dupOrderId, 4),
++                        payload
++                );
++            }
++        } finally {
++            listenerEndpointRegistry.start();
++        }
++
++        waitCondition(15, () -> Integer.valueOf(totalStock).equals(
++                jdbc.queryForObject("SELECT COUNT(*) FROM tb_voucher_order WHERE voucher_id=? AND status=0", Integer.class, V_TX_BOUNDARY)
++        ));
++
++        waitCondition(10, () -> rabbitQueueInspector.inspect().allSixTotal() == 0);
++        Integer dbOrders = jdbc.queryForObject(
++                "SELECT COUNT(*) FROM tb_voucher_order WHERE voucher_id=? AND status=0", Integer.class, V_TX_BOUNDARY);
++        Integer nonZeroStatus = jdbc.queryForObject(
++                "SELECT COUNT(*) FROM tb_voucher_order WHERE voucher_id=? AND status<>0", Integer.class, V_TX_BOUNDARY);
++        Integer dbStockSum = jdbc.queryForObject(
++                "SELECT SUM(stock) FROM tb_voucher_stock_bucket WHERE voucher_id=?", Integer.class, V_TX_BOUNDARY);
++        Integer minBucketStock = jdbc.queryForObject(
++                "SELECT MIN(stock) FROM tb_voucher_stock_bucket WHERE voucher_id=?", Integer.class, V_TX_BOUNDARY);
++
++        Assertions.assertEquals(totalStock, dbOrders, "DB 有效订单必须严格等于总库存");
++        Assertions.assertEquals(0, nonZeroStatus, "不应残留非 0 状态行");
++        Assertions.assertEquals(0, dbStockSum, "16 桶库存总和必须严格耗尽归 0");
++        Assertions.assertEquals(0, minBucketStock, "任何分桶均严禁出现负库存");
++
++        Set<Long> dbUsers = new HashSet<>(jdbc.queryForList(
++                "SELECT user_id FROM tb_voucher_order WHERE voucher_id=? AND status=0", Long.class, V_TX_BOUNDARY));
++        Assertions.assertEquals(expectedUsers, dbUsers, "DB 成交用户集合必须与受理集合完全一致");
++    }
++}
+diff --git a/src/test/java/com/engine/voucher/StripedPublisherFaultRecoveryTest.java b/src/test/java/com/engine/voucher/StripedPublisherFaultRecoveryTest.java
+index 4c2cd1c..406e8d9 100644
+--- a/src/test/java/com/engine/voucher/StripedPublisherFaultRecoveryTest.java
++++ b/src/test/java/com/engine/voucher/StripedPublisherFaultRecoveryTest.java
+@@ -19,6 +19,7 @@ import org.springframework.amqp.rabbit.connection.CorrelationData;
+ import org.springframework.amqp.rabbit.core.RabbitAdmin;
+ import org.springframework.amqp.rabbit.core.RabbitTemplate;
+ import org.springframework.beans.factory.annotation.Autowired;
++import org.springframework.beans.factory.annotation.Value;
+ import org.springframework.boot.test.context.SpringBootTest;
+ import org.springframework.data.redis.core.StringRedisTemplate;
+ import org.springframework.jdbc.core.JdbcTemplate;
+@@ -57,6 +58,7 @@ class StripedPublisherFaultRecoveryTest {
+     @Autowired StringRedisTemplate redis;
+     @Autowired RabbitTemplate rabbitTemplate;
+     @Autowired RabbitAdmin rabbitAdmin;
++    @Value("${seckill.mq.order-queue-shards:4}") int orderQueueShards;
+ 
+     @BeforeEach
+     void setup() {
+@@ -73,7 +75,9 @@ class StripedPublisherFaultRecoveryTest {
+ 
+     @AfterEach
+     void cleanup() {
+-        waitQueueDrained(RabbitMqConfig.ORDER_CREATE_QUEUE, 15);
++        for (String q : RabbitMqConfig.allOrderCreateQueueNames(orderQueueShards)) {
++            waitQueueDrained(q, 15);
++        }
+         jdbc.update("DELETE l FROM tb_local_message l JOIN tb_voucher_order o ON l.biz_id=CAST(o.id AS CHAR) WHERE o.voucher_id=?", VOUCHER);
+         jdbc.update("DELETE FROM tb_voucher_order WHERE voucher_id=?", VOUCHER);
+         jdbc.update("DELETE FROM tb_voucher_stock_bucket WHERE voucher_id=?", VOUCHER);

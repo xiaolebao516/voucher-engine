@@ -1,0 +1,3071 @@
+{
+  "task_id": "VOUCHER-LEAN-CAPACITY-1230",
+  "baseline_b0_sha": "565e3c0c7b087f0e36ae6740d1854ec061c37390",
+  "screening_branch_sha": "2701ddc6ebcf23f9fede256d9e7d0b4a9fb80358",
+  "final_candidate_sha": "ccba33026d0c631cf6fa30529ca0b1f7003af9af",
+  "final_candidate_jar_sha256": "d0d5401af62eca5674540452497358a73b2af2776d21894ac683074582929089",
+  "main_untouched_sha": "ff5aedd2d31f81d969f21cdd1ad0b8ea1dbdb3ce",
+  "harness_and_tools_sha256": {
+    "run_bench_lean.py": "fb005cb452dcf789ae98e4d03961a8d75b0e5c463f603c3dfc306f8b44a9c959",
+    "test_run_bench_lean_fail_closed.py": "2b6729c26257c06d98f805a90f0eb6bd5b735761cbb7f8f5cf640e6f31c589a5",
+    "OpenLoopLoadGen.java": "d58dffdd7a899d8c08860fe7b5a8c5386e0cc45766569aef9219a3ebbd83cd7f",
+    "NullHttpServer.java": "5fada1a1634dc031ece7fda96add33bc90c37c0fb989f2a10e7530a06712d3e4",
+    "DrainBenchLauncher.java": "afbd982a0c9c12c3efd6daf0f7a207bec87ce6758d5dea6d5684c3944c7d3f40",
+    "parser_unit_tests": "10/10 PASS (6-queue & 9-queue strict fail-closed)",
+    "candidate_mvn_test": "18 classes, 73/73 PASS (0 fail, 0 err, 0 skip; includes LeanShardingAndBoundaryTest 3/3)"
+  },
+  "raw_archive": {
+    "path": "D:/wyl/_archive/voucher-lean-capacity-1230-raw-evidence/ve1230-lean-1230-runs.tar.gz",
+    "sha256sums_path": "D:/wyl/_archive/voucher-lean-capacity-1230-raw-evidence/ve1230-lean-1230-runs.SHA256SUMS",
+    "file_count": 792,
+    "bytes": 698954954,
+    "sha256": "fc2e437239b5dd9ca6f3d7b5d5bb41d0a92b8d6d3de4fdf13ac366fbf546d3ed"
+  },
+  "candidate_env_manifest": {
+    "git_sha": "ccba33026d0c631cf6fa30529ca0b1f7003af9af",
+    "jar_sha256": "d0d5401af62eca5674540452497358a73b2af2776d21894ac683074582929089",
+    "mysql": {
+      "sync_binlog": 1,
+      "innodb_flush_log_at_trx_commit": 1,
+      "log_bin": 1,
+      "transaction_isolation": "REPEATABLE-READ",
+      "innodb_buffer_pool_size": 1073741824,
+      "max_connections": 200
+    },
+    "redis": {
+      "appendonly": "yes",
+      "appendfsync": "everysec",
+      "maxmemory_policy": "noeviction",
+      "maxmemory": "768mb",
+      "extra": "--io-threads 2 --io-threads-do-reads yes"
+    },
+    "rabbitmq": {
+      "order_create_durable": true,
+      "all_tracked_queues_durable": true,
+      "order_queue_shards": 4,
+      "order_queues": [
+        "order.create.queue",
+        "order.create.queue.1",
+        "order.create.queue.2",
+        "order.create.queue.3"
+      ],
+      "tracked_queues": [
+        "order.create.queue",
+        "order.create.queue.1",
+        "order.create.queue.2",
+        "order.create.queue.3",
+        "order.retry.5s.queue",
+        "order.retry.30s.queue",
+        "order.dlq.queue",
+        "order.delay.queue",
+        "order.timeout.dlq"
+      ],
+      "erl_args": "+S 4:4 +A 8"
+    },
+    "resources": {
+      "app_cpus": "0-11",
+      "app_mem": "3g",
+      "app_heap": "2g",
+      "app_gc": "G1GC",
+      "mysql_cpus": "12-17",
+      "mysql_mem": "2g",
+      "mq_cpus": "18-21",
+      "mq_mem": "1536m",
+      "redis_cpus": "22-23",
+      "redis_mem": "1g",
+      "loadgen_cpus": "24-31"
+    },
+    "app_config": {
+      "features": {
+        "rate_limit_enabled": false,
+        "rate_limit_user_capacity": 5,
+        "rate_limit_user_rate": 2,
+        "rate_limit_global_capacity": 100000,
+        "rate_limit_global_rate": 100000,
+        "timeout_scan_enabled": true,
+        "reconcile_enabled": true,
+        "pending_recovery_enabled": true,
+        "refund_relay_enabled": true,
+        "cache_refresh_enabled": true
+      },
+      "hikari_max_pool": 16,
+      "order_queue_shards": 4,
+      "consumer_concurrency": 8,
+      "consumer_batch_size": 500,
+      "consumer_prefetch": 150,
+      "consumer_receive_timeout": 15,
+      "pub_connections": 8,
+      "pub_channels": 8,
+      "pub_callbacks": 8,
+      "buckets": 16,
+      "app_extra": "",
+      "mysql_extra": "--innodb-redo-log-capacity=1073741824"
+    }
+  },
+  "historical_b0_fault_gaps_untouched_in_lean_candidate": [
+    "seckill_rollback.lua 无 7 天原子 orderId 退库守卫且 SeckillPendingRecoveryTask 无 HSCAN 批内去重（409c846 引入，本轮按红线未悄加）",
+    "RabbitQueueInspector 对 AMQP getQueueInfo==null 与 Management HTTP 200 缺追踪队列/缺计数字段默认记 0、非 fail-closed（c4aa42f 引入，本轮按红线未悄加）",
+    "OrderTimeoutScanTask / LocalMessageService 的 next_retry_time 未做秒级截断（11aa749 引入，本轮按红线未悄加）"
+  ],
+  "total_runs_verified": 46,
+  "total_orders_reconciled": 25033459,
+  "candidate_summary": {
+    "metric_a_http_15s": {
+      "30000": {
+        "n": 3,
+        "lg_valid_count": 3,
+        "http_pass_count": 3,
+        "sustained_pass_count": 0,
+        "acc_qps_mean": 29966.67,
+        "disp_p99_mean_ms": 0.53,
+        "http_p99_mean_ms": 33.34,
+        "db_win_tps_mean": 29680.08,
+        "db_mid_tps_mean": 29793.16,
+        "db_catchup_mean_sec": 2.449,
+        "all_quiet_mean_sec": 5.747
+      },
+      "32000": {
+        "n": 3,
+        "lg_valid_count": 3,
+        "http_pass_count": 2,
+        "sustained_pass_count": 0,
+        "acc_qps_mean": 31970.55,
+        "disp_p99_mean_ms": 0.36,
+        "http_p99_mean_ms": 42.82,
+        "db_win_tps_mean": 31796.35,
+        "db_mid_tps_mean": 31871.63,
+        "db_catchup_mean_sec": 1.745,
+        "all_quiet_mean_sec": 4.478
+      },
+      "34000": {
+        "n": 1,
+        "lg_valid_count": 0,
+        "http_pass_count": 0,
+        "sustained_pass_count": 0,
+        "acc_qps_mean": 33989.67,
+        "disp_p99_mean_ms": 50.49,
+        "http_p99_mean_ms": 72.81,
+        "db_win_tps_mean": 33432.08,
+        "db_mid_tps_mean": 34294.99,
+        "db_catchup_mean_sec": 2.517,
+        "all_quiet_mean_sec": 5.462
+      }
+    },
+    "metric_b_sustained_30s": {
+      "26000": {
+        "n": 3,
+        "lg_valid_count": 3,
+        "http_pass_count": 3,
+        "sustained_pass_count": 3,
+        "acc_qps_mean": 25999.4,
+        "disp_p99_mean_ms": 0.18,
+        "http_p99_mean_ms": 31.98,
+        "db_win_tps_mean": 25862.47,
+        "db_mid_tps_mean": 25999.01,
+        "db_catchup_mean_sec": 0.627,
+        "all_quiet_mean_sec": 4.923
+      },
+      "28000": {
+        "n": 3,
+        "lg_valid_count": 3,
+        "http_pass_count": 2,
+        "sustained_pass_count": 2,
+        "acc_qps_mean": 27995.37,
+        "disp_p99_mean_ms": 0.2,
+        "http_p99_mean_ms": 42.85,
+        "db_win_tps_mean": 27785.07,
+        "db_mid_tps_mean": 27984.28,
+        "db_catchup_mean_sec": 0.846,
+        "all_quiet_mean_sec": 6.43
+      },
+      "30000": {
+        "n": 1,
+        "lg_valid_count": 1,
+        "http_pass_count": 0,
+        "sustained_pass_count": 0,
+        "acc_qps_mean": 29992.87,
+        "disp_p99_mean_ms": 1.72,
+        "http_p99_mean_ms": 66.4,
+        "db_win_tps_mean": 29830.61,
+        "db_mid_tps_mean": 30020.75,
+        "db_catchup_mean_sec": 0.717,
+        "all_quiet_mean_sec": 7.013
+      }
+    },
+    "metric_c_pure_drain_300k": {
+      "n": 3,
+      "total_tps_mean": 87816.2,
+      "steady_10_90_tps_mean": 94665.59,
+      "total_tps_min_max": [
+        83775.48,
+        92925.29
+      ],
+      "steady_10_90_min_max": [
+        89557.61,
+        100513.17
+      ]
+    },
+    "metric_c_pure_drain_500k": {
+      "n": 3,
+      "total_tps_mean": 89380.58,
+      "steady_10_90_tps_mean": 94829.57,
+      "total_tps_min_max": [
+        86172.72,
+        91942.19
+      ],
+      "steady_10_90_min_max": [
+        92590.35,
+        98672.23
+      ]
+    }
+  },
+  "runs": [
+    {
+      "group": "screen_config/s1_http",
+      "variant": "S1_config_http_redis",
+      "git_sha": "565e3c0c7b087f0e36ae6740d1854ec061c37390",
+      "jar_sha256": "5c906e17bb1d9bf8f51f411f94ee4c889c2a2f0689002d9808b38eec66509397",
+      "tag": "http-burst_1_r26000",
+      "mode": "http-burst",
+      "db_orders": 390000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "2aecb7119f5f5d46b76e9e2b236f9eb33cc0cadeae640e400ba80c0ab9ccb395",
+      "db_pairs_sorted_sha256": "2aecb7119f5f5d46b76e9e2b236f9eb33cc0cadeae640e400ba80c0ab9ccb395",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "472a9595d25e1e9e867392fa593e41ee002e635b16e1c3bae46b6c45763675ef",
+      "db_users_sorted_sha256": "472a9595d25e1e9e867392fa593e41ee002e635b16e1c3bae46b6c45763675ef",
+      "mq_queues_final_raw_sha256": "c49ccdb1ee4368823f596ccd2b4f6fe207b188fe2c44b7b5e11c88533212b4a5",
+      "mysql_status_delta": {
+        "Com_insert": 2371,
+        "Com_select": 7574,
+        "Com_update": 1780,
+        "Handler_commit": 15188,
+        "Innodb_os_log_fsyncs": 3014,
+        "Innodb_row_lock_time": 561,
+        "Innodb_row_lock_waits": 43,
+        "Threads_running": 0
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 1001.8,
+          "mean": 592.1
+        },
+        "loadgen": {
+          "peak": 271.1,
+          "mean": 248.0
+        },
+        "mq": {
+          "peak": 285.8,
+          "mean": 184.3
+        },
+        "mysql": {
+          "peak": 100.9,
+          "mean": 74.3
+        },
+        "redis": {
+          "peak": 166.8,
+          "mean": 128.1
+        }
+      },
+      "rate": 26000,
+      "duration_sec": 15,
+      "loadgen_valid": true,
+      "http_pass": false,
+      "sustained_pass": false,
+      "accepted_in_window_qps": 25999.33,
+      "disp_p99_ms": 7.06,
+      "http_p99_ms": 117.0,
+      "http_max_ms": 541.699,
+      "window_db_tps": 17433.22,
+      "steady_mid_db_tps": 18828.48,
+      "post_window_db_catchup_sec": 8.055,
+      "post_window_all_quiet_sec": 24.361,
+      "mq_ready_peak": 13235,
+      "pending_peak": 129950
+    },
+    {
+      "group": "screen_config/s1_http",
+      "variant": "S1_config_http_redis",
+      "git_sha": "565e3c0c7b087f0e36ae6740d1854ec061c37390",
+      "jar_sha256": "5c906e17bb1d9bf8f51f411f94ee4c889c2a2f0689002d9808b38eec66509397",
+      "tag": "http-burst_2_r30000",
+      "mode": "http-burst",
+      "db_orders": 450000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "616b0cb0abbf7277755024feefe2d89a9d88271e31288d2828bf860117f6fe07",
+      "db_pairs_sorted_sha256": "616b0cb0abbf7277755024feefe2d89a9d88271e31288d2828bf860117f6fe07",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "a09345d3f60cdeaee2f70219384125463f9c8efdf34292be2ac7568f01ceb191",
+      "db_users_sorted_sha256": "a09345d3f60cdeaee2f70219384125463f9c8efdf34292be2ac7568f01ceb191",
+      "mq_queues_final_raw_sha256": "b19954c52319d76dfe10cbb58eeaead7f8df2704d48d7627275c8681267ca865",
+      "mysql_status_delta": {
+        "Com_insert": 3526,
+        "Com_select": 12455,
+        "Com_update": 3229,
+        "Handler_commit": 23850,
+        "Innodb_os_log_fsyncs": 4574,
+        "Innodb_row_lock_time": 5156,
+        "Innodb_row_lock_waits": 307,
+        "Threads_running": 0
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 879.3,
+          "mean": 673.7
+        },
+        "loadgen": {
+          "peak": 265.0,
+          "mean": 193.1
+        },
+        "mq": {
+          "peak": 277.2,
+          "mean": 171.6
+        },
+        "mysql": {
+          "peak": 119.7,
+          "mean": 90.1
+        },
+        "redis": {
+          "peak": 160.6,
+          "mean": 126.8
+        }
+      },
+      "rate": 30000,
+      "duration_sec": 15,
+      "loadgen_valid": true,
+      "http_pass": false,
+      "sustained_pass": false,
+      "accepted_in_window_qps": 29993.13,
+      "disp_p99_ms": 0.19,
+      "http_p99_ms": 61.43,
+      "http_max_ms": 2953.368,
+      "window_db_tps": 16783.64,
+      "steady_mid_db_tps": 18780.19,
+      "post_window_db_catchup_sec": 19.18,
+      "post_window_all_quiet_sec": 24.027,
+      "mq_ready_peak": 13539,
+      "pending_peak": 194928
+    },
+    {
+      "group": "screen_config/s1_http",
+      "variant": "S1_config_http_redis",
+      "git_sha": "565e3c0c7b087f0e36ae6740d1854ec061c37390",
+      "jar_sha256": "5c906e17bb1d9bf8f51f411f94ee4c889c2a2f0689002d9808b38eec66509397",
+      "tag": "http-burst_3_r34000",
+      "mode": "http-burst",
+      "db_orders": 471047,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "135c344cd4d56aabddc99db71edbff1ce620c417d59742c63cacf52bfae20e05",
+      "db_pairs_sorted_sha256": "135c344cd4d56aabddc99db71edbff1ce620c417d59742c63cacf52bfae20e05",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "8a7ab121cc2b844898343641986cab82edbba5bb0241bcaa25374c483dba8cb0",
+      "db_users_sorted_sha256": "8a7ab121cc2b844898343641986cab82edbba5bb0241bcaa25374c483dba8cb0",
+      "mq_queues_final_raw_sha256": "16044176cd507647681b12e0fe56e632c1c39e8561b145607ef4b107a997c950",
+      "mysql_status_delta": {
+        "Com_insert": 2857,
+        "Com_select": 9028,
+        "Com_update": 2148,
+        "Handler_commit": 18240,
+        "Innodb_os_log_fsyncs": 3732,
+        "Innodb_row_lock_time": 617,
+        "Innodb_row_lock_waits": 52,
+        "Threads_running": 0
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 1043.6,
+          "mean": 643.3
+        },
+        "loadgen": {
+          "peak": 331.3,
+          "mean": 221.7
+        },
+        "mq": {
+          "peak": 320.1,
+          "mean": 181.2
+        },
+        "mysql": {
+          "peak": 155.0,
+          "mean": 109.5
+        },
+        "redis": {
+          "peak": 193.7,
+          "mean": 124.9
+        }
+      },
+      "rate": 34000,
+      "duration_sec": 15,
+      "loadgen_valid": false,
+      "http_pass": false,
+      "sustained_pass": false,
+      "accepted_in_window_qps": 31259.13,
+      "disp_p99_ms": 1069.0,
+      "http_p99_ms": 115.0,
+      "http_max_ms": 4620.408,
+      "window_db_tps": 16764.51,
+      "steady_mid_db_tps": 18385.24,
+      "post_window_db_catchup_sec": 12.914,
+      "post_window_all_quiet_sec": 28.305,
+      "mq_ready_peak": 7973,
+      "pending_peak": 227421
+    },
+    {
+      "group": "screen_config/s1_sust",
+      "variant": "S1_config_http_redis",
+      "git_sha": "565e3c0c7b087f0e36ae6740d1854ec061c37390",
+      "jar_sha256": "5c906e17bb1d9bf8f51f411f94ee4c889c2a2f0689002d9808b38eec66509397",
+      "tag": "sustained_1_r19000",
+      "mode": "sustained",
+      "db_orders": 570000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "54ffb989ce9b980e7413b644e75faeea66f33b1e2b0734d72da5bdc1c73c308f",
+      "db_pairs_sorted_sha256": "54ffb989ce9b980e7413b644e75faeea66f33b1e2b0734d72da5bdc1c73c308f",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "5f1dbd5be8409417b69c2aef9c4926a61eb94627d589f33050f44e28e727c980",
+      "db_users_sorted_sha256": "5f1dbd5be8409417b69c2aef9c4926a61eb94627d589f33050f44e28e727c980",
+      "mq_queues_final_raw_sha256": "a064fc1942ec8e088d00d254ee51567bd9f55dc5a8a15ff02e48c2c2e14bcd88",
+      "mysql_status_delta": {
+        "Com_insert": 2479,
+        "Com_select": 7756,
+        "Com_update": 2479,
+        "Handler_commit": 17593,
+        "Innodb_os_log_fsyncs": 3651,
+        "Innodb_row_lock_time": 0,
+        "Innodb_row_lock_waits": 0,
+        "Threads_running": 0
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 703.9,
+          "mean": 618.0
+        },
+        "loadgen": {
+          "peak": 288.6,
+          "mean": 216.7
+        },
+        "mq": {
+          "peak": 265.9,
+          "mean": 247.9
+        },
+        "mysql": {
+          "peak": 83.4,
+          "mean": 67.7
+        },
+        "redis": {
+          "peak": 125.3,
+          "mean": 119.8
+        }
+      },
+      "rate": 19000,
+      "duration_sec": 30,
+      "loadgen_valid": true,
+      "http_pass": true,
+      "sustained_pass": true,
+      "accepted_in_window_qps": 18998.63,
+      "disp_p99_ms": 0.09,
+      "http_p99_ms": 18.63,
+      "http_max_ms": 71.241,
+      "window_db_tps": 18963.57,
+      "steady_mid_db_tps": 19015.63,
+      "post_window_db_catchup_sec": 0.538,
+      "post_window_all_quiet_sec": 6.315,
+      "mq_ready_peak": 0,
+      "pending_peak": 5879
+    },
+    {
+      "group": "screen_config/s1_sust",
+      "variant": "S1_config_http_redis",
+      "git_sha": "565e3c0c7b087f0e36ae6740d1854ec061c37390",
+      "jar_sha256": "5c906e17bb1d9bf8f51f411f94ee4c889c2a2f0689002d9808b38eec66509397",
+      "tag": "sustained_2_r22000",
+      "mode": "sustained",
+      "db_orders": 660000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "f8dd83fc56c0623812e5276a40285d67d922e2bd8a0511f34005a189094b2814",
+      "db_pairs_sorted_sha256": "f8dd83fc56c0623812e5276a40285d67d922e2bd8a0511f34005a189094b2814",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "cbdf3f9844e2b5f7d6d57378ac1f480cce909010ecb20f89d71d59fa0d1d19ae",
+      "db_users_sorted_sha256": "cbdf3f9844e2b5f7d6d57378ac1f480cce909010ecb20f89d71d59fa0d1d19ae",
+      "mq_queues_final_raw_sha256": "82fb464ebe02ccfcae11a1f7e93bd3d75c165b3fbbb5ea72374dee44b939ca91",
+      "mysql_status_delta": {
+        "Com_insert": 3514,
+        "Com_select": 11561,
+        "Com_update": 3059,
+        "Handler_commit": 24280,
+        "Innodb_os_log_fsyncs": 4670,
+        "Innodb_row_lock_time": 651,
+        "Innodb_row_lock_waits": 45,
+        "Threads_running": 0
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 908.4,
+          "mean": 757.4
+        },
+        "loadgen": {
+          "peak": 251.8,
+          "mean": 195.1
+        },
+        "mq": {
+          "peak": 307.6,
+          "mean": 226.1
+        },
+        "mysql": {
+          "peak": 136.3,
+          "mean": 97.1
+        },
+        "redis": {
+          "peak": 164.2,
+          "mean": 146.3
+        }
+      },
+      "rate": 22000,
+      "duration_sec": 30,
+      "loadgen_valid": true,
+      "http_pass": true,
+      "sustained_pass": false,
+      "accepted_in_window_qps": 21997.9,
+      "disp_p99_ms": 0.15,
+      "http_p99_ms": 40.27,
+      "http_max_ms": 109.584,
+      "window_db_tps": 18874.14,
+      "steady_mid_db_tps": 19160.87,
+      "post_window_db_catchup_sec": 6.216,
+      "post_window_all_quiet_sec": 13.183,
+      "mq_ready_peak": 5544,
+      "pending_peak": 91843
+    },
+    {
+      "group": "screen_config/s2_http",
+      "variant": "S2_config_all_0loc",
+      "git_sha": "565e3c0c7b087f0e36ae6740d1854ec061c37390",
+      "jar_sha256": "5c906e17bb1d9bf8f51f411f94ee4c889c2a2f0689002d9808b38eec66509397",
+      "tag": "http-burst_1_r30000",
+      "mode": "http-burst",
+      "db_orders": 450000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "e8e3d8822eecd2613bb1a7306e764ac097a5d682e455b54377b88bbaa436783a",
+      "db_pairs_sorted_sha256": "e8e3d8822eecd2613bb1a7306e764ac097a5d682e455b54377b88bbaa436783a",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "46c7a232d5147ae249c3a2c90d286ce1dbead2aaf10df0f46516c9b78891ff07",
+      "db_users_sorted_sha256": "46c7a232d5147ae249c3a2c90d286ce1dbead2aaf10df0f46516c9b78891ff07",
+      "mq_queues_final_raw_sha256": "85c3a6fe6554f0c5c8e9c24ccc7d62d935171a0898e055a858ce8e1e6ea1ee7e",
+      "mysql_status_delta": {
+        "Com_insert": 5049,
+        "Com_select": 21249,
+        "Com_update": 4493,
+        "Handler_commit": 39328,
+        "Innodb_os_log_fsyncs": 4102,
+        "Innodb_row_lock_time": 9600,
+        "Innodb_row_lock_waits": 687,
+        "Threads_running": 0
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 921.3,
+          "mean": 617.6
+        },
+        "loadgen": {
+          "peak": 332.1,
+          "mean": 262.8
+        },
+        "mq": {
+          "peak": 303.2,
+          "mean": 191.8
+        },
+        "mysql": {
+          "peak": 125.3,
+          "mean": 82.2
+        },
+        "redis": {
+          "peak": 162.4,
+          "mean": 126.4
+        }
+      },
+      "rate": 30000,
+      "duration_sec": 15,
+      "loadgen_valid": false,
+      "http_pass": false,
+      "sustained_pass": false,
+      "accepted_in_window_qps": 29972.73,
+      "disp_p99_ms": 77.04,
+      "http_p99_ms": 81.28,
+      "http_max_ms": 686.77,
+      "window_db_tps": 17624.54,
+      "steady_mid_db_tps": 18885.97,
+      "post_window_db_catchup_sec": 17.987,
+      "post_window_all_quiet_sec": 23.59,
+      "mq_ready_peak": 0,
+      "pending_peak": 188179
+    },
+    {
+      "group": "screen_config/s2_http",
+      "variant": "S2_config_all_0loc",
+      "git_sha": "565e3c0c7b087f0e36ae6740d1854ec061c37390",
+      "jar_sha256": "5c906e17bb1d9bf8f51f411f94ee4c889c2a2f0689002d9808b38eec66509397",
+      "tag": "http-burst_2_r34000",
+      "mode": "http-burst",
+      "db_orders": 503321,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "8b09e27ac1fc75de0dafcd8bfbff454fb8025058fded1ddf0367b4564aa65923",
+      "db_pairs_sorted_sha256": "8b09e27ac1fc75de0dafcd8bfbff454fb8025058fded1ddf0367b4564aa65923",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "1e584326d57ee8c36ed8354e57c510e64b47cc3ac9581112f1fd9e3ef77b61b2",
+      "db_users_sorted_sha256": "1e584326d57ee8c36ed8354e57c510e64b47cc3ac9581112f1fd9e3ef77b61b2",
+      "mq_queues_final_raw_sha256": "01fe844b1798fed645f0b27e0ae6eefd074d0122d10444a12b1c1f99a6422b63",
+      "mysql_status_delta": {
+        "Com_insert": 3034,
+        "Com_select": 9673,
+        "Com_update": 2579,
+        "Handler_commit": 20038,
+        "Innodb_os_log_fsyncs": 2749,
+        "Innodb_row_lock_time": 865,
+        "Innodb_row_lock_waits": 63,
+        "Threads_running": 0
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 1053.4,
+          "mean": 714.9
+        },
+        "loadgen": {
+          "peak": 326.3,
+          "mean": 202.4
+        },
+        "mq": {
+          "peak": 312.9,
+          "mean": 203.2
+        },
+        "mysql": {
+          "peak": 114.0,
+          "mean": 92.6
+        },
+        "redis": {
+          "peak": 184.2,
+          "mean": 131.3
+        }
+      },
+      "rate": 34000,
+      "duration_sec": 15,
+      "loadgen_valid": false,
+      "http_pass": false,
+      "sustained_pass": false,
+      "accepted_in_window_qps": 33395.33,
+      "disp_p99_ms": 657.0,
+      "http_p99_ms": 121.0,
+      "http_max_ms": 3332.928,
+      "window_db_tps": 17387.48,
+      "steady_mid_db_tps": 17357.46,
+      "post_window_db_catchup_sec": 11.934,
+      "post_window_all_quiet_sec": 25.126,
+      "mq_ready_peak": 0,
+      "pending_peak": 244275
+    },
+    {
+      "group": "screen_config/s2_sust",
+      "variant": "S2_config_all_0loc",
+      "git_sha": "565e3c0c7b087f0e36ae6740d1854ec061c37390",
+      "jar_sha256": "5c906e17bb1d9bf8f51f411f94ee4c889c2a2f0689002d9808b38eec66509397",
+      "tag": "sustained_1_r22000",
+      "mode": "sustained",
+      "db_orders": 660000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "ac0ef8a336d725f41cd4cac0518e88910dc12021e879bb549ddc22f39e094ebb",
+      "db_pairs_sorted_sha256": "ac0ef8a336d725f41cd4cac0518e88910dc12021e879bb549ddc22f39e094ebb",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "0bc1a018a3734b69cc73c717cac68e5fca185dafa859a1911a4a44369c832998",
+      "db_users_sorted_sha256": "0bc1a018a3734b69cc73c717cac68e5fca185dafa859a1911a4a44369c832998",
+      "mq_queues_final_raw_sha256": "4cd18e4fb8dbcacf3566f4cb69e75b2450944bb7e0cdf8ccf7e48856ddc3d058",
+      "mysql_status_delta": {
+        "Com_insert": 3592,
+        "Com_select": 11611,
+        "Com_update": 2867,
+        "Handler_commit": 23529,
+        "Innodb_os_log_fsyncs": 3289,
+        "Innodb_row_lock_time": 1076,
+        "Innodb_row_lock_waits": 55,
+        "Threads_running": 0
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 962.3,
+          "mean": 734.7
+        },
+        "loadgen": {
+          "peak": 248.1,
+          "mean": 179.4
+        },
+        "mq": {
+          "peak": 266.8,
+          "mean": 207.4
+        },
+        "mysql": {
+          "peak": 144.7,
+          "mean": 86.4
+        },
+        "redis": {
+          "peak": 143.6,
+          "mean": 130.4
+        }
+      },
+      "rate": 22000,
+      "duration_sec": 30,
+      "loadgen_valid": true,
+      "http_pass": true,
+      "sustained_pass": false,
+      "accepted_in_window_qps": 21999.3,
+      "disp_p99_ms": 0.14,
+      "http_p99_ms": 27.6,
+      "http_max_ms": 73.026,
+      "window_db_tps": 19035.4,
+      "steady_mid_db_tps": 18938.77,
+      "post_window_db_catchup_sec": 4.959,
+      "post_window_all_quiet_sec": 24.644,
+      "mq_ready_peak": 0,
+      "pending_peak": 88387
+    },
+    {
+      "group": "screen_config/s2_sust",
+      "variant": "S2_config_all_0loc",
+      "git_sha": "565e3c0c7b087f0e36ae6740d1854ec061c37390",
+      "jar_sha256": "5c906e17bb1d9bf8f51f411f94ee4c889c2a2f0689002d9808b38eec66509397",
+      "tag": "sustained_2_r26000",
+      "mode": "sustained",
+      "db_orders": 779091,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "5b7da883bb55ee5b8e16e87d1403022482f45e37df70f898564461bdc7264ac2",
+      "db_pairs_sorted_sha256": "5b7da883bb55ee5b8e16e87d1403022482f45e37df70f898564461bdc7264ac2",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "5642132a046bc1df779d224c1b81b8b784fb097db6eb8fbe69ce1cc89e9549e9",
+      "db_users_sorted_sha256": "5642132a046bc1df779d224c1b81b8b784fb097db6eb8fbe69ce1cc89e9549e9",
+      "mq_queues_final_raw_sha256": "ca0166680524168cfab492427a188bad680aa9ff0a9da1c4efc7b875bea57e03",
+      "mysql_status_delta": {
+        "Com_insert": 7626,
+        "Com_select": 29032,
+        "Com_update": 6272,
+        "Handler_commit": 53827,
+        "Innodb_os_log_fsyncs": 6173,
+        "Innodb_row_lock_time": 17458,
+        "Innodb_row_lock_waits": 949,
+        "Threads_running": 0
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 910.9,
+          "mean": 759.1
+        },
+        "loadgen": {
+          "peak": 299.4,
+          "mean": 245.9
+        },
+        "mq": {
+          "peak": 277.9,
+          "mean": 188.9
+        },
+        "mysql": {
+          "peak": 209.1,
+          "mean": 136.4
+        },
+        "redis": {
+          "peak": 177.0,
+          "mean": 142.3
+        }
+      },
+      "rate": 26000,
+      "duration_sec": 30,
+      "loadgen_valid": false,
+      "http_pass": false,
+      "sustained_pass": false,
+      "accepted_in_window_qps": 25901.43,
+      "disp_p99_ms": 53.71,
+      "http_p99_ms": 104.0,
+      "http_max_ms": 3456.549,
+      "window_db_tps": 18233.77,
+      "steady_mid_db_tps": 17934.25,
+      "post_window_db_catchup_sec": 22.128,
+      "post_window_all_quiet_sec": 28.595,
+      "mq_ready_peak": 1472,
+      "pending_peak": 235464
+    },
+    {
+      "group": "screen_config/s2_drain",
+      "variant": "S2_config_all_0loc",
+      "git_sha": "565e3c0c7b087f0e36ae6740d1854ec061c37390",
+      "jar_sha256": "5c906e17bb1d9bf8f51f411f94ee4c889c2a2f0689002d9808b38eec66509397",
+      "tag": "pure_drain_r1_n300000",
+      "mode": "pure-drain",
+      "db_orders": 300000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "bc234bfc8c4e5d2fc2c1cc1ba2fb6143a6924c064b45599b2018103c54085c87",
+      "db_pairs_sorted_sha256": "bc234bfc8c4e5d2fc2c1cc1ba2fb6143a6924c064b45599b2018103c54085c87",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "06cb2703b9e498f9c60a106513d9b9daed52bf588aabfc9c796df6052e278fb9",
+      "db_users_sorted_sha256": "06cb2703b9e498f9c60a106513d9b9daed52bf588aabfc9c796df6052e278fb9",
+      "mq_queues_final_raw_sha256": "a4f3a4aca2f4b80842c9e97c1d8b210b0da0ada9c0d3c4894aac353c7a02b6db",
+      "mysql_status_delta": {
+        "Com_insert": 840,
+        "Com_select": 2746,
+        "Com_update": 954,
+        "Handler_commit": 6154,
+        "Innodb_os_log_fsyncs": 932,
+        "Innodb_row_lock_time": 668,
+        "Innodb_row_lock_waits": 37,
+        "Threads_running": 0
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 155.2,
+          "mean": 142.4
+        },
+        "mq": {
+          "peak": 139.1,
+          "mean": 134.7
+        },
+        "mysql": {
+          "peak": 104.5,
+          "mean": 98.5
+        },
+        "redis": {
+          "peak": 0.4,
+          "mean": 0.4
+        }
+      },
+      "backlog_n": 300000,
+      "total_drain_sec": 6.1261,
+      "total_drain_tps": 48970.8,
+      "steady_10_90_tps": 51824.15,
+      "t10_sec": 0.7362,
+      "c10": 35150,
+      "t90_sec": 5.4425,
+      "c90": 279050
+    },
+    {
+      "group": "screen_s3_mq/s3_http",
+      "variant": "S3_lmq_mybatis",
+      "git_sha": "2701ddc6ebcf23f9fede256d9e7d0b4a9fb80358",
+      "jar_sha256": "57910fb19948e1a8c3883b716575d76274b4d0796da81a1ec5f63f7e98c5d32d",
+      "tag": "http-burst_1_r30000",
+      "mode": "http-burst",
+      "db_orders": 450000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "88bad5b0614578c09212b608e823c30f3f26aa3ff74ecb73bafaf948e86e233f",
+      "db_pairs_sorted_sha256": "88bad5b0614578c09212b608e823c30f3f26aa3ff74ecb73bafaf948e86e233f",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "46c7a232d5147ae249c3a2c90d286ce1dbead2aaf10df0f46516c9b78891ff07",
+      "db_users_sorted_sha256": "46c7a232d5147ae249c3a2c90d286ce1dbead2aaf10df0f46516c9b78891ff07",
+      "mq_queues_final_raw_sha256": "434a53ec440e40a7339aacf055c9df073a74ca975af20c9f932413bea4e5de29",
+      "mysql_status_delta": {
+        "Com_insert": 1021,
+        "Com_select": 3273,
+        "Com_update": 936,
+        "Handler_commit": 7024,
+        "Innodb_os_log_fsyncs": 1635,
+        "Innodb_row_lock_time": 239,
+        "Innodb_row_lock_waits": 10,
+        "Threads_running": 0
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 1146.5,
+          "mean": 822.5
+        },
+        "loadgen": {
+          "peak": 232.7,
+          "mean": 191.3
+        },
+        "mq": {
+          "peak": 332.6,
+          "mean": 256.9
+        },
+        "mysql": {
+          "peak": 125.2,
+          "mean": 65.4
+        },
+        "redis": {
+          "peak": 156.8,
+          "mean": 120.1
+        }
+      },
+      "rate": 30000,
+      "duration_sec": 15,
+      "loadgen_valid": false,
+      "http_pass": false,
+      "sustained_pass": false,
+      "accepted_in_window_qps": 29960.33,
+      "disp_p99_ms": 427.0,
+      "http_p99_ms": 172.0,
+      "http_max_ms": 821.337,
+      "window_db_tps": 29805.26,
+      "steady_mid_db_tps": 31285.38,
+      "post_window_db_catchup_sec": 2.508,
+      "post_window_all_quiet_sec": 7.812,
+      "mq_ready_peak": 0,
+      "pending_peak": 8744
+    },
+    {
+      "group": "screen_s3_mq/s3_http",
+      "variant": "S3_lmq_mybatis",
+      "git_sha": "2701ddc6ebcf23f9fede256d9e7d0b4a9fb80358",
+      "jar_sha256": "57910fb19948e1a8c3883b716575d76274b4d0796da81a1ec5f63f7e98c5d32d",
+      "tag": "http-burst_2_r34000",
+      "mode": "http-burst",
+      "db_orders": 510000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "2895b141b6a3a7e068df2b8f9a8a794b55290bf26a018ba29fe0356e7bdc1be6",
+      "db_pairs_sorted_sha256": "2895b141b6a3a7e068df2b8f9a8a794b55290bf26a018ba29fe0356e7bdc1be6",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "ee9daba4642a10eb2da08e2ad7b72c29723c1f32a970e6953a92d8c007439f49",
+      "db_users_sorted_sha256": "ee9daba4642a10eb2da08e2ad7b72c29723c1f32a970e6953a92d8c007439f49",
+      "mq_queues_final_raw_sha256": "e7926b3f9592df73af8f3537ed70a14e36068cae766755f130ccfe966ff2950e",
+      "mysql_status_delta": {
+        "Com_insert": 6794,
+        "Com_select": 23669,
+        "Com_update": 7583,
+        "Handler_commit": 40177,
+        "Innodb_os_log_fsyncs": 5404,
+        "Innodb_row_lock_time": 41431,
+        "Innodb_row_lock_waits": 1496,
+        "Threads_running": -1
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 998.8,
+          "mean": 779.9
+        },
+        "loadgen": {
+          "peak": 343.3,
+          "mean": 300.9
+        },
+        "mq": {
+          "peak": 347.8,
+          "mean": 272.3
+        },
+        "mysql": {
+          "peak": 128.7,
+          "mean": 95.9
+        },
+        "redis": {
+          "peak": 175.8,
+          "mean": 135.6
+        }
+      },
+      "rate": 34000,
+      "duration_sec": 15,
+      "loadgen_valid": true,
+      "http_pass": false,
+      "sustained_pass": false,
+      "accepted_in_window_qps": 33972.73,
+      "disp_p99_ms": 1.02,
+      "http_p99_ms": 57.54,
+      "http_max_ms": 190.261,
+      "window_db_tps": 30627.19,
+      "steady_mid_db_tps": 33729.23,
+      "post_window_db_catchup_sec": 20.597,
+      "post_window_all_quiet_sec": 25.632,
+      "mq_ready_peak": 34764,
+      "pending_peak": 5792
+    },
+    {
+      "group": "screen_s3_mq/s3_sust",
+      "variant": "S3_lmq_mybatis",
+      "git_sha": "2701ddc6ebcf23f9fede256d9e7d0b4a9fb80358",
+      "jar_sha256": "57910fb19948e1a8c3883b716575d76274b4d0796da81a1ec5f63f7e98c5d32d",
+      "tag": "sustained_1_r24000",
+      "mode": "sustained",
+      "db_orders": 720000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "75264ff60900473c3b4d0dc0be5da2bbbc72b41b26fa1ce85ba9cc453b85b466",
+      "db_pairs_sorted_sha256": "75264ff60900473c3b4d0dc0be5da2bbbc72b41b26fa1ce85ba9cc453b85b466",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "c483b954c34de30cb3140039d316b3920b1558d182ae08ccf3c7d455eeaf5d1d",
+      "db_users_sorted_sha256": "c483b954c34de30cb3140039d316b3920b1558d182ae08ccf3c7d455eeaf5d1d",
+      "mq_queues_final_raw_sha256": "98eca19a57946735119df8eb1140562b8e1a0ae7b1d3afb0b1087d56a88032cd",
+      "mysql_status_delta": {
+        "Com_insert": 1470,
+        "Com_select": 4749,
+        "Com_update": 1470,
+        "Handler_commit": 10545,
+        "Innodb_os_log_fsyncs": 2132,
+        "Innodb_row_lock_time": 0,
+        "Innodb_row_lock_waits": 0,
+        "Threads_running": 1
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 1095.5,
+          "mean": 880.3
+        },
+        "loadgen": {
+          "peak": 279.8,
+          "mean": 230.4
+        },
+        "mq": {
+          "peak": 339.8,
+          "mean": 310.9
+        },
+        "mysql": {
+          "peak": 90.3,
+          "mean": 72.6
+        },
+        "redis": {
+          "peak": 154.0,
+          "mean": 144.6
+        }
+      },
+      "rate": 24000,
+      "duration_sec": 30,
+      "loadgen_valid": true,
+      "http_pass": true,
+      "sustained_pass": true,
+      "accepted_in_window_qps": 23999.7,
+      "disp_p99_ms": 0.13,
+      "http_p99_ms": 24.77,
+      "http_max_ms": 93.718,
+      "window_db_tps": 23759.63,
+      "steady_mid_db_tps": 24026.26,
+      "post_window_db_catchup_sec": 0.581,
+      "post_window_all_quiet_sec": 9.169,
+      "mq_ready_peak": 0,
+      "pending_peak": 1397
+    },
+    {
+      "group": "screen_s3_mq/s3_sust",
+      "variant": "S3_lmq_mybatis",
+      "git_sha": "2701ddc6ebcf23f9fede256d9e7d0b4a9fb80358",
+      "jar_sha256": "57910fb19948e1a8c3883b716575d76274b4d0796da81a1ec5f63f7e98c5d32d",
+      "tag": "sustained_2_r28000",
+      "mode": "sustained",
+      "db_orders": 840000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "290c5cbd35497982e74ee3070551d796a63c28c80fec8a631cc5d90944f67c8f",
+      "db_pairs_sorted_sha256": "290c5cbd35497982e74ee3070551d796a63c28c80fec8a631cc5d90944f67c8f",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "4bd388a0a2f7cdda7dc06c41bbfe94c3bf9eaa856031723089bd510b9e138885",
+      "db_users_sorted_sha256": "4bd388a0a2f7cdda7dc06c41bbfe94c3bf9eaa856031723089bd510b9e138885",
+      "mq_queues_final_raw_sha256": "788083402570b8a2a75ae9174019146454ced4ced5896aa6b4a2de9a2f042d8b",
+      "mysql_status_delta": {
+        "Com_insert": 1718,
+        "Com_select": 5419,
+        "Com_update": 1718,
+        "Handler_commit": 12233,
+        "Innodb_os_log_fsyncs": 2192,
+        "Innodb_row_lock_time": 0,
+        "Innodb_row_lock_waits": 0,
+        "Threads_running": 0
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 923.9,
+          "mean": 872.9
+        },
+        "loadgen": {
+          "peak": 319.6,
+          "mean": 245.8
+        },
+        "mq": {
+          "peak": 332.9,
+          "mean": 312.5
+        },
+        "mysql": {
+          "peak": 108.3,
+          "mean": 95.6
+        },
+        "redis": {
+          "peak": 150.7,
+          "mean": 133.0
+        }
+      },
+      "rate": 28000,
+      "duration_sec": 30,
+      "loadgen_valid": true,
+      "http_pass": true,
+      "sustained_pass": true,
+      "accepted_in_window_qps": 27990.27,
+      "disp_p99_ms": 0.14,
+      "http_p99_ms": 33.32,
+      "http_max_ms": 93.911,
+      "window_db_tps": 27835.4,
+      "steady_mid_db_tps": 28021.56,
+      "post_window_db_catchup_sec": 0.806,
+      "post_window_all_quiet_sec": 3.889,
+      "mq_ready_peak": 0,
+      "pending_peak": 1258
+    },
+    {
+      "group": "screen_s3_mq/s3_drain",
+      "variant": "S3_lmq_mybatis",
+      "git_sha": "2701ddc6ebcf23f9fede256d9e7d0b4a9fb80358",
+      "jar_sha256": "57910fb19948e1a8c3883b716575d76274b4d0796da81a1ec5f63f7e98c5d32d",
+      "tag": "pure_drain_r1_n300000",
+      "mode": "pure-drain",
+      "db_orders": 300000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "9a5c9c90b9553cd2b7d6424f8f0b67445c549860ee9a4d73f94c98a4e1659ec0",
+      "db_pairs_sorted_sha256": "9a5c9c90b9553cd2b7d6424f8f0b67445c549860ee9a4d73f94c98a4e1659ec0",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "06cb2703b9e498f9c60a106513d9b9daed52bf588aabfc9c796df6052e278fb9",
+      "db_users_sorted_sha256": "06cb2703b9e498f9c60a106513d9b9daed52bf588aabfc9c796df6052e278fb9",
+      "mq_queues_final_raw_sha256": "8538e6d9422f4a77d7096f47590b4859ea79894e60d893ecf832610f35a7d038",
+      "mysql_status_delta": {
+        "Com_insert": 606,
+        "Com_select": 1889,
+        "Com_update": 621,
+        "Handler_commit": 4305,
+        "Innodb_os_log_fsyncs": 491,
+        "Innodb_row_lock_time": 224,
+        "Innodb_row_lock_waits": 11,
+        "Threads_running": 0
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 297.9,
+          "mean": 297.9
+        },
+        "mq": {
+          "peak": 235.8,
+          "mean": 235.8
+        },
+        "mysql": {
+          "peak": 188.6,
+          "mean": 188.6
+        },
+        "redis": {
+          "peak": 0.6,
+          "mean": 0.6
+        }
+      },
+      "backlog_n": 300000,
+      "total_drain_sec": 3.5321,
+      "total_drain_tps": 84935.31,
+      "steady_10_90_tps": 99293.91,
+      "t10_sec": 0.6474,
+      "c10": 30500,
+      "t90_sec": 3.14,
+      "c90": 278000
+    },
+    {
+      "group": "screen_s3_mq/s3_drain",
+      "variant": "S3_lmq_mybatis",
+      "git_sha": "2701ddc6ebcf23f9fede256d9e7d0b4a9fb80358",
+      "jar_sha256": "57910fb19948e1a8c3883b716575d76274b4d0796da81a1ec5f63f7e98c5d32d",
+      "tag": "pure_drain_r2_n300000",
+      "mode": "pure-drain",
+      "db_orders": 300000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "6e4448946f6b6c772dd8cc4f24c269e72c2df7da71ba8c385ed28a001958b669",
+      "db_pairs_sorted_sha256": "6e4448946f6b6c772dd8cc4f24c269e72c2df7da71ba8c385ed28a001958b669",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "aec9585627bb1979e19d14d10cb085260fcc520cfbbbc032f1bc285a263c22e8",
+      "db_users_sorted_sha256": "aec9585627bb1979e19d14d10cb085260fcc520cfbbbc032f1bc285a263c22e8",
+      "mq_queues_final_raw_sha256": "e64d1b6432f01c1c0ab9c8de68688598fcef73c6bf2192bf2903ca077b5e2c51",
+      "mysql_status_delta": {
+        "Com_insert": 605,
+        "Com_select": 1864,
+        "Com_update": 605,
+        "Handler_commit": 4267,
+        "Innodb_os_log_fsyncs": 452,
+        "Innodb_row_lock_time": 0,
+        "Innodb_row_lock_waits": 0,
+        "Threads_running": 0
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 231.2,
+          "mean": 231.2
+        },
+        "mq": {
+          "peak": 303.3,
+          "mean": 303.3
+        },
+        "mysql": {
+          "peak": 176.4,
+          "mean": 176.4
+        },
+        "redis": {
+          "peak": 0.5,
+          "mean": 0.5
+        }
+      },
+      "backlog_n": 300000,
+      "total_drain_sec": 3.3835,
+      "total_drain_tps": 88665.58,
+      "steady_10_90_tps": 93963.44,
+      "t10_sec": 0.6323,
+      "c10": 49450,
+      "t90_sec": 3.1652,
+      "c90": 287450
+    },
+    {
+      "group": "screen_s3_mq/s3a_sust",
+      "variant": "S3a_4shard_no_pool",
+      "git_sha": "2701ddc6ebcf23f9fede256d9e7d0b4a9fb80358",
+      "jar_sha256": "57910fb19948e1a8c3883b716575d76274b4d0796da81a1ec5f63f7e98c5d32d",
+      "tag": "sustained_1_r28000",
+      "mode": "sustained",
+      "db_orders": 840000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "438d780589e509361d06b9e75ab17c8d20b6992b32f6cc4667932b11ed7ae53d",
+      "db_pairs_sorted_sha256": "438d780589e509361d06b9e75ab17c8d20b6992b32f6cc4667932b11ed7ae53d",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "b34d52b72a2e4b990a85822ad304f2cd1cee5d1cf8266398255003dc9003431b",
+      "db_users_sorted_sha256": "b34d52b72a2e4b990a85822ad304f2cd1cee5d1cf8266398255003dc9003431b",
+      "mq_queues_final_raw_sha256": "b6cd776d7f56d6a80ec948410445b75fccca6bc56f276709b46f4259b2debe7a",
+      "mysql_status_delta": {
+        "Com_insert": 1712,
+        "Com_select": 5457,
+        "Com_update": 1712,
+        "Handler_commit": 12228,
+        "Innodb_os_log_fsyncs": 2177,
+        "Innodb_row_lock_time": 0,
+        "Innodb_row_lock_waits": 0,
+        "Threads_running": 0
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 1201.8,
+          "mean": 920.5
+        },
+        "loadgen": {
+          "peak": 333.6,
+          "mean": 266.1
+        },
+        "mq": {
+          "peak": 370.0,
+          "mean": 327.8
+        },
+        "mysql": {
+          "peak": 115.9,
+          "mean": 90.3
+        },
+        "redis": {
+          "peak": 183.7,
+          "mean": 163.9
+        }
+      },
+      "rate": 28000,
+      "duration_sec": 30,
+      "loadgen_valid": true,
+      "http_pass": true,
+      "sustained_pass": true,
+      "accepted_in_window_qps": 27999.0,
+      "disp_p99_ms": 0.14,
+      "http_p99_ms": 25.87,
+      "http_max_ms": 84.9,
+      "window_db_tps": 27861.99,
+      "steady_mid_db_tps": 27993.2,
+      "post_window_db_catchup_sec": 0.626,
+      "post_window_all_quiet_sec": 7.778,
+      "mq_ready_peak": 0,
+      "pending_peak": 2732
+    },
+    {
+      "group": "screen_s3_mq/s3a_drain",
+      "variant": "S3a_4shard_no_pool",
+      "git_sha": "2701ddc6ebcf23f9fede256d9e7d0b4a9fb80358",
+      "jar_sha256": "57910fb19948e1a8c3883b716575d76274b4d0796da81a1ec5f63f7e98c5d32d",
+      "tag": "pure_drain_r1_n300000",
+      "mode": "pure-drain",
+      "db_orders": 300000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "d3e9277941f5590b3aafe72ad6edd813993689ca793ac2688d9aecc9fd198be1",
+      "db_pairs_sorted_sha256": "d3e9277941f5590b3aafe72ad6edd813993689ca793ac2688d9aecc9fd198be1",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "06cb2703b9e498f9c60a106513d9b9daed52bf588aabfc9c796df6052e278fb9",
+      "db_users_sorted_sha256": "06cb2703b9e498f9c60a106513d9b9daed52bf588aabfc9c796df6052e278fb9",
+      "mq_queues_final_raw_sha256": "f25025e948d6d6fb26416d2ddf0190a80609a8983fd9856346087df12cbed894",
+      "mysql_status_delta": {
+        "Com_insert": 606,
+        "Com_select": 1888,
+        "Com_update": 621,
+        "Handler_commit": 4304,
+        "Innodb_os_log_fsyncs": 474,
+        "Innodb_row_lock_time": 48,
+        "Innodb_row_lock_waits": 7,
+        "Threads_running": 0
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 275.3,
+          "mean": 275.3
+        },
+        "mq": {
+          "peak": 340.5,
+          "mean": 340.5
+        },
+        "mysql": {
+          "peak": 184.2,
+          "mean": 184.2
+        },
+        "redis": {
+          "peak": 0.6,
+          "mean": 0.6
+        }
+      },
+      "backlog_n": 300000,
+      "total_drain_sec": 3.4791,
+      "total_drain_tps": 86229.2,
+      "steady_10_90_tps": 96999.22,
+      "t10_sec": 0.6774,
+      "c10": 41000,
+      "t90_sec": 3.1001,
+      "c90": 276000
+    },
+    {
+      "group": "screen_s4_jdbc/s4_http",
+      "variant": "S4_lmq_jdbc",
+      "git_sha": "2701ddc6ebcf23f9fede256d9e7d0b4a9fb80358",
+      "jar_sha256": "57910fb19948e1a8c3883b716575d76274b4d0796da81a1ec5f63f7e98c5d32d",
+      "tag": "http-burst_1_r30000",
+      "mode": "http-burst",
+      "db_orders": 450000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "eff45174e244119432d24969f4c1135eda55667b5c1ee5f6c5086c7684357081",
+      "db_pairs_sorted_sha256": "eff45174e244119432d24969f4c1135eda55667b5c1ee5f6c5086c7684357081",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "46c7a232d5147ae249c3a2c90d286ce1dbead2aaf10df0f46516c9b78891ff07",
+      "db_users_sorted_sha256": "46c7a232d5147ae249c3a2c90d286ce1dbead2aaf10df0f46516c9b78891ff07",
+      "mq_queues_final_raw_sha256": "7234f86369d04a1d09cb3947fc796f7e744689789ed035995a78882377b45a81",
+      "mysql_status_delta": {
+        "Com_insert": 920,
+        "Com_select": 1998,
+        "Com_update": 920,
+        "Handler_commit": 6561,
+        "Innodb_os_log_fsyncs": 1160,
+        "Innodb_row_lock_time": 0,
+        "Innodb_row_lock_waits": 0,
+        "Threads_running": 0
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 1180.2,
+          "mean": 805.6
+        },
+        "loadgen": {
+          "peak": 297.3,
+          "mean": 267.0
+        },
+        "mq": {
+          "peak": 345.8,
+          "mean": 273.8
+        },
+        "mysql": {
+          "peak": 116.2,
+          "mean": 78.9
+        },
+        "redis": {
+          "peak": 174.4,
+          "mean": 132.8
+        }
+      },
+      "rate": 30000,
+      "duration_sec": 15,
+      "loadgen_valid": true,
+      "http_pass": true,
+      "sustained_pass": false,
+      "accepted_in_window_qps": 29989.2,
+      "disp_p99_ms": 0.15,
+      "http_p99_ms": 49.12,
+      "http_max_ms": 107.424,
+      "window_db_tps": 29513.08,
+      "steady_mid_db_tps": 29791.36,
+      "post_window_db_catchup_sec": 2.4,
+      "post_window_all_quiet_sec": 4.072,
+      "mq_ready_peak": 0,
+      "pending_peak": 4721
+    },
+    {
+      "group": "screen_s4_jdbc/s4_http",
+      "variant": "S4_lmq_jdbc",
+      "git_sha": "2701ddc6ebcf23f9fede256d9e7d0b4a9fb80358",
+      "jar_sha256": "57910fb19948e1a8c3883b716575d76274b4d0796da81a1ec5f63f7e98c5d32d",
+      "tag": "http-burst_2_r34000",
+      "mode": "http-burst",
+      "db_orders": 510000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "a922e3a4bae05b0244f867ac22a436752adde1141e4e14109122607ed2ff42d3",
+      "db_pairs_sorted_sha256": "a922e3a4bae05b0244f867ac22a436752adde1141e4e14109122607ed2ff42d3",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "ee9daba4642a10eb2da08e2ad7b72c29723c1f32a970e6953a92d8c007439f49",
+      "db_users_sorted_sha256": "ee9daba4642a10eb2da08e2ad7b72c29723c1f32a970e6953a92d8c007439f49",
+      "mq_queues_final_raw_sha256": "8a9050fb5339ed746acab662d44e6fd2aa69a48cd223a5dfd2fea5ee1a4cb946",
+      "mysql_status_delta": {
+        "Com_insert": 1044,
+        "Com_select": 2262,
+        "Com_update": 1044,
+        "Handler_commit": 7439,
+        "Innodb_os_log_fsyncs": 1205,
+        "Innodb_row_lock_time": 0,
+        "Innodb_row_lock_waits": 0,
+        "Threads_running": 1
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 1012.9,
+          "mean": 991.6
+        },
+        "loadgen": {
+          "peak": 345.8,
+          "mean": 298.3
+        },
+        "mq": {
+          "peak": 352.4,
+          "mean": 347.5
+        },
+        "mysql": {
+          "peak": 127.7,
+          "mean": 118.5
+        },
+        "redis": {
+          "peak": 182.8,
+          "mean": 180.3
+        }
+      },
+      "rate": 34000,
+      "duration_sec": 15,
+      "loadgen_valid": true,
+      "http_pass": true,
+      "sustained_pass": true,
+      "accepted_in_window_qps": 33995.27,
+      "disp_p99_ms": 0.17,
+      "http_p99_ms": 46.89,
+      "http_max_ms": 148.891,
+      "window_db_tps": 33573.74,
+      "steady_mid_db_tps": 33868.04,
+      "post_window_db_catchup_sec": 0.28,
+      "post_window_all_quiet_sec": 5.759,
+      "mq_ready_peak": 0,
+      "pending_peak": 4838
+    },
+    {
+      "group": "screen_s4_jdbc/s4_sust",
+      "variant": "S4_lmq_jdbc",
+      "git_sha": "2701ddc6ebcf23f9fede256d9e7d0b4a9fb80358",
+      "jar_sha256": "57910fb19948e1a8c3883b716575d76274b4d0796da81a1ec5f63f7e98c5d32d",
+      "tag": "sustained_1_r24000",
+      "mode": "sustained",
+      "db_orders": 720000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "9cddd2a39ab6b5abe271bb689d117649d85454aee02c26686f18a6398658d0a8",
+      "db_pairs_sorted_sha256": "9cddd2a39ab6b5abe271bb689d117649d85454aee02c26686f18a6398658d0a8",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "c483b954c34de30cb3140039d316b3920b1558d182ae08ccf3c7d455eeaf5d1d",
+      "db_users_sorted_sha256": "c483b954c34de30cb3140039d316b3920b1558d182ae08ccf3c7d455eeaf5d1d",
+      "mq_queues_final_raw_sha256": "7b54260d8f5ef7a3c293f080e9787aeac1ad24b78b024512d5c2a2d27171f313",
+      "mysql_status_delta": {
+        "Com_insert": 1474,
+        "Com_select": 3279,
+        "Com_update": 1474,
+        "Handler_commit": 10568,
+        "Innodb_os_log_fsyncs": 1958,
+        "Innodb_row_lock_time": 0,
+        "Innodb_row_lock_waits": 0,
+        "Threads_running": 0
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 1044.8,
+          "mean": 845.1
+        },
+        "loadgen": {
+          "peak": 272.7,
+          "mean": 210.5
+        },
+        "mq": {
+          "peak": 314.1,
+          "mean": 306.1
+        },
+        "mysql": {
+          "peak": 89.6,
+          "mean": 76.1
+        },
+        "redis": {
+          "peak": 163.6,
+          "mean": 143.0
+        }
+      },
+      "rate": 24000,
+      "duration_sec": 30,
+      "loadgen_valid": true,
+      "http_pass": true,
+      "sustained_pass": true,
+      "accepted_in_window_qps": 23999.83,
+      "disp_p99_ms": 0.14,
+      "http_p99_ms": 21.01,
+      "http_max_ms": 115.034,
+      "window_db_tps": 23858.66,
+      "steady_mid_db_tps": 23871.54,
+      "post_window_db_catchup_sec": 0.392,
+      "post_window_all_quiet_sec": 8.074,
+      "mq_ready_peak": 0,
+      "pending_peak": 1044
+    },
+    {
+      "group": "screen_s4_jdbc/s4_sust",
+      "variant": "S4_lmq_jdbc",
+      "git_sha": "2701ddc6ebcf23f9fede256d9e7d0b4a9fb80358",
+      "jar_sha256": "57910fb19948e1a8c3883b716575d76274b4d0796da81a1ec5f63f7e98c5d32d",
+      "tag": "sustained_2_r28000",
+      "mode": "sustained",
+      "db_orders": 840000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "f0f99cbf7b0cc091dc8384cad30641b6b38ba41be991490becaebd73b87403c6",
+      "db_pairs_sorted_sha256": "f0f99cbf7b0cc091dc8384cad30641b6b38ba41be991490becaebd73b87403c6",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "4bd388a0a2f7cdda7dc06c41bbfe94c3bf9eaa856031723089bd510b9e138885",
+      "db_users_sorted_sha256": "4bd388a0a2f7cdda7dc06c41bbfe94c3bf9eaa856031723089bd510b9e138885",
+      "mq_queues_final_raw_sha256": "000a66ac99a3677b5a4d29b903d4a1e6ec2e4b0d80ead7c308f09a0b4b91be9b",
+      "mysql_status_delta": {
+        "Com_insert": 1716,
+        "Com_select": 3697,
+        "Com_update": 1716,
+        "Handler_commit": 12218,
+        "Innodb_os_log_fsyncs": 2183,
+        "Innodb_row_lock_time": 0,
+        "Innodb_row_lock_waits": 0,
+        "Threads_running": 0
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 952.4,
+          "mean": 904.1
+        },
+        "loadgen": {
+          "peak": 314.1,
+          "mean": 259.6
+        },
+        "mq": {
+          "peak": 346.2,
+          "mean": 332.1
+        },
+        "mysql": {
+          "peak": 136.2,
+          "mean": 103.1
+        },
+        "redis": {
+          "peak": 170.4,
+          "mean": 161.8
+        }
+      },
+      "rate": 28000,
+      "duration_sec": 30,
+      "loadgen_valid": true,
+      "http_pass": true,
+      "sustained_pass": true,
+      "accepted_in_window_qps": 27999.07,
+      "disp_p99_ms": 0.37,
+      "http_p99_ms": 44.15,
+      "http_max_ms": 139.599,
+      "window_db_tps": 27873.92,
+      "steady_mid_db_tps": 28132.72,
+      "post_window_db_catchup_sec": 0.468,
+      "post_window_all_quiet_sec": 4.006,
+      "mq_ready_peak": 0,
+      "pending_peak": 7622
+    },
+    {
+      "group": "screen_s4_jdbc/s4_drain",
+      "variant": "S4_lmq_jdbc",
+      "git_sha": "2701ddc6ebcf23f9fede256d9e7d0b4a9fb80358",
+      "jar_sha256": "57910fb19948e1a8c3883b716575d76274b4d0796da81a1ec5f63f7e98c5d32d",
+      "tag": "pure_drain_r1_n300000",
+      "mode": "pure-drain",
+      "db_orders": 300000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "b56a84bb45c0f2e79b89c7f2dc943fd480b8533eed8e365e101f4be8f75db004",
+      "db_pairs_sorted_sha256": "b56a84bb45c0f2e79b89c7f2dc943fd480b8533eed8e365e101f4be8f75db004",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "06cb2703b9e498f9c60a106513d9b9daed52bf588aabfc9c796df6052e278fb9",
+      "db_users_sorted_sha256": "06cb2703b9e498f9c60a106513d9b9daed52bf588aabfc9c796df6052e278fb9",
+      "mq_queues_final_raw_sha256": "a16c5ab121425a5c0498828dc4cd56faa7c54f3e31b6b98ea9617eacbfe9d60e",
+      "mysql_status_delta": {
+        "Com_insert": 605,
+        "Com_select": 1263,
+        "Com_update": 620,
+        "Handler_commit": 4288,
+        "Innodb_os_log_fsyncs": 437,
+        "Innodb_row_lock_time": 129,
+        "Innodb_row_lock_waits": 7,
+        "Threads_running": 0
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 200.6,
+          "mean": 200.6
+        },
+        "mq": {
+          "peak": 347.9,
+          "mean": 347.9
+        },
+        "mysql": {
+          "peak": 183.6,
+          "mean": 183.6
+        },
+        "redis": {
+          "peak": 0.5,
+          "mean": 0.5
+        }
+      },
+      "backlog_n": 300000,
+      "total_drain_sec": 2.0248,
+      "total_drain_tps": 148162.78,
+      "steady_10_90_tps": 163066.5,
+      "t10_sec": 0.3721,
+      "c10": 30500,
+      "t90_sec": 2.0248,
+      "c90": 300000
+    },
+    {
+      "group": "screen_s4_jdbc/s4_drain",
+      "variant": "S4_lmq_jdbc",
+      "git_sha": "2701ddc6ebcf23f9fede256d9e7d0b4a9fb80358",
+      "jar_sha256": "57910fb19948e1a8c3883b716575d76274b4d0796da81a1ec5f63f7e98c5d32d",
+      "tag": "pure_drain_r2_n300000",
+      "mode": "pure-drain",
+      "db_orders": 300000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "3e425d228eadf8ecd7b7cc3c9f37ae00f205acad957fffab5535f103ea8009af",
+      "db_pairs_sorted_sha256": "3e425d228eadf8ecd7b7cc3c9f37ae00f205acad957fffab5535f103ea8009af",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "aec9585627bb1979e19d14d10cb085260fcc520cfbbbc032f1bc285a263c22e8",
+      "db_users_sorted_sha256": "aec9585627bb1979e19d14d10cb085260fcc520cfbbbc032f1bc285a263c22e8",
+      "mq_queues_final_raw_sha256": "0b73a63d343301bd7283d7c8ed7d324134ae1a80a63eff5c871b4a9d2373bbc0",
+      "mysql_status_delta": {
+        "Com_insert": 606,
+        "Com_select": 1305,
+        "Com_update": 651,
+        "Handler_commit": 4355,
+        "Innodb_os_log_fsyncs": 426,
+        "Innodb_row_lock_time": 226,
+        "Innodb_row_lock_waits": 19,
+        "Threads_running": 0
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 176.4,
+          "mean": 176.4
+        },
+        "mq": {
+          "peak": 349.3,
+          "mean": 349.3
+        },
+        "mysql": {
+          "peak": 209.6,
+          "mean": 209.6
+        },
+        "redis": {
+          "peak": 0.6,
+          "mean": 0.6
+        }
+      },
+      "backlog_n": 300000,
+      "total_drain_sec": 3.1712,
+      "total_drain_tps": 94601.41,
+      "steady_10_90_tps": 110299.16,
+      "t10_sec": 0.5429,
+      "c10": 30000,
+      "t90_sec": 2.7324,
+      "c90": 271500
+    },
+    {
+      "group": "screen_s4_jdbc/s4a_sust",
+      "variant": "S4a_1q_jdbc_only",
+      "git_sha": "2701ddc6ebcf23f9fede256d9e7d0b4a9fb80358",
+      "jar_sha256": "57910fb19948e1a8c3883b716575d76274b4d0796da81a1ec5f63f7e98c5d32d",
+      "tag": "sustained_1_r22000",
+      "mode": "sustained",
+      "db_orders": 660000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "adf278c6b57e53a38e7a9eb2098410808ae523d232337ea568d9e11452f531ba",
+      "db_pairs_sorted_sha256": "adf278c6b57e53a38e7a9eb2098410808ae523d232337ea568d9e11452f531ba",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "0bc1a018a3734b69cc73c717cac68e5fca185dafa859a1911a4a44369c832998",
+      "db_users_sorted_sha256": "0bc1a018a3734b69cc73c717cac68e5fca185dafa859a1911a4a44369c832998",
+      "mq_queues_final_raw_sha256": "a003256bc51f63d258c5b1f0f696ee772ef7f65348da12205322f171d20eac00",
+      "mysql_status_delta": {
+        "Com_insert": 1877,
+        "Com_select": 4096,
+        "Com_update": 1920,
+        "Handler_commit": 13443,
+        "Innodb_os_log_fsyncs": 2090,
+        "Innodb_row_lock_time": 49,
+        "Innodb_row_lock_waits": 6,
+        "Threads_running": 0
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 782.4,
+          "mean": 664.9
+        },
+        "loadgen": {
+          "peak": 253.0,
+          "mean": 211.0
+        },
+        "mq": {
+          "peak": 282.7,
+          "mean": 275.8
+        },
+        "mysql": {
+          "peak": 92.5,
+          "mean": 74.5
+        },
+        "redis": {
+          "peak": 138.7,
+          "mean": 133.1
+        }
+      },
+      "rate": 22000,
+      "duration_sec": 30,
+      "loadgen_valid": true,
+      "http_pass": true,
+      "sustained_pass": true,
+      "accepted_in_window_qps": 21998.93,
+      "disp_p99_ms": 0.14,
+      "http_p99_ms": 16.11,
+      "http_max_ms": 48.765,
+      "window_db_tps": 21890.68,
+      "steady_mid_db_tps": 22066.76,
+      "post_window_db_catchup_sec": 0.47,
+      "post_window_all_quiet_sec": 4.2,
+      "mq_ready_peak": 295,
+      "pending_peak": 5893
+    },
+    {
+      "group": "screen_s4_jdbc/s4a_drain",
+      "variant": "S4a_1q_jdbc_only",
+      "git_sha": "2701ddc6ebcf23f9fede256d9e7d0b4a9fb80358",
+      "jar_sha256": "57910fb19948e1a8c3883b716575d76274b4d0796da81a1ec5f63f7e98c5d32d",
+      "tag": "pure_drain_r1_n300000",
+      "mode": "pure-drain",
+      "db_orders": 300000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "5ea78c4ace7230dd935edb50ac1939193ae4e7228808d0d95250a907b57cc467",
+      "db_pairs_sorted_sha256": "5ea78c4ace7230dd935edb50ac1939193ae4e7228808d0d95250a907b57cc467",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "06cb2703b9e498f9c60a106513d9b9daed52bf588aabfc9c796df6052e278fb9",
+      "db_users_sorted_sha256": "06cb2703b9e498f9c60a106513d9b9daed52bf588aabfc9c796df6052e278fb9",
+      "mq_queues_final_raw_sha256": "03f4d61466704c2b1160358307ac9d5832cabb047bb074a3c986a1fb85c8419e",
+      "mysql_status_delta": {
+        "Com_insert": 815,
+        "Com_select": 1965,
+        "Com_update": 1037,
+        "Handler_commit": 6175,
+        "Innodb_os_log_fsyncs": 896,
+        "Innodb_row_lock_time": 1904,
+        "Innodb_row_lock_waits": 68,
+        "Threads_running": 0
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 153.2,
+          "mean": 137.8
+        },
+        "mq": {
+          "peak": 131.1,
+          "mean": 120.2
+        },
+        "mysql": {
+          "peak": 114.4,
+          "mean": 101.7
+        },
+        "redis": {
+          "peak": 0.5,
+          "mean": 0.5
+        }
+      },
+      "backlog_n": 300000,
+      "total_drain_sec": 5.601,
+      "total_drain_tps": 53561.86,
+      "steady_10_90_tps": 56615.63,
+      "t10_sec": 0.7132,
+      "c10": 35600,
+      "t90_sec": 4.932,
+      "c90": 274450
+    },
+    {
+      "group": "candidate_strict/cand_http_crit",
+      "variant": "CAND_lean_mq_mybatis",
+      "git_sha": "ccba33026d0c631cf6fa30529ca0b1f7003af9af",
+      "jar_sha256": "d0d5401af62eca5674540452497358a73b2af2776d21894ac683074582929089",
+      "tag": "http-burst_1_r30000",
+      "mode": "http-burst",
+      "db_orders": 450000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "03b83bdcd672b7df2d3e8e68dc03f3c423f4c2901949954d097ed126d2e18f00",
+      "db_pairs_sorted_sha256": "03b83bdcd672b7df2d3e8e68dc03f3c423f4c2901949954d097ed126d2e18f00",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "46c7a232d5147ae249c3a2c90d286ce1dbead2aaf10df0f46516c9b78891ff07",
+      "db_users_sorted_sha256": "46c7a232d5147ae249c3a2c90d286ce1dbead2aaf10df0f46516c9b78891ff07",
+      "mq_queues_final_raw_sha256": "a24fccd055a63bba57ec0ee57cb95cc59e001c7e70b46d3e4172eb8163694c01",
+      "mysql_status_delta": {
+        "Com_insert": 921,
+        "Com_select": 2940,
+        "Com_update": 921,
+        "Handler_commit": 6583,
+        "Innodb_os_log_fsyncs": 1416,
+        "Innodb_row_lock_time": 0,
+        "Innodb_row_lock_waits": 0,
+        "Threads_running": 0
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 1130.3,
+          "mean": 802.0
+        },
+        "loadgen": {
+          "peak": 279.8,
+          "mean": 262.5
+        },
+        "mq": {
+          "peak": 339.8,
+          "mean": 267.5
+        },
+        "mysql": {
+          "peak": 93.1,
+          "mean": 66.7
+        },
+        "redis": {
+          "peak": 169.9,
+          "mean": 106.1
+        }
+      },
+      "rate": 30000,
+      "duration_sec": 15,
+      "loadgen_valid": true,
+      "http_pass": true,
+      "sustained_pass": false,
+      "accepted_in_window_qps": 29987.47,
+      "disp_p99_ms": 1.27,
+      "http_p99_ms": 42.19,
+      "http_max_ms": 266.183,
+      "window_db_tps": 29656.67,
+      "steady_mid_db_tps": 29819.9,
+      "post_window_db_catchup_sec": 2.471,
+      "post_window_all_quiet_sec": 6.052,
+      "mq_ready_peak": 0,
+      "pending_peak": 7237
+    },
+    {
+      "group": "candidate_strict/cand_http_crit",
+      "variant": "CAND_lean_mq_mybatis",
+      "git_sha": "ccba33026d0c631cf6fa30529ca0b1f7003af9af",
+      "jar_sha256": "d0d5401af62eca5674540452497358a73b2af2776d21894ac683074582929089",
+      "tag": "http-burst_2_r30000",
+      "mode": "http-burst",
+      "db_orders": 450000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "54085eac0b02479555961fd76bb7f9ccb9c5439bba5c97c2ca811a5c4d66b130",
+      "db_pairs_sorted_sha256": "54085eac0b02479555961fd76bb7f9ccb9c5439bba5c97c2ca811a5c4d66b130",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "a09345d3f60cdeaee2f70219384125463f9c8efdf34292be2ac7568f01ceb191",
+      "db_users_sorted_sha256": "a09345d3f60cdeaee2f70219384125463f9c8efdf34292be2ac7568f01ceb191",
+      "mq_queues_final_raw_sha256": "f150dbc32e50585d0d4ad3946061f08d0299d1a880a2da17cb4612c2ecce5d8a",
+      "mysql_status_delta": {
+        "Com_insert": 922,
+        "Com_select": 2931,
+        "Com_update": 922,
+        "Handler_commit": 6582,
+        "Innodb_os_log_fsyncs": 1094,
+        "Innodb_row_lock_time": 0,
+        "Innodb_row_lock_waits": 0,
+        "Threads_running": 0
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 864.7,
+          "mean": 543.9
+        },
+        "loadgen": {
+          "peak": 245.9,
+          "mean": 233.7
+        },
+        "mq": {
+          "peak": 304.6,
+          "mean": 241.1
+        },
+        "mysql": {
+          "peak": 107.0,
+          "mean": 77.7
+        },
+        "redis": {
+          "peak": 153.9,
+          "mean": 120.3
+        }
+      },
+      "rate": 30000,
+      "duration_sec": 15,
+      "loadgen_valid": true,
+      "http_pass": true,
+      "sustained_pass": false,
+      "accepted_in_window_qps": 29931.4,
+      "disp_p99_ms": 0.15,
+      "http_p99_ms": 29.72,
+      "http_max_ms": 61.176,
+      "window_db_tps": 29384.87,
+      "steady_mid_db_tps": 29671.42,
+      "post_window_db_catchup_sec": 2.436,
+      "post_window_all_quiet_sec": 5.547,
+      "mq_ready_peak": 0,
+      "pending_peak": 2675
+    },
+    {
+      "group": "candidate_strict/cand_http_crit",
+      "variant": "CAND_lean_mq_mybatis",
+      "git_sha": "ccba33026d0c631cf6fa30529ca0b1f7003af9af",
+      "jar_sha256": "d0d5401af62eca5674540452497358a73b2af2776d21894ac683074582929089",
+      "tag": "http-burst_3_r30000",
+      "mode": "http-burst",
+      "db_orders": 450000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "93c3d23ef68f9c6d9b48ff1ea1f102906f333f5bff3fc83d3edc3c9d3b2ad026",
+      "db_pairs_sorted_sha256": "93c3d23ef68f9c6d9b48ff1ea1f102906f333f5bff3fc83d3edc3c9d3b2ad026",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "4b1d812a0c72bfe862fa5cff2ea74b8a1794a722b70690fc3bdc33e6f1991fbe",
+      "db_users_sorted_sha256": "4b1d812a0c72bfe862fa5cff2ea74b8a1794a722b70690fc3bdc33e6f1991fbe",
+      "mq_queues_final_raw_sha256": "7775ef708f90902a5d645839557a001284772f11dfcc38f68250d2bcb4950753",
+      "mysql_status_delta": {
+        "Com_insert": 922,
+        "Com_select": 2945,
+        "Com_update": 922,
+        "Handler_commit": 6598,
+        "Innodb_os_log_fsyncs": 1383,
+        "Innodb_row_lock_time": 0,
+        "Innodb_row_lock_waits": 0,
+        "Threads_running": 0
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 924.5,
+          "mean": 692.6
+        },
+        "loadgen": {
+          "peak": 249.7,
+          "mean": 235.2
+        },
+        "mq": {
+          "peak": 303.9,
+          "mean": 241.1
+        },
+        "mysql": {
+          "peak": 111.9,
+          "mean": 80.8
+        },
+        "redis": {
+          "peak": 151.2,
+          "mean": 118.9
+        }
+      },
+      "rate": 30000,
+      "duration_sec": 15,
+      "loadgen_valid": true,
+      "http_pass": true,
+      "sustained_pass": false,
+      "accepted_in_window_qps": 29981.13,
+      "disp_p99_ms": 0.16,
+      "http_p99_ms": 28.1,
+      "http_max_ms": 50.105,
+      "window_db_tps": 29998.69,
+      "steady_mid_db_tps": 29888.15,
+      "post_window_db_catchup_sec": 2.44,
+      "post_window_all_quiet_sec": 5.641,
+      "mq_ready_peak": 0,
+      "pending_peak": 3179
+    },
+    {
+      "group": "candidate_strict/cand_http_crit",
+      "variant": "CAND_lean_mq_mybatis",
+      "git_sha": "ccba33026d0c631cf6fa30529ca0b1f7003af9af",
+      "jar_sha256": "d0d5401af62eca5674540452497358a73b2af2776d21894ac683074582929089",
+      "tag": "http-burst_4_r32000",
+      "mode": "http-burst",
+      "db_orders": 480000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "cf0bb35c8ef17f5f7f7c020cb43b5a685382d5e6e116e7b73ce0e7681be3b280",
+      "db_pairs_sorted_sha256": "cf0bb35c8ef17f5f7f7c020cb43b5a685382d5e6e116e7b73ce0e7681be3b280",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "6498c7f07d578044a3cf991bae663b9d5431bf7d3aef7cbbb25a0399408110bd",
+      "db_users_sorted_sha256": "6498c7f07d578044a3cf991bae663b9d5431bf7d3aef7cbbb25a0399408110bd",
+      "mq_queues_final_raw_sha256": "a11a49ee838d7b5d97bca3cb62b89bd21d14b10830173eb8a63bf6383d872abf",
+      "mysql_status_delta": {
+        "Com_insert": 981,
+        "Com_select": 3100,
+        "Com_update": 981,
+        "Handler_commit": 6991,
+        "Innodb_os_log_fsyncs": 1377,
+        "Innodb_row_lock_time": 0,
+        "Innodb_row_lock_waits": 0,
+        "Threads_running": 1
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 1024.7,
+          "mean": 770.9
+        },
+        "loadgen": {
+          "peak": 312.3,
+          "mean": 290.1
+        },
+        "mq": {
+          "peak": 358.0,
+          "mean": 274.4
+        },
+        "mysql": {
+          "peak": 138.7,
+          "mean": 110.1
+        },
+        "redis": {
+          "peak": 182.3,
+          "mean": 137.2
+        }
+      },
+      "rate": 32000,
+      "duration_sec": 15,
+      "loadgen_valid": true,
+      "http_pass": true,
+      "sustained_pass": false,
+      "accepted_in_window_qps": 31973.6,
+      "disp_p99_ms": 0.14,
+      "http_p99_ms": 32.68,
+      "http_max_ms": 83.022,
+      "window_db_tps": 31646.71,
+      "steady_mid_db_tps": 32008.53,
+      "post_window_db_catchup_sec": 2.309,
+      "post_window_all_quiet_sec": 4.867,
+      "mq_ready_peak": 0,
+      "pending_peak": 4597
+    },
+    {
+      "group": "candidate_strict/cand_http_crit",
+      "variant": "CAND_lean_mq_mybatis",
+      "git_sha": "ccba33026d0c631cf6fa30529ca0b1f7003af9af",
+      "jar_sha256": "d0d5401af62eca5674540452497358a73b2af2776d21894ac683074582929089",
+      "tag": "http-burst_5_r34000",
+      "mode": "http-burst",
+      "db_orders": 510000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "ee5e06f31b6939012064505f15a9aae2303b365f9d5d8a8d304ad2bac831a451",
+      "db_pairs_sorted_sha256": "ee5e06f31b6939012064505f15a9aae2303b365f9d5d8a8d304ad2bac831a451",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "5f351192ffb73d9dde880c31b794f7f603ff34fcc3903da02e3a5895d8f12665",
+      "db_users_sorted_sha256": "5f351192ffb73d9dde880c31b794f7f603ff34fcc3903da02e3a5895d8f12665",
+      "mq_queues_final_raw_sha256": "ec2be597dc16bdadeaee949d403d2797295f92a986f1289e79043ce3af05e76e",
+      "mysql_status_delta": {
+        "Com_insert": 1042,
+        "Com_select": 3279,
+        "Com_update": 1042,
+        "Handler_commit": 7416,
+        "Innodb_os_log_fsyncs": 1284,
+        "Innodb_row_lock_time": 0,
+        "Innodb_row_lock_waits": 0,
+        "Threads_running": 1
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 941.6,
+          "mean": 740.2
+        },
+        "loadgen": {
+          "peak": 344.7,
+          "mean": 282.4
+        },
+        "mq": {
+          "peak": 334.0,
+          "mean": 261.4
+        },
+        "mysql": {
+          "peak": 159.2,
+          "mean": 118.0
+        },
+        "redis": {
+          "peak": 163.8,
+          "mean": 129.0
+        }
+      },
+      "rate": 34000,
+      "duration_sec": 15,
+      "loadgen_valid": false,
+      "http_pass": false,
+      "sustained_pass": false,
+      "accepted_in_window_qps": 33989.67,
+      "disp_p99_ms": 50.49,
+      "http_p99_ms": 72.81,
+      "http_max_ms": 133.297,
+      "window_db_tps": 33432.08,
+      "steady_mid_db_tps": 34294.99,
+      "post_window_db_catchup_sec": 2.517,
+      "post_window_all_quiet_sec": 5.462,
+      "mq_ready_peak": 0,
+      "pending_peak": 3584
+    },
+    {
+      "group": "candidate_confirm/cand_http_32k_2x",
+      "variant": "CAND_lean_mq_mybatis",
+      "git_sha": "ccba33026d0c631cf6fa30529ca0b1f7003af9af",
+      "jar_sha256": "d0d5401af62eca5674540452497358a73b2af2776d21894ac683074582929089",
+      "tag": "http-burst_1_r32000",
+      "mode": "http-burst",
+      "db_orders": 480000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "1c4ccfb7738197cbdcf68bc83872aec3f7c4bc2aa5ab23db653d75e8ddfaa49a",
+      "db_pairs_sorted_sha256": "1c4ccfb7738197cbdcf68bc83872aec3f7c4bc2aa5ab23db653d75e8ddfaa49a",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "d300dccf0300c4ae1ecd10b409e29d81a89d5c75b4dd638fa647bf9b55051b92",
+      "db_users_sorted_sha256": "d300dccf0300c4ae1ecd10b409e29d81a89d5c75b4dd638fa647bf9b55051b92",
+      "mq_queues_final_raw_sha256": "eadc24031b5739baf8c278b7da24e3ec0569b7725569daa56db1ed9cf56604ce",
+      "mysql_status_delta": {
+        "Com_insert": 978,
+        "Com_select": 3091,
+        "Com_update": 978,
+        "Handler_commit": 6966,
+        "Innodb_os_log_fsyncs": 1526,
+        "Innodb_row_lock_time": 0,
+        "Innodb_row_lock_waits": 0,
+        "Threads_running": 0
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 1194.0,
+          "mean": 1028.6
+        },
+        "loadgen": {
+          "peak": 307.9,
+          "mean": 275.8
+        },
+        "mq": {
+          "peak": 363.7,
+          "mean": 343.5
+        },
+        "mysql": {
+          "peak": 115.2,
+          "mean": 96.1
+        },
+        "redis": {
+          "peak": 178.2,
+          "mean": 174.2
+        }
+      },
+      "rate": 32000,
+      "duration_sec": 15,
+      "loadgen_valid": true,
+      "http_pass": false,
+      "sustained_pass": false,
+      "accepted_in_window_qps": 31961.73,
+      "disp_p99_ms": 0.79,
+      "http_p99_ms": 59.29,
+      "http_max_ms": 249.506,
+      "window_db_tps": 31856.9,
+      "steady_mid_db_tps": 31905.61,
+      "post_window_db_catchup_sec": 0.438,
+      "post_window_all_quiet_sec": 2.941,
+      "mq_ready_peak": 0,
+      "pending_peak": 3096
+    },
+    {
+      "group": "candidate_confirm/cand_http_32k_2x",
+      "variant": "CAND_lean_mq_mybatis",
+      "git_sha": "ccba33026d0c631cf6fa30529ca0b1f7003af9af",
+      "jar_sha256": "d0d5401af62eca5674540452497358a73b2af2776d21894ac683074582929089",
+      "tag": "http-burst_2_r32000",
+      "mode": "http-burst",
+      "db_orders": 480000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "aa5afe56aa1e685ed9b63c54bea35491fa75569edee921a6eb6f8b25f5e3b7aa",
+      "db_pairs_sorted_sha256": "aa5afe56aa1e685ed9b63c54bea35491fa75569edee921a6eb6f8b25f5e3b7aa",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "da5de1225154c0c2cb2f87d24edc5173f207c9b8c1640ec62630236ed381fc89",
+      "db_users_sorted_sha256": "da5de1225154c0c2cb2f87d24edc5173f207c9b8c1640ec62630236ed381fc89",
+      "mq_queues_final_raw_sha256": "135bad13d54ff58cc51386f041c98bac0d29b8261c36e276b310cc1473693a6a",
+      "mysql_status_delta": {
+        "Com_insert": 978,
+        "Com_select": 3098,
+        "Com_update": 978,
+        "Handler_commit": 6973,
+        "Innodb_os_log_fsyncs": 1204,
+        "Innodb_row_lock_time": 0,
+        "Innodb_row_lock_waits": 0,
+        "Threads_running": 0
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 981.6,
+          "mean": 752.1
+        },
+        "loadgen": {
+          "peak": 326.6,
+          "mean": 287.1
+        },
+        "mq": {
+          "peak": 346.9,
+          "mean": 265.9
+        },
+        "mysql": {
+          "peak": 121.8,
+          "mean": 91.1
+        },
+        "redis": {
+          "peak": 184.1,
+          "mean": 135.1
+        }
+      },
+      "rate": 32000,
+      "duration_sec": 15,
+      "loadgen_valid": true,
+      "http_pass": true,
+      "sustained_pass": false,
+      "accepted_in_window_qps": 31976.33,
+      "disp_p99_ms": 0.14,
+      "http_p99_ms": 36.48,
+      "http_max_ms": 78.899,
+      "window_db_tps": 31885.43,
+      "steady_mid_db_tps": 31700.75,
+      "post_window_db_catchup_sec": 2.487,
+      "post_window_all_quiet_sec": 5.627,
+      "mq_ready_peak": 0,
+      "pending_peak": 5420
+    },
+    {
+      "group": "candidate_strict/cand_sust_crit",
+      "variant": "CAND_lean_mq_mybatis",
+      "git_sha": "ccba33026d0c631cf6fa30529ca0b1f7003af9af",
+      "jar_sha256": "d0d5401af62eca5674540452497358a73b2af2776d21894ac683074582929089",
+      "tag": "sustained_1_r28000",
+      "mode": "sustained",
+      "db_orders": 840000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "645ab9add0817016201322701d34a533e2f93ca7db14f78ad4feb1d29b0e3239",
+      "db_pairs_sorted_sha256": "645ab9add0817016201322701d34a533e2f93ca7db14f78ad4feb1d29b0e3239",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "b34d52b72a2e4b990a85822ad304f2cd1cee5d1cf8266398255003dc9003431b",
+      "db_users_sorted_sha256": "b34d52b72a2e4b990a85822ad304f2cd1cee5d1cf8266398255003dc9003431b",
+      "mq_queues_final_raw_sha256": "640daab47007430199db61519ac7fbe5e47125aa24361a19057cff6fdf646527",
+      "mysql_status_delta": {
+        "Com_insert": 1706,
+        "Com_select": 5432,
+        "Com_update": 1706,
+        "Handler_commit": 12181,
+        "Innodb_os_log_fsyncs": 2592,
+        "Innodb_row_lock_time": 0,
+        "Innodb_row_lock_waits": 0,
+        "Threads_running": 0
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 1079.6,
+          "mean": 950.5
+        },
+        "loadgen": {
+          "peak": 324.6,
+          "mean": 258.1
+        },
+        "mq": {
+          "peak": 365.8,
+          "mean": 332.0
+        },
+        "mysql": {
+          "peak": 109.3,
+          "mean": 91.3
+        },
+        "redis": {
+          "peak": 175.6,
+          "mean": 161.2
+        }
+      },
+      "rate": 28000,
+      "duration_sec": 30,
+      "loadgen_valid": true,
+      "http_pass": true,
+      "sustained_pass": true,
+      "accepted_in_window_qps": 27993.7,
+      "disp_p99_ms": 0.23,
+      "http_p99_ms": 49.7,
+      "http_max_ms": 157.612,
+      "window_db_tps": 27818.33,
+      "steady_mid_db_tps": 27985.25,
+      "post_window_db_catchup_sec": 0.81,
+      "post_window_all_quiet_sec": 7.716,
+      "mq_ready_peak": 0,
+      "pending_peak": 4881
+    },
+    {
+      "group": "candidate_strict/cand_sust_crit",
+      "variant": "CAND_lean_mq_mybatis",
+      "git_sha": "ccba33026d0c631cf6fa30529ca0b1f7003af9af",
+      "jar_sha256": "d0d5401af62eca5674540452497358a73b2af2776d21894ac683074582929089",
+      "tag": "sustained_2_r28000",
+      "mode": "sustained",
+      "db_orders": 840000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "f4ec404b4da5346b05d459e7d583b036241a1b35cf429d14103b3bc98dd37f85",
+      "db_pairs_sorted_sha256": "f4ec404b4da5346b05d459e7d583b036241a1b35cf429d14103b3bc98dd37f85",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "4bd388a0a2f7cdda7dc06c41bbfe94c3bf9eaa856031723089bd510b9e138885",
+      "db_users_sorted_sha256": "4bd388a0a2f7cdda7dc06c41bbfe94c3bf9eaa856031723089bd510b9e138885",
+      "mq_queues_final_raw_sha256": "6a6cf7835f13417d3dfc8927c3c42152483013fc456c24eb38ace5ad45eff105",
+      "mysql_status_delta": {
+        "Com_insert": 1718,
+        "Com_select": 5422,
+        "Com_update": 1718,
+        "Handler_commit": 12236,
+        "Innodb_os_log_fsyncs": 2533,
+        "Innodb_row_lock_time": 0,
+        "Innodb_row_lock_waits": 0,
+        "Threads_running": 0
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 976.0,
+          "mean": 927.6
+        },
+        "loadgen": {
+          "peak": 320.9,
+          "mean": 275.4
+        },
+        "mq": {
+          "peak": 346.4,
+          "mean": 331.9
+        },
+        "mysql": {
+          "peak": 127.3,
+          "mean": 114.3
+        },
+        "redis": {
+          "peak": 164.8,
+          "mean": 161.3
+        }
+      },
+      "rate": 28000,
+      "duration_sec": 30,
+      "loadgen_valid": true,
+      "http_pass": false,
+      "sustained_pass": false,
+      "accepted_in_window_qps": 27996.83,
+      "disp_p99_ms": 0.25,
+      "http_p99_ms": 50.63,
+      "http_max_ms": 151.113,
+      "window_db_tps": 27798.78,
+      "steady_mid_db_tps": 27954.82,
+      "post_window_db_catchup_sec": 0.887,
+      "post_window_all_quiet_sec": 3.532,
+      "mq_ready_peak": 0,
+      "pending_peak": 1855
+    },
+    {
+      "group": "candidate_strict/cand_sust_crit",
+      "variant": "CAND_lean_mq_mybatis",
+      "git_sha": "ccba33026d0c631cf6fa30529ca0b1f7003af9af",
+      "jar_sha256": "d0d5401af62eca5674540452497358a73b2af2776d21894ac683074582929089",
+      "tag": "sustained_3_r28000",
+      "mode": "sustained",
+      "db_orders": 840000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "ff82e750b72a003c7e10778fc334aa2db75cf3b837012cd4e01713980332cdcb",
+      "db_pairs_sorted_sha256": "ff82e750b72a003c7e10778fc334aa2db75cf3b837012cd4e01713980332cdcb",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "49d32ee5cc070217d149c65564fd6ef05708a140708d16a4a210db79adb24d69",
+      "db_users_sorted_sha256": "49d32ee5cc070217d149c65564fd6ef05708a140708d16a4a210db79adb24d69",
+      "mq_queues_final_raw_sha256": "cebbf41986a6b158161ced632c871b7f2f472aa42b024ed1e96369e45e4d2920",
+      "mysql_status_delta": {
+        "Com_insert": 1721,
+        "Com_select": 5445,
+        "Com_update": 1721,
+        "Handler_commit": 12268,
+        "Innodb_os_log_fsyncs": 2136,
+        "Innodb_row_lock_time": 0,
+        "Innodb_row_lock_waits": 0,
+        "Threads_running": 1
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 956.0,
+          "mean": 919.5
+        },
+        "loadgen": {
+          "peak": 330.6,
+          "mean": 260.8
+        },
+        "mq": {
+          "peak": 347.6,
+          "mean": 329.4
+        },
+        "mysql": {
+          "peak": 165.2,
+          "mean": 142.3
+        },
+        "redis": {
+          "peak": 164.2,
+          "mean": 158.6
+        }
+      },
+      "rate": 28000,
+      "duration_sec": 30,
+      "loadgen_valid": true,
+      "http_pass": true,
+      "sustained_pass": true,
+      "accepted_in_window_qps": 27995.57,
+      "disp_p99_ms": 0.13,
+      "http_p99_ms": 28.23,
+      "http_max_ms": 132.251,
+      "window_db_tps": 27738.1,
+      "steady_mid_db_tps": 28012.76,
+      "post_window_db_catchup_sec": 0.842,
+      "post_window_all_quiet_sec": 8.043,
+      "mq_ready_peak": 0,
+      "pending_peak": 3993
+    },
+    {
+      "group": "candidate_strict/cand_sust_crit",
+      "variant": "CAND_lean_mq_mybatis",
+      "git_sha": "ccba33026d0c631cf6fa30529ca0b1f7003af9af",
+      "jar_sha256": "d0d5401af62eca5674540452497358a73b2af2776d21894ac683074582929089",
+      "tag": "sustained_4_r30000",
+      "mode": "sustained",
+      "db_orders": 900000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "eb933177579e5421f83f5b8d7ac51a5b463241df23a4424d7b0538b14887da97",
+      "db_pairs_sorted_sha256": "eb933177579e5421f83f5b8d7ac51a5b463241df23a4424d7b0538b14887da97",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "8e4db40cf9357a29c8045d1846c8a125ac6a547e76bc1600beadcd692e18f0b1",
+      "db_users_sorted_sha256": "8e4db40cf9357a29c8045d1846c8a125ac6a547e76bc1600beadcd692e18f0b1",
+      "mq_queues_final_raw_sha256": "8e4bc5fe631587b2a8d30cc7f41c5dcb870f0670c58e26ca67a324fef2305bb7",
+      "mysql_status_delta": {
+        "Com_insert": 1835,
+        "Com_select": 5766,
+        "Com_update": 1835,
+        "Handler_commit": 13056,
+        "Innodb_os_log_fsyncs": 2261,
+        "Innodb_row_lock_time": 0,
+        "Innodb_row_lock_waits": 0,
+        "Threads_running": 0
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 1004.1,
+          "mean": 947.4
+        },
+        "loadgen": {
+          "peak": 338.0,
+          "mean": 268.9
+        },
+        "mq": {
+          "peak": 358.4,
+          "mean": 339.8
+        },
+        "mysql": {
+          "peak": 185.8,
+          "mean": 157.1
+        },
+        "redis": {
+          "peak": 173.7,
+          "mean": 166.9
+        }
+      },
+      "rate": 30000,
+      "duration_sec": 30,
+      "loadgen_valid": true,
+      "http_pass": false,
+      "sustained_pass": false,
+      "accepted_in_window_qps": 29992.87,
+      "disp_p99_ms": 1.72,
+      "http_p99_ms": 66.4,
+      "http_max_ms": 179.931,
+      "window_db_tps": 29830.61,
+      "steady_mid_db_tps": 30020.75,
+      "post_window_db_catchup_sec": 0.717,
+      "post_window_all_quiet_sec": 7.013,
+      "mq_ready_peak": 0,
+      "pending_peak": 8962
+    },
+    {
+      "group": "candidate_confirm/cand_sust_26k_3x",
+      "variant": "CAND_lean_mq_mybatis",
+      "git_sha": "ccba33026d0c631cf6fa30529ca0b1f7003af9af",
+      "jar_sha256": "d0d5401af62eca5674540452497358a73b2af2776d21894ac683074582929089",
+      "tag": "sustained_1_r26000",
+      "mode": "sustained",
+      "db_orders": 780000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "e65f5a9cb00cffa3df524bdef0594a84cf0c9668a16f7de3312659962d03145b",
+      "db_pairs_sorted_sha256": "e65f5a9cb00cffa3df524bdef0594a84cf0c9668a16f7de3312659962d03145b",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "3440431fb4953ffa3e9c1cab6dad10f87492d7e1f68e987903960928b3b86e5a",
+      "db_users_sorted_sha256": "3440431fb4953ffa3e9c1cab6dad10f87492d7e1f68e987903960928b3b86e5a",
+      "mq_queues_final_raw_sha256": "39917c8aea24f2b1ade043ce581576bbb3d1977a9447c4fced45c047bef0db01",
+      "mysql_status_delta": {
+        "Com_insert": 1585,
+        "Com_select": 5072,
+        "Com_update": 1585,
+        "Handler_commit": 11335,
+        "Innodb_os_log_fsyncs": 1960,
+        "Innodb_row_lock_time": 0,
+        "Innodb_row_lock_waits": 0,
+        "Threads_running": 0
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 1016.8,
+          "mean": 852.5
+        },
+        "loadgen": {
+          "peak": 272.7,
+          "mean": 224.6
+        },
+        "mq": {
+          "peak": 316.2,
+          "mean": 301.6
+        },
+        "mysql": {
+          "peak": 92.5,
+          "mean": 78.5
+        },
+        "redis": {
+          "peak": 160.0,
+          "mean": 142.9
+        }
+      },
+      "rate": 26000,
+      "duration_sec": 30,
+      "loadgen_valid": true,
+      "http_pass": true,
+      "sustained_pass": true,
+      "accepted_in_window_qps": 25999.43,
+      "disp_p99_ms": 0.14,
+      "http_p99_ms": 30.89,
+      "http_max_ms": 85.76,
+      "window_db_tps": 25879.33,
+      "steady_mid_db_tps": 25978.35,
+      "post_window_db_catchup_sec": 0.456,
+      "post_window_all_quiet_sec": 7.501,
+      "mq_ready_peak": 0,
+      "pending_peak": 10436
+    },
+    {
+      "group": "candidate_confirm/cand_sust_26k_3x",
+      "variant": "CAND_lean_mq_mybatis",
+      "git_sha": "ccba33026d0c631cf6fa30529ca0b1f7003af9af",
+      "jar_sha256": "d0d5401af62eca5674540452497358a73b2af2776d21894ac683074582929089",
+      "tag": "sustained_2_r26000",
+      "mode": "sustained",
+      "db_orders": 780000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "fb286bcd8b77a56fc5fa75a640c41be46c3e49bc19ad0a4bd567a8ef93b76a3e",
+      "db_pairs_sorted_sha256": "fb286bcd8b77a56fc5fa75a640c41be46c3e49bc19ad0a4bd567a8ef93b76a3e",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "f8d16cbb6aa7bcb99474c682025c534a92a00d94468a9b2799483d389078cced",
+      "db_users_sorted_sha256": "f8d16cbb6aa7bcb99474c682025c534a92a00d94468a9b2799483d389078cced",
+      "mq_queues_final_raw_sha256": "d24d319a39904b9bf5cfeb38a78e078c99675830450cf73f0f6592de14f2249b",
+      "mysql_status_delta": {
+        "Com_insert": 1592,
+        "Com_select": 5056,
+        "Com_update": 1592,
+        "Handler_commit": 11362,
+        "Innodb_os_log_fsyncs": 1879,
+        "Innodb_row_lock_time": 0,
+        "Innodb_row_lock_waits": 0,
+        "Threads_running": 0
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 966.5,
+          "mean": 885.0
+        },
+        "loadgen": {
+          "peak": 298.4,
+          "mean": 251.9
+        },
+        "mq": {
+          "peak": 340.6,
+          "mean": 321.6
+        },
+        "mysql": {
+          "peak": 130.1,
+          "mean": 106.8
+        },
+        "redis": {
+          "peak": 159.8,
+          "mean": 150.8
+        }
+      },
+      "rate": 26000,
+      "duration_sec": 30,
+      "loadgen_valid": true,
+      "http_pass": true,
+      "sustained_pass": true,
+      "accepted_in_window_qps": 25999.33,
+      "disp_p99_ms": 0.13,
+      "http_p99_ms": 25.64,
+      "http_max_ms": 70.038,
+      "window_db_tps": 25955.1,
+      "steady_mid_db_tps": 25985.82,
+      "post_window_db_catchup_sec": 0.585,
+      "post_window_all_quiet_sec": 4.474,
+      "mq_ready_peak": 0,
+      "pending_peak": 1450
+    },
+    {
+      "group": "candidate_confirm/cand_sust_26k_3x",
+      "variant": "CAND_lean_mq_mybatis",
+      "git_sha": "ccba33026d0c631cf6fa30529ca0b1f7003af9af",
+      "jar_sha256": "d0d5401af62eca5674540452497358a73b2af2776d21894ac683074582929089",
+      "tag": "sustained_3_r26000",
+      "mode": "sustained",
+      "db_orders": 780000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "c25a9d86cfd9b371af9e77a01c712af63b65125db4eb525f42ae0e4bf4da57fd",
+      "db_pairs_sorted_sha256": "c25a9d86cfd9b371af9e77a01c712af63b65125db4eb525f42ae0e4bf4da57fd",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "ac5e4c329d407dd0f4429b4470440260942098683781937fe8ac14ca1ba886a8",
+      "db_users_sorted_sha256": "ac5e4c329d407dd0f4429b4470440260942098683781937fe8ac14ca1ba886a8",
+      "mq_queues_final_raw_sha256": "6160b5c281babcb962180adb7a42884802e965c6ba99546a30ddae3f7fc9321b",
+      "mysql_status_delta": {
+        "Com_insert": 1590,
+        "Com_select": 5014,
+        "Com_update": 1590,
+        "Handler_commit": 11323,
+        "Innodb_os_log_fsyncs": 1912,
+        "Innodb_row_lock_time": 0,
+        "Innodb_row_lock_waits": 0,
+        "Threads_running": 0
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 908.2,
+          "mean": 865.2
+        },
+        "loadgen": {
+          "peak": 298.6,
+          "mean": 243.2
+        },
+        "mq": {
+          "peak": 338.0,
+          "mean": 321.6
+        },
+        "mysql": {
+          "peak": 152.3,
+          "mean": 124.4
+        },
+        "redis": {
+          "peak": 161.6,
+          "mean": 153.8
+        }
+      },
+      "rate": 26000,
+      "duration_sec": 30,
+      "loadgen_valid": true,
+      "http_pass": true,
+      "sustained_pass": true,
+      "accepted_in_window_qps": 25999.43,
+      "disp_p99_ms": 0.26,
+      "http_p99_ms": 39.4,
+      "http_max_ms": 138.058,
+      "window_db_tps": 25752.98,
+      "steady_mid_db_tps": 26032.86,
+      "post_window_db_catchup_sec": 0.841,
+      "post_window_all_quiet_sec": 2.794,
+      "mq_ready_peak": 0,
+      "pending_peak": 3712
+    },
+    {
+      "group": "candidate_strict/cand_drain_300k_3x",
+      "variant": "CAND_lean_mq_mybatis",
+      "git_sha": "ccba33026d0c631cf6fa30529ca0b1f7003af9af",
+      "jar_sha256": "d0d5401af62eca5674540452497358a73b2af2776d21894ac683074582929089",
+      "tag": "pure_drain_r1_n300000",
+      "mode": "pure-drain",
+      "db_orders": 300000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "19b0321c9cd865b244b62e95a4d49ec8a676e945228f4d310aa18b7f446671fc",
+      "db_pairs_sorted_sha256": "19b0321c9cd865b244b62e95a4d49ec8a676e945228f4d310aa18b7f446671fc",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "06cb2703b9e498f9c60a106513d9b9daed52bf588aabfc9c796df6052e278fb9",
+      "db_users_sorted_sha256": "06cb2703b9e498f9c60a106513d9b9daed52bf588aabfc9c796df6052e278fb9",
+      "mq_queues_final_raw_sha256": "777826a490e41a2ba348fbe91267d2263b4077e53c731316ebdc04764cc3b256",
+      "mysql_status_delta": {
+        "Com_insert": 607,
+        "Com_select": 1919,
+        "Com_update": 652,
+        "Handler_commit": 4364,
+        "Innodb_os_log_fsyncs": 472,
+        "Innodb_row_lock_time": 325,
+        "Innodb_row_lock_waits": 19,
+        "Threads_running": 0
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 277.0,
+          "mean": 277.0
+        },
+        "mq": {
+          "peak": 344.6,
+          "mean": 344.6
+        },
+        "mysql": {
+          "peak": 193.1,
+          "mean": 193.1
+        },
+        "redis": {
+          "peak": 0.5,
+          "mean": 0.5
+        }
+      },
+      "backlog_n": 300000,
+      "total_drain_sec": 3.2284,
+      "total_drain_tps": 92925.29,
+      "steady_10_90_tps": 100513.17,
+      "t10_sec": 0.4938,
+      "c10": 39500,
+      "t90_sec": 2.8517,
+      "c90": 276500
+    },
+    {
+      "group": "candidate_strict/cand_drain_300k_3x",
+      "variant": "CAND_lean_mq_mybatis",
+      "git_sha": "ccba33026d0c631cf6fa30529ca0b1f7003af9af",
+      "jar_sha256": "d0d5401af62eca5674540452497358a73b2af2776d21894ac683074582929089",
+      "tag": "pure_drain_r2_n300000",
+      "mode": "pure-drain",
+      "db_orders": 300000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "21badbbd4af207f5597186e148d9c2510621952e3df3e6c3671e836ec25fffb8",
+      "db_pairs_sorted_sha256": "21badbbd4af207f5597186e148d9c2510621952e3df3e6c3671e836ec25fffb8",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "aec9585627bb1979e19d14d10cb085260fcc520cfbbbc032f1bc285a263c22e8",
+      "db_users_sorted_sha256": "aec9585627bb1979e19d14d10cb085260fcc520cfbbbc032f1bc285a263c22e8",
+      "mq_queues_final_raw_sha256": "460c2cd6f7c4a703043d315f723ebbdda15602492381284436b860301f7f231c",
+      "mysql_status_delta": {
+        "Com_insert": 605,
+        "Com_select": 1878,
+        "Com_update": 620,
+        "Handler_commit": 4294,
+        "Innodb_os_log_fsyncs": 464,
+        "Innodb_row_lock_time": 144,
+        "Innodb_row_lock_waits": 8,
+        "Threads_running": -1
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 234.4,
+          "mean": 234.4
+        },
+        "mq": {
+          "peak": 343.8,
+          "mean": 343.8
+        },
+        "mysql": {
+          "peak": 207.8,
+          "mean": 207.8
+        },
+        "redis": {
+          "peak": 0.6,
+          "mean": 0.6
+        }
+      },
+      "backlog_n": 300000,
+      "total_drain_sec": 3.4583,
+      "total_drain_tps": 86747.82,
+      "steady_10_90_tps": 93925.99,
+      "t10_sec": 0.5938,
+      "c10": 39500,
+      "t90_sec": 3.2395,
+      "c90": 288000
+    },
+    {
+      "group": "candidate_strict/cand_drain_300k_3x",
+      "variant": "CAND_lean_mq_mybatis",
+      "git_sha": "ccba33026d0c631cf6fa30529ca0b1f7003af9af",
+      "jar_sha256": "d0d5401af62eca5674540452497358a73b2af2776d21894ac683074582929089",
+      "tag": "pure_drain_r3_n300000",
+      "mode": "pure-drain",
+      "db_orders": 300000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "f9af00636d088d74026b611bf4a95d26e576275028464cebb2639ecc503b2795",
+      "db_pairs_sorted_sha256": "f9af00636d088d74026b611bf4a95d26e576275028464cebb2639ecc503b2795",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "063e04f0b657254ec3e54aa5545042e077be47a39dae03ebac5efb310cffa333",
+      "db_users_sorted_sha256": "063e04f0b657254ec3e54aa5545042e077be47a39dae03ebac5efb310cffa333",
+      "mq_queues_final_raw_sha256": "49ac15da84371b6908a4a00f9dc207d352d33c658662ce132275825425f35399",
+      "mysql_status_delta": {
+        "Com_insert": 615,
+        "Com_select": 1931,
+        "Com_update": 645,
+        "Handler_commit": 4399,
+        "Innodb_os_log_fsyncs": 481,
+        "Innodb_row_lock_time": 163,
+        "Innodb_row_lock_waits": 15,
+        "Threads_running": 0
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 285.2,
+          "mean": 285.2
+        },
+        "mq": {
+          "peak": 341.4,
+          "mean": 341.4
+        },
+        "mysql": {
+          "peak": 209.7,
+          "mean": 209.7
+        },
+        "redis": {
+          "peak": 0.6,
+          "mean": 0.6
+        }
+      },
+      "backlog_n": 300000,
+      "total_drain_sec": 3.581,
+      "total_drain_tps": 83775.48,
+      "steady_10_90_tps": 89557.61,
+      "t10_sec": 0.4488,
+      "c10": 30500,
+      "t90_sec": 3.3648,
+      "c90": 291650
+    },
+    {
+      "group": "candidate_strict/cand_drain_500k_3x",
+      "variant": "CAND_lean_mq_mybatis",
+      "git_sha": "ccba33026d0c631cf6fa30529ca0b1f7003af9af",
+      "jar_sha256": "d0d5401af62eca5674540452497358a73b2af2776d21894ac683074582929089",
+      "tag": "pure_drain_r1_n500000",
+      "mode": "pure-drain",
+      "db_orders": 500000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "255edc01a0e0362ec0f220c3593f2701f7ba21683c8056f1eb4a6949e7aad5db",
+      "db_pairs_sorted_sha256": "255edc01a0e0362ec0f220c3593f2701f7ba21683c8056f1eb4a6949e7aad5db",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "69ff0f3176c9aa0af8ab277dbdff7448af2d3d574767bad452fa167373123253",
+      "db_users_sorted_sha256": "69ff0f3176c9aa0af8ab277dbdff7448af2d3d574767bad452fa167373123253",
+      "mq_queues_final_raw_sha256": "ba190947561c0f1e7b1b05e2cfe41b7a29fdb5c192537597cbacc43980058e67",
+      "mysql_status_delta": {
+        "Com_insert": 1010,
+        "Com_select": 3144,
+        "Com_update": 1040,
+        "Handler_commit": 7179,
+        "Innodb_os_log_fsyncs": 781,
+        "Innodb_row_lock_time": 233,
+        "Innodb_row_lock_waits": 18,
+        "Threads_running": 0
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 236.6,
+          "mean": 175.1
+        },
+        "mq": {
+          "peak": 316.6,
+          "mean": 221.6
+        },
+        "mysql": {
+          "peak": 165.7,
+          "mean": 140.8
+        },
+        "redis": {
+          "peak": 0.7,
+          "mean": 0.6
+        }
+      },
+      "backlog_n": 500000,
+      "total_drain_sec": 5.4382,
+      "total_drain_tps": 91942.19,
+      "steady_10_90_tps": 98672.23,
+      "t10_sec": 0.7188,
+      "c10": 57500,
+      "t90_sec": 4.8385,
+      "c90": 464000
+    },
+    {
+      "group": "candidate_strict/cand_drain_500k_3x",
+      "variant": "CAND_lean_mq_mybatis",
+      "git_sha": "ccba33026d0c631cf6fa30529ca0b1f7003af9af",
+      "jar_sha256": "d0d5401af62eca5674540452497358a73b2af2776d21894ac683074582929089",
+      "tag": "pure_drain_r2_n500000",
+      "mode": "pure-drain",
+      "db_orders": 500000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "fa9c317a7fecb40becd977ffb33ee59d55193a6cd7b071edda6aa71be4692155",
+      "db_pairs_sorted_sha256": "fa9c317a7fecb40becd977ffb33ee59d55193a6cd7b071edda6aa71be4692155",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "e584d0de26b215d276ca403edd8a79e08d6968d439f3dc2e702258fe474c1de2",
+      "db_users_sorted_sha256": "e584d0de26b215d276ca403edd8a79e08d6968d439f3dc2e702258fe474c1de2",
+      "mq_queues_final_raw_sha256": "e4c7462761730612f2647f3ad4acf2c2596dcd79e3611b55d378eaab0d84bed7",
+      "mysql_status_delta": {
+        "Com_insert": 1012,
+        "Com_select": 3222,
+        "Com_update": 1117,
+        "Handler_commit": 7329,
+        "Innodb_os_log_fsyncs": 790,
+        "Innodb_row_lock_time": 716,
+        "Innodb_row_lock_waits": 40,
+        "Threads_running": 0
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 235.7,
+          "mean": 226.6
+        },
+        "mq": {
+          "peak": 300.2,
+          "mean": 257.3
+        },
+        "mysql": {
+          "peak": 207.0,
+          "mean": 198.0
+        },
+        "redis": {
+          "peak": 0.5,
+          "mean": 0.5
+        }
+      },
+      "backlog_n": 500000,
+      "total_drain_sec": 5.8023,
+      "total_drain_tps": 86172.72,
+      "steady_10_90_tps": 92590.35,
+      "t10_sec": 0.8729,
+      "c10": 69000,
+      "t90_sec": 5.004,
+      "c90": 451500
+    },
+    {
+      "group": "candidate_strict/cand_drain_500k_3x",
+      "variant": "CAND_lean_mq_mybatis",
+      "git_sha": "ccba33026d0c631cf6fa30529ca0b1f7003af9af",
+      "jar_sha256": "d0d5401af62eca5674540452497358a73b2af2776d21894ac683074582929089",
+      "tag": "pure_drain_r3_n500000",
+      "mode": "pure-drain",
+      "db_orders": 500000,
+      "db_non_zero_status_orders": 0,
+      "verified": true,
+      "pairs_sha256_equal": true,
+      "http_pairs_sorted_sha256": "37d3eeacaa077c7fa56a3d91fbfecbe06261bd7162a37959e3b53f6d0f2eb41b",
+      "db_pairs_sorted_sha256": "37d3eeacaa077c7fa56a3d91fbfecbe06261bd7162a37959e3b53f6d0f2eb41b",
+      "users_sha256_equal": true,
+      "redis_users_sorted_sha256": "b659946f3f5fd2db859e452651bc037dda5cc82728c316572a4e1d3bde50de6b",
+      "db_users_sorted_sha256": "b659946f3f5fd2db859e452651bc037dda5cc82728c316572a4e1d3bde50de6b",
+      "mq_queues_final_raw_sha256": "31282c970f3f5effeacdf245f03e962cfcee64e30505f303032cdc70d9c8e52e",
+      "mysql_status_delta": {
+        "Com_insert": 1003,
+        "Com_select": 3091,
+        "Com_update": 1018,
+        "Handler_commit": 7094,
+        "Innodb_os_log_fsyncs": 761,
+        "Innodb_row_lock_time": 33,
+        "Innodb_row_lock_waits": 5,
+        "Threads_running": 0
+      },
+      "cpu_summary": {
+        "app": {
+          "peak": 233.1,
+          "mean": 188.8
+        },
+        "mq": {
+          "peak": 319.5,
+          "mean": 247.0
+        },
+        "mysql": {
+          "peak": 224.7,
+          "mean": 204.5
+        },
+        "redis": {
+          "peak": 0.6,
+          "mean": 0.6
+        }
+      },
+      "backlog_n": 500000,
+      "total_drain_sec": 5.5539,
+      "total_drain_tps": 90026.83,
+      "steady_10_90_tps": 93226.12,
+      "t10_sec": 0.743,
+      "c10": 63500,
+      "t90_sec": 4.9961,
+      "c90": 460000
+    }
+  ]
+}
