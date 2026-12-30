@@ -1,0 +1,137 @@
+[INFO] Scanning for projects...
+[INFO] 
+[INFO] ---------------------< com.engine:voucher-engine >----------------------
+[INFO] Building voucher-engine 1.0.0
+[INFO]   from pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ voucher-engine ---
+[INFO] Copying 2 resources from src/main/resources to target/classes
+[INFO] Copying 9 resources from src/main/resources to target/classes
+[INFO] 
+[INFO] --- compiler:3.11.0:compile (default-compile) @ voucher-engine ---
+[INFO] Nothing to compile - all classes are up to date
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ voucher-engine ---
+[INFO] skip non existing resourceDirectory /src/src/test/resources
+[INFO] 
+[INFO] --- compiler:3.11.0:testCompile (default-testCompile) @ voucher-engine ---
+[INFO] Changes detected - recompiling the module! :source
+[INFO] Compiling 18 source files with javac [debug release 17] to target/test-classes
+[INFO] 
+[INFO] --- surefire:3.1.2:test (default-test) @ voucher-engine ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+[INFO] Running com.engine.voucher.LeanShardingAndBoundaryTest
+22:04:10.264 [main] INFO org.springframework.test.context.support.AnnotationConfigContextLoaderUtils -- Could not detect default configuration classes for test class [com.engine.voucher.LeanShardingAndBoundaryTest]: LeanShardingAndBoundaryTest does not declare any static, non-private, non-final, nested classes annotated with @Configuration.
+22:04:10.634 [main] INFO org.springframework.boot.test.context.SpringBootTestContextBootstrapper -- Found @SpringBootConfiguration com.engine.voucher.VoucherEngineApplication for test class com.engine.voucher.LeanShardingAndBoundaryTest
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::                (v3.2.5)
+
+2026-12-30 22:04:11.877 [main] [INFO ] [NO_TRACE] c.e.v.LeanShardingAndBoundaryTest - Starting LeanShardingAndBoundaryTest using Java 17.0.15 with PID 114 (started by root in /src)
+2026-12-30 22:04:11.878 [main] [INFO ] [NO_TRACE] c.e.v.LeanShardingAndBoundaryTest - No active profile set, falling back to 1 default profile: "default"
+2026-12-30 22:04:14.694 [main] [INFO ] [NO_TRACE] o.s.d.r.c.RepositoryConfigurationDelegate - Multiple Spring Data modules found, entering strict repository configuration mode
+2026-12-30 22:04:14.700 [main] [INFO ] [NO_TRACE] o.s.d.r.c.RepositoryConfigurationDelegate - Bootstrapping Spring Data Redis repositories in DEFAULT mode.
+2026-12-30 22:04:14.823 [main] [INFO ] [NO_TRACE] o.s.d.r.c.RepositoryConfigurationDelegate - Finished Spring Data repository scanning in 102 ms. Found 0 Redis repository interfaces.
+ _ _   |_  _ _|_. ___ _ |    _ 
+| | |\/|_)(_| | |_\  |_)||_|_\ 
+     /               |         
+                        3.5.7 
+2026-12-30 22:04:17.544 [main] [INFO ] [NO_TRACE] org.redisson.Version - Redisson 3.27.2
+2026-12-30 22:04:18.144 [redisson-netty-1-5] [INFO ] [NO_TRACE] o.r.connection.ConnectionsHolder - 1 connections initialized for 127.0.0.1/127.0.0.1:6379
+2026-12-30 22:04:18.202 [redisson-netty-1-19] [INFO ] [NO_TRACE] o.r.connection.ConnectionsHolder - 24 connections initialized for 127.0.0.1/127.0.0.1:6379
+2026-12-30 22:04:18.958 [main] [INFO ] [NO_TRACE] c.e.voucher.config.RabbitMqConfig - Configured independent ConsumerConnectionPool: connections=8, concurrency=8
+2026-12-30 22:04:19.056 [main] [INFO ] [NO_TRACE] c.e.voucher.config.RabbitMqConfig - Declared 4 durable order-create queue shards: [order.create.queue, order.create.queue.1, order.create.queue.2, order.create.queue.3]
+2026-12-30 22:04:19.078 [main] [INFO ] [NO_TRACE] c.e.voucher.config.RabbitMqConfig - Configured StripedPublisherConnectionFactory for RabbitTemplate: connections=8, channelsPerConnection=8, callbackThreads=8
+2026-12-30 22:04:20.179 [main] [INFO ] [NO_TRACE] o.s.b.a.e.web.EndpointLinksResolver - Exposing 1 endpoint(s) beneath base path '/actuator'
+2026-12-30 22:04:20.273 [main] [INFO ] [NO_TRACE] o.s.a.r.c.CachingConnectionFactory - Attempting to connect to: 127.0.0.1:5672
+2026-12-30 22:04:20.568 [main] [INFO ] [NO_TRACE] o.s.a.r.c.CachingConnectionFactory - Created new connection: SpringAMQP#347c5721:0/SimpleConnection@17e66aed [delegate=amqp://guest@127.0.0.1:5672/, localPort=34190]
+2026-12-30 22:04:20.583 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-1] [INFO ] [NO_TRACE] o.s.a.r.c.CachingConnectionFactory - Attempting to connect to: [127.0.0.1:5672]
+2026-12-30 22:04:20.585 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-1] [INFO ] [NO_TRACE] o.s.a.r.c.CachingConnectionFactory - Created new connection: rabbitConnectionFactory#7de5871d:0/SimpleConnection@13754193 [delegate=amqp://guest@127.0.0.1:5672/, localPort=34202]
+2026-12-30 22:04:20.743 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-3] [INFO ] [NO_TRACE] o.s.a.r.c.CachingConnectionFactory - Attempting to connect to: 127.0.0.1:5672
+2026-12-30 22:04:20.746 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-3] [INFO ] [NO_TRACE] o.s.a.r.c.CachingConnectionFactory - Created new connection: SpringAMQP#347c5721:1/SimpleConnection@4662cb86 [delegate=amqp://guest@127.0.0.1:5672/, localPort=34218]
+2026-12-30 22:04:20.746 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-8] [INFO ] [NO_TRACE] o.s.a.r.c.CachingConnectionFactory - Attempting to connect to: 127.0.0.1:5672
+2026-12-30 22:04:20.749 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-8] [INFO ] [NO_TRACE] o.s.a.r.c.CachingConnectionFactory - Created new connection: SpringAMQP#347c5721:2/SimpleConnection@10131b48 [delegate=amqp://guest@127.0.0.1:5672/, localPort=34230]
+2026-12-30 22:04:20.749 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-5] [INFO ] [NO_TRACE] o.s.a.r.c.CachingConnectionFactory - Attempting to connect to: 127.0.0.1:5672
+2026-12-30 22:04:20.752 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-5] [INFO ] [NO_TRACE] o.s.a.r.c.CachingConnectionFactory - Created new connection: SpringAMQP#347c5721:3/SimpleConnection@68730630 [delegate=amqp://guest@127.0.0.1:5672/, localPort=34232]
+2026-12-30 22:04:20.752 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-1] [INFO ] [NO_TRACE] o.s.a.r.c.CachingConnectionFactory - Attempting to connect to: 127.0.0.1:5672
+2026-12-30 22:04:20.755 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-1] [INFO ] [NO_TRACE] o.s.a.r.c.CachingConnectionFactory - Created new connection: SpringAMQP#347c5721:4/SimpleConnection@6896d071 [delegate=amqp://guest@127.0.0.1:5672/, localPort=34248]
+2026-12-30 22:04:20.755 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-4] [INFO ] [NO_TRACE] o.s.a.r.c.CachingConnectionFactory - Attempting to connect to: 127.0.0.1:5672
+2026-12-30 22:04:20.758 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-4] [INFO ] [NO_TRACE] o.s.a.r.c.CachingConnectionFactory - Created new connection: SpringAMQP#347c5721:5/SimpleConnection@10ddc815 [delegate=amqp://guest@127.0.0.1:5672/, localPort=34262]
+2026-12-30 22:04:20.758 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-6] [INFO ] [NO_TRACE] o.s.a.r.c.CachingConnectionFactory - Attempting to connect to: 127.0.0.1:5672
+2026-12-30 22:04:20.761 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-6] [INFO ] [NO_TRACE] o.s.a.r.c.CachingConnectionFactory - Created new connection: SpringAMQP#347c5721:6/SimpleConnection@5bc5c4fd [delegate=amqp://guest@127.0.0.1:5672/, localPort=34268]
+2026-12-30 22:04:20.761 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-7] [INFO ] [NO_TRACE] o.s.a.r.c.CachingConnectionFactory - Attempting to connect to: 127.0.0.1:5672
+2026-12-30 22:04:20.763 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-7] [INFO ] [NO_TRACE] o.s.a.r.c.CachingConnectionFactory - Created new connection: SpringAMQP#347c5721:7/SimpleConnection@480bea34 [delegate=amqp://guest@127.0.0.1:5672/, localPort=34276]
+2026-12-30 22:04:20.788 [main] [INFO ] [NO_TRACE] c.e.v.LeanShardingAndBoundaryTest - Started LeanShardingAndBoundaryTest in 9.88 seconds (process running for 11.43)
+2026-12-30 22:04:20.841 [scheduling-3] [INFO ] [NO_TRACE] com.zaxxer.hikari.HikariDataSource - HikariPool-1 - Starting...
+2026-12-30 22:04:21.247 [scheduling-3] [INFO ] [NO_TRACE] com.zaxxer.hikari.pool.HikariPool - HikariPool-1 - Added connection com.mysql.cj.jdbc.ConnectionImpl@70f702b3
+2026-12-30 22:04:21.254 [scheduling-3] [INFO ] [NO_TRACE] com.zaxxer.hikari.HikariDataSource - HikariPool-1 - Start completed.
+2026-12-30 22:04:22.408 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-5] [WARN ] [NO_TRACE] c.e.voucher.mq.OrderCreateConsumer - 用户重复下单，已回滚DB并原子补偿Redis库存，orderId=2138275002028527616, userId=91304001, voucherId=9130003
+2026-12-30 22:04:22.733 [main] [INFO ] [NO_TRACE] o.s.a.r.l.SimpleMessageListenerContainer - Waiting for workers to finish.
+2026-12-30 22:04:22.742 [main] [INFO ] [NO_TRACE] o.s.a.r.l.SimpleMessageListenerContainer - Successfully waited for workers to finish.
+2026-12-30 22:04:22.742 [main] [INFO ] [NO_TRACE] o.s.a.r.l.SimpleMessageListenerContainer - Waiting for workers to finish.
+2026-12-30 22:04:22.772 [main] [INFO ] [NO_TRACE] o.s.a.r.l.SimpleMessageListenerContainer - Successfully waited for workers to finish.
+2026-12-30 22:04:22.773 [main] [INFO ] [NO_TRACE] o.s.a.r.l.SimpleMessageListenerContainer - Waiting for workers to finish.
+2026-12-30 22:04:22.773 [main] [INFO ] [NO_TRACE] o.s.a.r.l.SimpleMessageListenerContainer - Successfully waited for workers to finish.
+2026-12-30 22:04:23.114 [main] [INFO ] [NO_TRACE] o.s.a.r.l.SimpleMessageListenerContainer - Waiting for workers to finish.
+2026-12-30 22:04:23.115 [main] [INFO ] [NO_TRACE] o.s.a.r.l.SimpleMessageListenerContainer - Successfully waited for workers to finish.
+2026-12-30 22:04:23.115 [main] [INFO ] [NO_TRACE] o.s.a.r.l.SimpleMessageListenerContainer - Waiting for workers to finish.
+2026-12-30 22:04:23.849 [main] [INFO ] [NO_TRACE] o.s.a.r.l.SimpleMessageListenerContainer - Successfully waited for workers to finish.
+2026-12-30 22:04:23.850 [main] [INFO ] [NO_TRACE] o.s.a.r.l.SimpleMessageListenerContainer - Waiting for workers to finish.
+2026-12-30 22:04:23.851 [main] [INFO ] [NO_TRACE] o.s.a.r.l.SimpleMessageListenerContainer - Successfully waited for workers to finish.
+2026-12-30 22:04:23.906 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-17] [WARN ] [NO_TRACE] c.e.voucher.mq.OrderCreateConsumer - 批内检测到重复消息 orderId=2138275008252874752，直接幂等跳过
+2026-12-30 22:04:23.907 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-17] [WARN ] [NO_TRACE] c.e.voucher.mq.OrderCreateConsumer - 批内检测到重复消息 orderId=2138275008248680449，直接幂等跳过
+2026-12-30 22:04:23.907 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-17] [WARN ] [NO_TRACE] c.e.voucher.mq.OrderCreateConsumer - 批内检测到重复消息 orderId=2138275008248680450，直接幂等跳过
+2026-12-30 22:04:23.907 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-17] [WARN ] [NO_TRACE] c.e.voucher.mq.OrderCreateConsumer - 批内检测到重复消息 orderId=2138275008252874755，直接幂等跳过
+2026-12-30 22:04:23.979 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-17] [WARN ] [NO_TRACE] c.e.voucher.mq.OrderCreateConsumer - 检测到重复消费消息，直接幂等跳过，orderId=2138275008252874752
+2026-12-30 22:04:23.979 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-17] [WARN ] [NO_TRACE] c.e.voucher.mq.OrderCreateConsumer - 检测到重复消费消息，直接幂等跳过，orderId=2138275008248680449
+2026-12-30 22:04:23.979 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-17] [WARN ] [NO_TRACE] c.e.voucher.mq.OrderCreateConsumer - 检测到重复消费消息，直接幂等跳过，orderId=2138275008248680450
+2026-12-30 22:04:23.979 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-17] [WARN ] [NO_TRACE] c.e.voucher.mq.OrderCreateConsumer - 检测到重复消费消息，直接幂等跳过，orderId=2138275008252874755
+2026-12-30 22:04:24.294 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-19] [WARN ] [NO_TRACE] c.e.voucher.mq.OrderCreateConsumer - 用户重复下单，已回滚DB并原子补偿Redis库存，orderId=2138275009972539392, userId=91306000, voucherId=9130005
+2026-12-30 22:04:24.349 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-20] [WARN ] [NO_TRACE] c.e.voucher.mq.OrderCreateConsumer - 用户重复下单，已回滚DB并原子补偿Redis库存，orderId=2138275010203226112, userId=91306001, voucherId=9130005
+2026-12-30 22:04:24.401 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-21] [WARN ] [NO_TRACE] c.e.voucher.mq.OrderCreateConsumer - 用户重复下单，已回滚DB并原子补偿Redis库存，orderId=2138275010425524224, userId=91306002, voucherId=9130005
+2026-12-30 22:04:24.456 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-22] [WARN ] [NO_TRACE] c.e.voucher.mq.OrderCreateConsumer - 用户重复下单，已回滚DB并原子补偿Redis库存，orderId=2138275010652016640, userId=91306003, voucherId=9130005
+2026-12-30 22:04:24.513 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-23] [WARN ] [NO_TRACE] c.e.voucher.mq.OrderCreateConsumer - 用户重复下单，已回滚DB并原子补偿Redis库存，orderId=2138275010878509056, userId=91306004, voucherId=9130005
+2026-12-30 22:04:24.570 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-24] [WARN ] [NO_TRACE] c.e.voucher.mq.OrderCreateConsumer - 用户重复下单，已回滚DB并原子补偿Redis库存，orderId=2138275011109195776, userId=91306005, voucherId=9130005
+2026-12-30 22:04:24.601 [main] [INFO ] [NO_TRACE] o.s.a.r.l.SimpleMessageListenerContainer - Waiting for workers to finish.
+2026-12-30 22:04:24.607 [main] [INFO ] [NO_TRACE] o.s.a.r.l.SimpleMessageListenerContainer - Successfully waited for workers to finish.
+2026-12-30 22:04:24.607 [main] [INFO ] [NO_TRACE] o.s.a.r.l.SimpleMessageListenerContainer - Waiting for workers to finish.
+2026-12-30 22:04:24.893 [main] [INFO ] [NO_TRACE] o.s.a.r.l.SimpleMessageListenerContainer - Successfully waited for workers to finish.
+2026-12-30 22:04:24.893 [main] [INFO ] [NO_TRACE] o.s.a.r.l.SimpleMessageListenerContainer - Waiting for workers to finish.
+2026-12-30 22:04:24.895 [main] [INFO ] [NO_TRACE] o.s.a.r.l.SimpleMessageListenerContainer - Successfully waited for workers to finish.
+2026-12-30 22:04:24.958 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-25] [WARN ] [NO_TRACE] c.e.voucher.mq.OrderCreateConsumer - 批量落库回退至逐单处理，voucherId=9130005, size=11, reason=null
+2026-12-30 22:04:25.290 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-25] [WARN ] [NO_TRACE] c.e.voucher.mq.OrderCreateConsumer - 用户重复下单，该订单已补偿过Redis库存，幂等跳过，orderId=2138275009972539392
+2026-12-30 22:04:25.290 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-25] [WARN ] [NO_TRACE] c.e.voucher.mq.OrderCreateConsumer - 用户重复下单，该订单已补偿过Redis库存，幂等跳过，orderId=2138275010203226112
+2026-12-30 22:04:25.291 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-25] [WARN ] [NO_TRACE] c.e.voucher.mq.OrderCreateConsumer - 用户重复下单，该订单已补偿过Redis库存，幂等跳过，orderId=2138275010425524224
+2026-12-30 22:04:25.291 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-25] [WARN ] [NO_TRACE] c.e.voucher.mq.OrderCreateConsumer - 用户重复下单，该订单已补偿过Redis库存，幂等跳过，orderId=2138275010652016640
+2026-12-30 22:04:25.291 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-25] [WARN ] [NO_TRACE] c.e.voucher.mq.OrderCreateConsumer - 用户重复下单，该订单已补偿过Redis库存，幂等跳过，orderId=2138275011109195776
+2026-12-30 22:04:25.292 [org.springframework.amqp.rabbit.RabbitListenerEndpointContainer#0-25] [WARN ] [NO_TRACE] c.e.voucher.mq.OrderCreateConsumer - 用户重复下单，该订单已补偿过Redis库存，幂等跳过，orderId=2138275010878509056
+2026-12-30 22:04:25.544 [main] [INFO ] [NO_TRACE] o.s.a.r.l.SimpleMessageListenerContainer - Waiting for workers to finish.
+2026-12-30 22:04:25.549 [main] [INFO ] [NO_TRACE] o.s.a.r.l.SimpleMessageListenerContainer - Successfully waited for workers to finish.
+2026-12-30 22:04:25.550 [main] [INFO ] [NO_TRACE] o.s.a.r.l.SimpleMessageListenerContainer - Waiting for workers to finish.
+2026-12-30 22:04:25.925 [main] [INFO ] [NO_TRACE] o.s.a.r.l.SimpleMessageListenerContainer - Successfully waited for workers to finish.
+2026-12-30 22:04:25.926 [main] [INFO ] [NO_TRACE] o.s.a.r.l.SimpleMessageListenerContainer - Waiting for workers to finish.
+2026-12-30 22:04:25.927 [main] [INFO ] [NO_TRACE] o.s.a.r.l.SimpleMessageListenerContainer - Successfully waited for workers to finish.
+2026-12-30 22:04:25.955 [main] [WARN ] [NO_TRACE] c.e.v.t.SeckillPendingRecoveryTask - [PENDING_RECOVERY_DEFER_COMPENSATION] MQ 下单/重试队列仍有在途消息或无法确认 unacked=0，延后补偿等待消费收敛，voucherId=9130001, orderId=800000123000000002, orderReady=1, orderUnacked=0, inFlightBatches=0, mgmtVerified=true, err=null
+2026-12-30 22:04:26.029 [main] [INFO ] [NO_TRACE] c.e.v.t.SeckillPendingRecoveryTask - [PENDING_RECOVERY_CLEARED] 查库确认已落库，批量清理 pending 凭据，voucherId=9130001, count=1
+[INFO] Tests run: 6, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 16.13 s -- in com.engine.voucher.LeanShardingAndBoundaryTest
+[INFO] 
+[INFO] Results:
+[INFO] 
+[INFO] Tests run: 6, Failures: 0, Errors: 0, Skipped: 0
+[INFO] 
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD SUCCESS
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  8.615 s
+[INFO] Finished at: 2026-12-30T22:04:11+08:00
+[INFO] ------------------------------------------------------------------------

@@ -1,0 +1,25 @@
+=== WSL2 clocksource ===
+tsc
+=== WSL2 date ===
+2026-12-30 22:17:20.190 +0800
+=== dmesg Time jumped backwards (last 20) ===
+[631844.506475] systemd-journald[53]: Time jumped backwards, rotating.
+[631998.867196] systemd-journald[53]: Time jumped backwards, rotating.
+[632091.048291] systemd-journald[53]: Time jumped backwards, rotating.
+[632153.002279] systemd-journald[53]: Time jumped backwards, rotating.
+[632214.232602] systemd-journald[53]: Time jumped backwards, rotating.
+[632276.185822] systemd-journald[53]: Time jumped backwards, rotating.
+[632336.914899] systemd-journald[53]: Time jumped backwards, rotating.
+[632398.821327] systemd-journald[53]: Time jumped backwards, rotating.
+[632460.002588] systemd-journald[53]: Time jumped backwards, rotating.
+[632521.070925] systemd-journald[53]: Time jumped backwards, rotating.
+[632581.729932] systemd-journald[53]: Time jumped backwards, rotating.
+[632612.743210] systemd-journald[53]: Time jumped backwards, rotating.
+[632643.583929] systemd-journald[53]: Time jumped backwards, rotating.
+[632704.718100] systemd-journald[53]: Time jumped backwards, rotating.
+[632765.741349] systemd-journald[53]: Time jumped backwards, rotating.
+[632857.191139] systemd-journald[53]: Time jumped backwards, rotating.
+[633010.869039] systemd-journald[53]: Time jumped backwards, rotating.
+[633225.366420] systemd-journald[53]: Time jumped backwards, rotating.
+[633286.724719] systemd-journald[53]: Time jumped backwards, rotating.
+[633317.133507] systemd-journald[53]: Time jumped backwards, rotating.
