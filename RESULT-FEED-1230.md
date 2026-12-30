@@ -159,6 +159,21 @@ bash ve1230-runs/_harness/run_frozen_stage3.sh
    - Windows `Available = 6,937 MB`，`Committed = 48.23 GB`；
    - `DoudouFeishuBridge-Listener-1226`：`State = Running`，单实例 `python.exe`（`Established` TCP `443`）健康在线，未发送任何测试群消息。
 2. **尚未完成的门禁与明确未验证项**：
-   - **待 Dot 独立验收**：上述 30 轮成绩、427 文件 `SHA256SUMS`、原始 pair/users/buckets/MQ JSON 重算、`565e3c0` 业务零漂移与 `main` 零改动目前均为 Leader 自核，**等待 Dot 独立验收签收**。
-   - **暂缓清理工作树**：隔离工作树 `D:/wyl/voucher-engine-wt-frozen-1230` 及 `/tmp/ve1230-{runs,harness,tools}` 暂予完整保留以便 Dot 独立复核；**待 Dot 确认独立验收关闭后立即执行安全清理**（绝不删除历史归档或本次本地归档）。
-   - **不提前启动后续精简优化**：严格遵守 Owner 指示，仅交付冻结基线对照结果。
+   - （已关闭，见第七节 Dot 20:22 独立验收签收与 B0 安全清理回执。）
+
+---
+
+## 七、B0 独立验收签收、复现工具 SHA 固化与安全清理回执（PR #6 收尾，待 Dot 关闭 PR #6）
+
+1. **Dot 独立验收签收核实**：
+   - 已收到 Dot 对 PR #6 `5ed3cdd60355b5609bc7c7a62ecb5985b9bbdd97` 的独立验收结论：`427/427` 逐文件 SHA、tar 包与 rollup SHA 吻合，30 轮原始 `ids` 与 DB 行逐单双向集合重算、用户集合、16 桶库存、6 队列原始 JSON 严格零全通（`13,827,184` 单），冻结 `565e3c0` clean / JAR hash 一致、`main ff5aedd` clean；接受 B0 已测稳定档 `24k` HTTP、`17,918.72` 持续落库、`27,726.91` 总排空（`31,426.32` 中段），并明确区分高档 `lg_valid=False` 与纯服务端首失败、标注 `300k` vs `500k` 积压及中段采样差异、定位假设（Keep-Alive / `256M` BP 等）留待第二阶段控制变量实证。
+2. **可复现 Java 压测工具源码固定 SHA（源自 `main = ff5aedd2d31f81d969f21cdd1ad0b8ea1dbdb3ce` `experiments/capacity-1229/tools/`）**：
+   - `OpenLoopLoadGen.java`：`33,565` bytes，SHA-256 `d58dffdd7a899d8c08860fe7b5a8c5386e0cc45766569aef9219a3ebbd83cd7f`
+   - `NullHttpServer.java`：`3,846` bytes，SHA-256 `5fada1a1634dc031ece7fda96add33bc90c37c0fb989f2a10e7530a06712d3e4`
+   - `DrainBenchLauncher.java`：`1,979` bytes，SHA-256 `afbd982a0c9c12c3efd6daf0f7a207bec87ce6758d5dea6d5684c3944c7d3f40`
+   - 注：上述 3 份源码在主仓 `ff5aedd` 永久保留，配合本地归档包 `ve1230-frozen-565e3c0-runs.tar.gz` 内置的 `_harness/` 脚本及冻结 `565e3c0` 源码，清理后仍可 100% 独立复现。
+3. **B0 专用隔离工作树与临时产物安全清理核实**：
+   - 已安全移除专用隔离工作树 `D:/wyl/voucher-engine-wt-frozen-1230`（清理前实核 clean + HEAD=`565e3c0`）并执行 `git worktree prune`，当前 `git worktree list` 仅余主仓 `D:/wyl/voucher-engine-p0-fix-20261213 ff5aedd [main]`（`git status --short` 为空）；
+   - 已安全清理 WSL 可重建临时目录 `/tmp/ve1230-runs`、`/tmp/ve1230-harness`、`/tmp/ve1230-tools`（`TMP_VE1230_CLEAN=TRUE`，零残留 `ve1230` 容器）；
+   - 全部本地原始归档完整保留且 SHA-256 复核一致：`D:/wyl/_archive/voucher-frozen-capacity-1230-raw-evidence/` 下 4 文件完好（`ve1230-frozen-565e3c0-runs.tar.gz` `9408f21d...`、`SHA256SUMS` `8631a5d1...`、`FROZEN-CAPACITY-ROLLUP-1230.json` `4786e002...`、`run_bench_frozen_fail_closed_parser.log` `f858b676...`），历史 `1229`/`1223` 归档与宿主服务零触碰。
+   - **B0 (`VOUCHER-FROZEN-CAPACITY-1230`) 正式收尾，请 Dot 确认后关闭 PR #6；第二阶段 `VOUCHER-LEAN-CAPACITY-1230` 后续统一通过 PR #7 回传。**
