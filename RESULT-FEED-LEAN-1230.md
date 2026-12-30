@@ -5,7 +5,21 @@
 - **Protocol & Receipt**: 已读协议 `v1.3.0` 及资源卡；本轮由我在上述范围与资源内执行，B0 收尾已推送 PR #6（`1819e3d73525e6f47bae450f1b5312d9cad40b0c`），第二阶段统一通过本 PR #7 及原会话回传（提交不等于 Dot 确认，自测不等于独立验收，不强推、不合并）。
 - **锁定基线 SHA**: **`565e3c0c7b087f0e36ae6740d1854ec061c37390`**（仅含 Pending NACK/RETURN + 同步发送异常修复 + `active_user_id` 墓碑修复；**绝不悄加** `409c846`/`11aa749`/`c4aa42f` 的其他历史可靠性修补，若后续候选确有必修复缺口须先报 Owner 裁决）。
 - **主仓保护**: `D:/wyl/voucher-engine-p0-fix-20261213` 保持 `main = ff5aedd2d31f81d969f21cdd1ad0b8ea1dbdb3ce` 干净不动；不改 `main`、`README.md` 与学习基线，待 Owner 选定方案后再决定是否封板。
-- **当前实际状态**: **已完成 B0 安全清理、历史遥测/差异溯源与受控筛选方案设计，宿主机安全预检通过（Windows `Available = 8,691 MB`，WSL `21 GiB` 可用，ComfyUI 8188 队列空，Studio 空闲）；正在建立隔离工作树 `D:/wyl/voucher-engine-wt-lean-1230` 准备启动筛选实验（尚无新实验成绩，不将接单/方案当已测结果）。**
+- **当前实际状态**: **阶段性断点：已完成 0-LOC 纯配置筛选 S1 与 S2 全部 10 轮实测（10/10 严格 fail-closed 对账通过），已构建切换式筛选版本 `2701ddc6ebcf23f9fede256d9e7d0b4a9fb80358`（`exp/lean-capacity-1230`），现正后台运行 S3 / S3a（MQ 4 分片 + 消费独立连接池，保留 MyBatis）筛选（尚未产出 S3/S4 与最终候选结果）。**
+
+---
+
+## 阶段一实测断点：0-LOC 纯配置筛选 S1 & S2（原版 `565e3c0` JAR `5c906e17...`，10/10 对账通过）
+
+| 方案 | 实测探针 | `lg_valid` / 门禁 | 实受理 QPS / `http_p99` | 窗口 DB TPS (`catchup`) | 瓶颈遥测（CPU 峰值/均值、锁等待、Pending 峰值） |
+| --- | --- | --- | --- | --- | --- |
+| **S1 (0 LOC)**<br>仅 Keep-Alive=-1 + Tomcat 400 + Pub 8×8 + Redis IO2（维持 `c4×b250` + `256M BP` + 单队列） | HTTP `26k` / `30k` / `34k`<br>Sust `19k` / `22k` | HTTP: `26k` FAIL(`117ms`)、`30k` FAIL(`61.4ms`, `lg_valid=True`)、`34k` FAIL<br>Sust: **`19k` PASS**、`22k` FAIL | `30k` 受理 `29,993/s`（救回 B0 坍塌至 26.1k/760ms），但仍超 50ms 线；`19k` `18.6ms`、`22k` `40.3ms` | `19k`: **`18,963.6 TPS` (`0.538s`)**<br>`22k`: **`18,874.1 TPS` (`6.216s`)**<br>HTTP 期 `db_win`: `16.8k–17.4k` | `30k` HTTP: `pend_pk=194,928`、`locks=307`、MQ `(277%, 172%)`、Redis `(161%, 127%)`<br>`22k` Sust: `pend_pk=91,843`、`locks=45`、`mq_pk=5,544` |
+| **S2 (0 LOC)**<br>S1 + `c8×b500×pf150×rt15` + `hikari=16` + **`1G BP / 1G Redo`**（仍单队列 + MyBatis） | HTTP `30k` / `34k`<br>Sust `22k` / `26k`<br>Drain `300k` × 1 | HTTP: `30k`/`34k` FAIL<br>Sust: `22k`/`26k` FAIL<br>Drain: **PASS** | `30k` `29,973/s` (`81.3ms`), `34k` `33,395/s` (`121ms`)<br>`22k` `21,999/s` (`27.6ms`) | `22k`: **`19,035.4 TPS` (`4.959s`)**<br>`26k`: **`18,233.8 TPS` (`22.13s`)**<br>**纯排空(`300k`): `48,970.8 total / 51,824.2 steady TPS`**（+76.6% vs B0！） | 纯排空 `300k`: App `155%`, **MQ `139%` 单队列卡死**, MySQL `105%`<br>`22k` Sust: `pend_pk=88,387`, `locks=55`, MQ `(267%, 207%)`<br>`26k` Sust: `pend_pk=235,464`, **`locks=949`** |
+
+> **S1 / S2 关键受控因果结论（直接证伪多项经验假设）**：
+> 1. **纯排空层面**：不改 1 行代码，仅靠 `c8×b500` + `hikari=16` + `1G BP/Redo`（双 1 不变）即可将单队列纯排空从 B0 `27.7k / 31.4k` 拉升至 **`49.0k / 51.8k TPS`（+76.6%）**，但随即被单队列 Erlang Actor 锁死在 MQ `139%` CPU。
+> 2. **持续落库与 HTTP 层面**：**推翻“仅调大 `1G BP` + `c8×b500` + `Keep-Alive=-1` 就能突破持续落库瓶颈”的假设**！S1 与 S2 在 22k 持续与 30k HTTP 下的 `db_win` 几乎完全相同（`18,874` vs **`19,035 TPS`**）：单队列在同时承受发布确认与消费拉取时实际有效速率被锁死在 ~19k/s，导致 `pending` 堆积至 `88k–235k` 并触发 `SeckillPendingRecoveryTask`（grace=3s）扫描与重投放大（`Innodb_row_lock_waits` 从 `0` 暴涨至 `55–949`），反噬 HTTP 延迟超 50ms 线。
+> 3. **推论**：零代码纯配置无法突破单队列 19k 持续落库墙，接下来 S3 / S3a 实证 **4 持久化分片队列 + 消费独立连接池（保留标准 MyBatis）** 的真实因果收益。
 
 ---
 
