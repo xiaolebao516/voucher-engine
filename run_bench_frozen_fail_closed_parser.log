@@ -1,0 +1,21 @@
+# Command: python3 -B /tmp/ve1230-harness/test_run_bench_frozen_fail_closed.py
+# Timestamp: 2026-12-30T19:45:04+08:00
+# Python: Python 3.12.3
+# run_bench_frozen.py SHA256: 4d568c4e9ee158f6f11b43aa84f1787abdf5e7eb82142f1267d2e4adf84650b2
+# test_run_bench_frozen_fail_closed.py SHA256: 1d34d59cb57bffdb07b55e7d05f5eee4c82534d3ee270634e48ce238c06b17b0
+---
+test_01_valid_six_durable_zero_queues (__main__.RunBenchFailClosedParserTest.test_01_valid_six_durable_zero_queues) ... ok
+test_02_missing_tracked_queue_fails_closed (__main__.RunBenchFailClosedParserTest.test_02_missing_tracked_queue_fails_closed) ... ok
+test_03_missing_messages_ready_fails_closed (__main__.RunBenchFailClosedParserTest.test_03_missing_messages_ready_fails_closed) ... ok
+test_04_missing_messages_unacknowledged_fails_closed (__main__.RunBenchFailClosedParserTest.test_04_missing_messages_unacknowledged_fails_closed) ... ok
+test_05_bool_as_int_fails_closed (__main__.RunBenchFailClosedParserTest.test_05_bool_as_int_fails_closed) ... ok
+test_06_string_or_float_non_int_fails_closed (__main__.RunBenchFailClosedParserTest.test_06_string_or_float_non_int_fails_closed) ... ok
+test_07_negative_count_fails_closed (__main__.RunBenchFailClosedParserTest.test_07_negative_count_fails_closed) ... ok
+test_08_non_durable_or_non_bool_durable_fails_closed (__main__.RunBenchFailClosedParserTest.test_08_non_durable_or_non_bool_durable_fails_closed) ... ok
+test_09_nonzero_ready_or_unacked_fails_clean_gate (__main__.RunBenchFailClosedParserTest.test_09_nonzero_ready_or_unacked_fails_clean_gate) ... ok
+test_10_empty_or_malformed_json_fails_closed (__main__.RunBenchFailClosedParserTest.test_10_empty_or_malformed_json_fails_closed) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 0.000s
+
+OK
