@@ -50,8 +50,8 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     private final VoucherMetrics voucherMetrics;
     private final LocalMessageService localMessageService;
 
-    @Value("${seckill.mq.order-queue-shards:1}")
-    private int orderQueueShards = 1;
+    @Value("${seckill.mq.order-queue-shards:4}")
+    private int orderQueueShards = 4;
 
 
     @Override

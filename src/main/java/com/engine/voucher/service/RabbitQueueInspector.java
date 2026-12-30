@@ -89,8 +89,8 @@ public class RabbitQueueInspector {
     @Value("${seckill.reconcile.rabbitmq-management-timeout-ms:2000}")
     private long managementTimeoutMs;
 
-    @Value("${seckill.mq.order-queue-shards:1}")
-    private int orderQueueShards = 1;
+    @Value("${seckill.mq.order-queue-shards:4}")
+    private int orderQueueShards = 4;
 
     private List<String> allTrackedQueues() {
         List<String> list = new ArrayList<>(RabbitMqConfig.allOrderCreateQueueNames(orderQueueShards));

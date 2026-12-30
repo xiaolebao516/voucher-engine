@@ -68,14 +68,14 @@ public class RabbitMqConfig {
 
     @Bean("orderCreateQueueNames")
     public String[] orderCreateQueueNames(
-            @Value("${seckill.mq.order-queue-shards:1}") int orderQueueShards) {
+            @Value("${seckill.mq.order-queue-shards:4}") int orderQueueShards) {
         return allOrderCreateQueueNames(orderQueueShards).toArray(new String[0]);
     }
 
     @Bean
     public Declarables orderCreateShardDeclarables(
             DirectExchange orderExchange,
-            @Value("${seckill.mq.order-queue-shards:1}") int orderQueueShards) {
+            @Value("${seckill.mq.order-queue-shards:4}") int orderQueueShards) {
         int count = Math.max(1, orderQueueShards);
         List<Declarable> list = new ArrayList<>(count * 2);
         for (int i = 0; i < count; i++) {
@@ -115,10 +115,8 @@ public class RabbitMqConfig {
     @Bean("batchConsumerConnectionPool")
     public ConsumerConnectionPool batchConsumerConnectionPool(
             ConnectionFactory primaryConnectionFactory,
-            @Value("${seckill.mq.consumer-pool-enabled:true}") boolean consumerPoolEnabled,
-            @Value("${seckill.order-consumer.concurrency:4}") int concurrency) {
-        if (!consumerPoolEnabled || !(primaryConnectionFactory instanceof CachingConnectionFactory ccf)) {
-            log.info("ConsumerConnectionPool disabled or non-CachingConnectionFactory; sharing primary ConnectionFactory");
+            @Value("${seckill.order-consumer.concurrency:8}") int concurrency) {
+        if (!(primaryConnectionFactory instanceof CachingConnectionFactory ccf)) {
             return new ConsumerConnectionPool(primaryConnectionFactory, null);
         }
         CachingConnectionFactory consumerCf = new CachingConnectionFactory(ccf.getRabbitConnectionFactory());
