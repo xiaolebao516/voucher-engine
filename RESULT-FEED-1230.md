@@ -3,49 +3,38 @@
 - **Task ID**: `VOUCHER-FROZEN-CAPACITY-1230`
 - **Leader**: EE317 Antigravity Desktop Gemini Neon (XHigh) (`dalebao516` Google AI Pro，仅本会话既有额度，无额外模型/账号/回退)
 - **Protocol**: `v1.3.0`（已读 v1.3.0 / 资源卡；本轮由我在上述范围与资源执行，交回 PR #6 及原会话）
-- **锁定冻结业务 SHA**: **`565e3c0c7b087f0e36ae6740d1854ec061c37390`**（保留 `c56cdd8` pending NACK/RETURN 修复 + `active_user_id` 墓碑修复，零后续优化或业务改动；`main` `ff5aedd` 与 `README.md` 零改动）
+- **锁定冻结业务 SHA**: **`565e3c0c7b087f0e36ae6740d1854ec061c37390`**（含 `c56cdd8` pending NACK 修复 + `active_user_id` 墓碑修复，零后续优化或业务改动；`main` `ff5aedd` 与 `README.md` 零改动）
 - **隔离工作树与离线构建**: `D:/wyl/voucher-engine-wt-frozen-1230`（detached `565e3c0`，clean），JAR SHA-256 `194e789d7c778fef0a2e555d4f9236ac0f72f3ecd1188f0be2b36b76bc784ebb`，6 队列 fail-closed 采集器 10/10 单测通过
-- **当前实际是否已开跑压测**: **尚未开跑（宿主机物理内存预检仍未达标，遵令未擅自扩大操作）**。已完成经 Owner 19:29 批准的 `comfy-wan22-i2v-comfyui-1` 单次重启并验证 8188 健康与队列无损，但实测发现原 ComfyUI 的 `6.69 GiB` 此前大部已被 Windows 换出至 `pagefile.sys`，重启 + `compact_memory` 虽回收了 **`5.1 GB` Windows Commit（`vmmemWSL` Private `10,323 -> 5,215 MB`）** 且使 WSL2 空闲达 `21 GiB`，但 Windows 物理可用内存仅恢复至 **`2,700 MB`（~2.64 GB）**，仍低于 5 容器安全门槛（≥ 5.5–6.0 GB）。
+- **当前实际是否已开跑压测**: **未开跑（核查确认无可安全清理的闲置终端/标签，保留全部活跃进程；Windows 可用内存仍为 `2,666 MB`，未达预检门槛，遵令未擅自扩大操作或降低配额口径）**。
 
 ---
 
-## 一、ComfyUI 单次授权重启实证与前后对比
+## 一、终端与 Edge 浏览器只读核查结果（实际清理对象：0 个）
 
-1. **重启前实时安全核实**：
-   - Studio/渲染进程：0；Windows CPU `1.08%`；
-   - 容器身份：`/comfy-wan22-i2v-comfyui-1`（ID `f50d52a56564...`，镜像 `comfy-wan22-i2v-comfyui`，不删数据/卷）；
-   - 实时队列：`GET http://127.0.0.1:8188/queue` → `{"queue_running": [], "queue_pending": []}`。
-2. **执行操作（严格限权）**：仅执行 `docker restart comfy-wan22-i2v-comfyui-1` 一次 + 可逆 Linux `compact_memory` / `drop_caches`；**未重启 WSL / Windows / 代理 / 终端，未停任何其他服务**。
-3. **重启后健康验证与内存实测**：
-   - 容器 `41s` 内就绪，`GET http://127.0.0.1:8188/queue` → `{"queue_running": [], "queue_pending": []}`，`GET /system_stats` 正常返回（ComfyUI `0.37.0`），队列完全无损。
+1. **`WindowsTerminal.exe`（PID `463548`，`WS = 2,824 MB` / `Private = 9,532 MB`）**：
+   - 经只读进程树与 UI Automation 核查，该终端窗口**仅有 1 个标签页**（自 `2026-12-26 22:51` 运行至今），关联 `OpenConsole.exe`（PID `486388`）与 `powershell.exe`（PID `483432`），其下正在持续运行**实时飞书桥接监听进程**（PID `397152`，自 `2026-12-28 11:31` 处于实时监听状态）。
+   - **处置**：**不存在闲置旧终端标签**；严禁关闭或重启该终端（否则会中断飞书转发），故 **0 清理、完整保留**。其 2.82 GB WS / 9.53 GB Private 源于多日持续运行累计的终端滚动缓冲。
+2. **`msedge.exe`（PID `356960`，18 进程合计 WS ~`2.4 GB`）**：
+   - 经只读窗口标题与 UIA 核查，浏览器**仅有 2 个页面**：主可见页为 **`Messenger - Feishu`**（渲染进程 PID `381788` 占 **`807 MB`**，属活跃通讯工具，不可关闭）；其余仅 1 个页面（另两个非扩展渲染进程合计约 `560 MB`），无法在不窥探页面内容的前提下证明无未保存工作或登录态，且即便关闭也远不足以将宿主机可用内存拉至 ≥ 5.5–6.0 GB。
+   - **处置**：按“无法证明闲置则保留”红线，**0 清理、完整保留**。
+3. **WSL `pts/*` 会话**：`pts/5`（`dsh` + `lark-cli` 飞书事件消费）与 `pts/6`（`dsh-panel-proxy`）均为活跃服务，严禁触动；`pts/2`/`pts/3` 仅两枚 `1.7 MB` 空 shell，合计不足 `4 MB`，无清理收益。
+4. **ComfyUI**：按指令未再次重启，维持 `779.5 MiB` 健康空载、8188 队列为空。
 
-| 指标 | 重启前 | 重启后 + `compact_memory` | 变化与归因 |
+---
+
+## 二、清理前后内存实证（未泄露任何会话内容）
+
+| 指标 | 核查前（ComfyUI 重启+`compact_memory`后） | 核查后（0 清理） | 说明 |
 |---|---:|---:|---|
-| `comfy-wan22-i2v-comfyui-1` 内存 | `6.689 GiB` | **`779.5 MiB`** | 释放 `-5.93 GiB`（容器健康待命） |
-| WSL2 `AnonPages` / `MemAvailable` | `7.53 GiB` / `15 GiB` | **`1.35 GiB` / `21 GiB`** | WSL 内部已释放 `~6.2 GiB` |
-| Windows `vmmemWSL` Private / WS | `10,323 MB` / `2,259 MB` | **`5,215 MB` / `3,206 MB`** | 宿主机 Commit 回收 **`-5.1 GB`**；WS 反增 `+0.95 GB`（新启动 780 MiB 进物理内存） |
-| Windows 总 `Committed` | `62.43 GB` | **`57.49 GB`** | 回收 **`-4.94 GB`** 提交（主要来自原已换出到 `pagefile.sys` 的旧页） |
-| **Windows `Available MBytes`** | `3,520 MB` | **`2,700 MB`（~2.64 GB）** | **仍未达 ≥ 5.5–6.0 GB 安全门槛** |
+| Windows `Available MBytes` | `2,700 MB` | **`2,666 MB`（~2.60 GB）** | 低于 5 容器冻结压测安全门槛（≥ 5.5–6.0 GB） |
+| Windows `Committed` | `57.49 GB` | **`56.40 GB`** | 相比 ComfyUI 重启前 `62.43 GB` 已净降 ~6 GB |
+| WSL2 `MemAvailable` | `21 GiB` | **`21 GiB`** | WSL 内部余量充足，瓶颈在宿主机物理 RAM |
+| 实际关闭终端 / Edge 标签数 | — | **0 / 0** | 全部为飞书桥接、飞书网页或不可证闲置页面 |
 
 ---
 
-## 二、为什么重启 ComfyUI 后 Windows 物理可用内存仍只有 2.7 GB？（精准归因）
-
-- **关键发现**：重启前 `vmmemWSL` 虽然 Private 高达 `10.32 GB`，但其中约 `8 GB` 早已处于 Windows `pagefile.sys` 换出状态（物理常驻 WS 仅 `2.26 GB`）。因此重启 ComfyUI + `compact_memory` 实打实减少了 **`~5.1 GB` 的虚拟提交与页面文件压力**，但释放出的主要是页面文件空间而非宿主机物理内存；同时新启动 ComfyUI 读入 `780 MiB` 进物理 RAM，使 `vmmemWSL` WS 为 `3.21 GB`。
-- **当前真正占满 31.79 GB 宿主机物理内存的 Top 归属**（总计已用 ~29.1 GB，仅余 `2.70 GB`）：
-  1. Windows 内核池（Nonpaged `2.68 GB` + Paged Resident `1.62 GB`）：**`4.30 GB`**
-  2. `vmmemWSL`（Docker Desktop + 空载 ComfyUI `780 MiB` + `dsh` `390 MiB` 等）：**`3.21 GB` WS**（`5.22 GB` Priv）
-  3. **`WindowsTerminal.exe`**（PID `463548`）：**`2.93 GB` WS**（`9.53 GB` Priv）
-  4. **`msedge`**（18 进程）：**`~2.46 GB` WS**
-  5. **`Antigravity + language_server + ChatGPT + codex`**：**`~2.4 GB` WS**
-  6. **`WeChatAppEx`（`~1.1 GB`）+ `svchost`（`~1.0 GB`）+ `Memory Compression`（`0.79 GB`）+ `msedgewebview2`（`0.66 GB`）+ `Xilinx XIC`（`0.41 GB`）+ `explorer/dwm/DingTalk/clash-verge`** 等桌面进程集合。
-- **重要判断**：即便再彻底停止 ComfyUI 容器（`780 MiB -> 0`），也最多只能再腾出约 `0.7 GB` 物理内存（`2.7 -> ~3.4 GB`），仍不足 `5.5–6.0 GB`；**真正需要释放的是 Windows 桌面侧物理常驻内存**。
-
----
-
-## 三、解除阻断的可行选项（待 Owner 决定，严禁 Agent 擅动桌面应用/终端）
-1. **【推荐】由 Owner 在桌面侧主动释放约 3.5–5 GB 物理内存**：
-   - 关闭闲置 `WindowsTerminal` 旧标签 / 重启 `WindowsTerminal`（可释放 **`~2.9 GB` 物理 WS + `9.5 GB` Commit**）；
-   - 关闭暂不用的 `msedge` 标签页（可释放 **`~1.5–2.2 GB` 物理 WS**）或微信/Xilinx XIC 后台托盘（`~0.4–1.5 GB`）。
-   - 上述完成后 Windows `Available MBytes` 预计升至 **`6–8 GB`**，即可零换页干扰、以完全相同的 1229 容器配额（`App 3g/-Xmx2g`、`LoadGen 2g/-Xmx1536m` 等）干净启动 `565e3c0` 三指标最小梯度实测。
-2. **附注**：历史 Node.js → Java 溯源与 `24k / 512 lanes / disp_p99=420ms` 归属结论见上一提交 `32dd1f9`，本轮未做无意义重跑，未改动任何业务或 `main` 分支。
+## 三、可行下一步（需 Owner 拍板，Agent 不擅自扩大动作）
+1. **【推荐，保持 100% 严格 1229 同配额、零换页干扰】由 Owner 自行择机释放约 3.5–4.5 GB Windows 物理内存**：
+   - 例如：在可控时机重启/切后台运行飞书桥接以关闭高内存 `WindowsTerminal`（可立刻释放 **`~2.8 GB` 物理 WS + `9.5 GB` Commit**），再辅以关闭暂不用的桌面应用（如 `WeChatAppEx` ~1.1 GB、`Xilinx XIC` 后台托盘 `0.41 GB` 或不再使用的 Edge 页面）。宿主机 `Available` 达到 ≥ 5.5–6.0 GB 后即刻以完全同配额启动 `565e3c0` 三指标实测。
+2. **【备选，需 Owner 明确授权方可采用】**：
+   - 若 Owner 不方便动飞书桥接终端或桌面应用，可二选一授权：① 允许在当前 `~2.6–2.8 GB` Windows 可用内存下直接试跑 1 轮（存在宿主机换页抬高 P99 的风险，我们将如实监测页面错误与容器延迟并判真伪）；或 ② 允许在明确标注「小堆口径」的前提下将 App/LoadGen 堆临时调小（注意会偏离 1229 `-Xmx2g / -Xmx1536m` 严格同配额口径，未经批准不执行）。
