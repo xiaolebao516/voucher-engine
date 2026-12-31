@@ -1,6 +1,7 @@
 package com.engine.voucher.config;
 
 import com.engine.voucher.mapper.LocalMessageMapper;
+import com.engine.voucher.service.LocalMessageService;
 import com.engine.voucher.service.PendingOrderTracker;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
@@ -47,7 +48,7 @@ public class RabbitConfirmConfig {
                     localMessageMapper.markSent(msgId);
                 } else {
                     log.error("[ALERT][LOCAL_MSG_CONFIRM_FAIL] 本地消息投递未确认，msgId={}, ack={}, cause={}", msgId, ack, cause);
-                    localMessageMapper.markFailed(5, LocalDateTime.now().plusSeconds(10), msgId);
+                    localMessageMapper.markFailed(5, LocalMessageService.delayedRetryTime(LocalDateTime.now(), 10L), msgId);
                 }
                 return;
             }

@@ -35,8 +35,8 @@ public class PendingOrderTracker implements DisposableBean {
     public static final String PENDING_RETRY_PREFIX = "seckill:pending:retry:";
     public static final String RECONCILE_FENCE_PREFIX = "seckill:reconcile:fence:";
     public static final String ROLLBACK_GUARD_PREFIX = "seckill:rollback:";
-    // 使用 O(1) Redis Hash + 1000 条 / 20ms 合并 HDEL，压缩高 QPS 下 Redis 单线程命令次数同时保持微秒级抖动
-    private static final int BATCH_SIZE = 1000;
+    // 使用 O(1) Redis Hash + 小批 100 / 20ms 合并 HDEL，避免大批量 ZREM 造成单线程 Redis 毫秒级抖动
+    private static final int BATCH_SIZE = 100;
     private static final int MAX_REQUEUE_DEPTH = 50_000;
     private static final long FLUSH_INTERVAL_MS = 20L;
 

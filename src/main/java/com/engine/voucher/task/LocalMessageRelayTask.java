@@ -30,20 +30,25 @@ public class LocalMessageRelayTask {
      */
     @Scheduled(fixedDelay = 3000)
     public void relayPendingMessages() {
+        relayPendingMessages(LocalDateTime.now());
+    }
+
+    public int relayPendingMessages(LocalDateTime scanTime) {
         RLock lock = redissonClient.getLock(RELAY_LOCK_KEY);
         // 无参 tryLock：抢不到直接跳过本轮；抢到则自动开启看门狗续期
         if (!lock.tryLock()) {
-            return;
+            return 0;
         }
         try {
             List<LocalMessage> pendingList = localMessageMapper.selectPendingMessages(
-                    LocalDateTime.now(), BATCH_SIZE);
+                    LocalMessageService.immediateRetryTime(scanTime), BATCH_SIZE);
             if (pendingList.isEmpty()) {
-                return;
+                return 0;
             }
             for (LocalMessage msg : pendingList) {
                 localMessageService.sendMessage(msg);
             }
+            return pendingList.size();
         } finally {
             // 防止极端 GC 超时锁已易主时误删或抛异常
             if (lock.isLocked() && lock.isHeldByCurrentThread()) {

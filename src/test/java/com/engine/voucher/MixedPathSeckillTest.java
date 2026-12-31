@@ -85,8 +85,8 @@ class MixedPathSeckillTest {
     }
 
     private void waitQueueDrained(int seconds) {
-        long deadline = System.currentTimeMillis() + seconds * 1000L;
-        while (System.currentTimeMillis() < deadline) {
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(seconds);
+        while (System.nanoTime() < deadline) {
             QueueInformation info = rabbitAdmin.getQueueInfo(RabbitMqConfig.ORDER_CREATE_QUEUE);
             if (info != null && info.getMessageCount() == 0) {
                 return;

@@ -72,9 +72,6 @@ public class RabbitMqConfig {
         return allOrderCreateQueueNames(orderQueueShards).toArray(new String[0]);
     }
 
-    /**
-     * 声明全部下单分片持久化队列及其绑定（分片 0 保持原名 order.create.queue / order.create 兼容全部历史路由与测试）。
-     */
     @Bean
     public Declarables orderCreateShardDeclarables(
             DirectExchange orderExchange,
@@ -92,6 +89,45 @@ public class RabbitMqConfig {
         }
         log.info("Declared {} durable order-create queue shards: {}", count, allOrderCreateQueueNames(count));
         return new Declarables(list);
+    }
+
+    public static final class ConsumerConnectionPool implements DisposableBean {
+        private final ConnectionFactory connectionFactory;
+        private final CachingConnectionFactory ownedToDestroy;
+
+        ConsumerConnectionPool(ConnectionFactory connectionFactory, CachingConnectionFactory ownedToDestroy) {
+            this.connectionFactory = connectionFactory;
+            this.ownedToDestroy = ownedToDestroy;
+        }
+
+        public ConnectionFactory getConnectionFactory() {
+            return connectionFactory;
+        }
+
+        @Override
+        public void destroy() {
+            if (ownedToDestroy != null) {
+                ownedToDestroy.destroy();
+            }
+        }
+    }
+
+    @Bean("batchConsumerConnectionPool")
+    public ConsumerConnectionPool batchConsumerConnectionPool(
+            ConnectionFactory primaryConnectionFactory,
+            @Value("${seckill.order-consumer.concurrency:8}") int concurrency) {
+        if (!(primaryConnectionFactory instanceof CachingConnectionFactory ccf)) {
+            return new ConsumerConnectionPool(primaryConnectionFactory, null);
+        }
+        CachingConnectionFactory consumerCf = new CachingConnectionFactory(ccf.getRabbitConnectionFactory());
+        consumerCf.setCacheMode(CachingConnectionFactory.CacheMode.CONNECTION);
+        int poolSize = Math.max(2, Math.min(8, concurrency));
+        consumerCf.setConnectionCacheSize(poolSize);
+        consumerCf.setChannelCacheSize(Math.max(16, concurrency * 4));
+        consumerCf.setPublisherConfirmType(CachingConnectionFactory.ConfirmType.NONE);
+        consumerCf.setPublisherReturns(false);
+        log.info("Configured independent ConsumerConnectionPool: connections={}, concurrency={}", poolSize, concurrency);
+        return new ConsumerConnectionPool(consumerCf, consumerCf);
     }
 
     /**
@@ -119,48 +155,6 @@ public class RabbitMqConfig {
         log.info("Configured StripedPublisherConnectionFactory for RabbitTemplate: connections={}, channelsPerConnection={}, callbackThreads={}",
                 connections, channelsPerConnection, callbackThreads);
         return stripedCf::destroy;
-    }
-
-    /**
-     * 消费者独立连接池持有器（不直接暴露为 ConnectionFactory Bean，避免覆盖 Spring Boot
-     * 自动装配的主 ConnectionFactory，同时通过 DisposableBean 在容器关闭时干净释放所有 TCP 连接）。
-     */
-    public static final class ConsumerConnectionPool implements DisposableBean {
-        private final ConnectionFactory connectionFactory;
-        private final CachingConnectionFactory ownedToDestroy;
-
-        ConsumerConnectionPool(ConnectionFactory connectionFactory, CachingConnectionFactory ownedToDestroy) {
-            this.connectionFactory = connectionFactory;
-            this.ownedToDestroy = ownedToDestroy;
-        }
-
-        public ConnectionFactory getConnectionFactory() {
-            return connectionFactory;
-        }
-
-        @Override
-        public void destroy() {
-            if (ownedToDestroy != null) {
-                ownedToDestroy.destroy();
-            }
-        }
-    }
-
-    /**
-     * 独立多连接消费者池（CacheMode.CONNECTION）：
-     * 避免高吞吐批量消费时所有消费者通道挤在单条 TCP socket 读线程上，且与发布侧 StripedPublisherConnectionFactory 物理隔离。
-     */
-    @Bean("batchConsumerConnectionPool")
-    public ConsumerConnectionPool batchConsumerConnectionPool(
-            ConnectionFactory connectionFactory,
-            @Value("${seckill.order-consumer.concurrency:4}") int concurrency) {
-        if (connectionFactory instanceof CachingConnectionFactory ccf) {
-            CachingConnectionFactory consumerCf = new CachingConnectionFactory(ccf.getRabbitConnectionFactory());
-            consumerCf.setCacheMode(CachingConnectionFactory.CacheMode.CONNECTION);
-            consumerCf.setConnectionCacheSize(Math.max(4, concurrency));
-            return new ConsumerConnectionPool(consumerCf, consumerCf);
-        }
-        return new ConsumerConnectionPool(connectionFactory, null);
     }
 
     /**

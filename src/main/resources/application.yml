@@ -3,9 +3,9 @@ server:
   tomcat:
     max-keep-alive-requests: -1
     threads:
-      max: 800
-      min-spare: 128
-    accept-count: 2000
+      max: 400
+      min-spare: 64
+    accept-count: 1000
 
 spring:
   datasource:
@@ -14,8 +14,8 @@ spring:
     password: root
     driver-class-name: com.mysql.cj.jdbc.Driver
     hikari:
-      # 保持 10 连接池，不增加硬件/连接开销；P0 靠批量消费大幅降低单单持锁与连接占用。
-      maximum-pool-size: 10
+      # 4 分片 × 8 消费者批量落库下 16 连接池兼顾吞吐与低连接开销
+      maximum-pool-size: 16
   data:
     redis:
       host: 127.0.0.1
@@ -49,23 +49,23 @@ mybatis-plus:
 
 seckill:
   mq:
-    # 持久化下单队列分片数（分片 0 保持 order.create.queue，其余 order.create.queue.1..N-1），突破单队列 Erlang Actor 吞吐瓶颈
+    # 4 条持久化下单队列分片（分片 0 兼容 order.create.queue），突破单队列 Erlang Actor 瓶颈
     order-queue-shards: 4
   mq-publisher:
     # 独立分片发布连接池：固定连接与长生命周期 Confirm 通道，避免 CachingConnectionFactory 在
     # correlated confirm 下的通道扣留/反复开闭与无界 waitForConfirms 线程风暴，同时完整保留
     # publisher-confirm-type=correlated、ConfirmCallback 与 ReturnsCallback。
     striped-enabled: true
-    connections: 4
+    connections: 8
     channels-per-connection: 8
-    callback-threads: 4
+    callback-threads: 8
     checkout-timeout-ms: 5000
   order-consumer:
-    # P0 批量消费：4 消费者 × 250 批大小，单事务合批落库，将 MySQL 刷盘与行锁分摊 250 倍
-    concurrency: 4
-    batch-size: 250
-    receive-timeout-ms: 10
-    prefetch: 500
+    # 8 消费者 × 500 批大小，保留标准 MyBatis 批量落库与单事务合批
+    concurrency: 8
+    batch-size: 500
+    receive-timeout-ms: 15
+    prefetch: 150
   timeout-scan:
     # P0 超时扫描替代逐单延迟队列与本地消息表写入
     enabled: true

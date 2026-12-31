@@ -142,13 +142,12 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         if (Long.valueOf(2L).equals(result)) return "每人限领一张，请勿重复抢购";
         if (Long.valueOf(0L).equals(result)) {
             try {
-                // 1. 零反射拼接与原 JSON 结构完全一致的消息体，消除热路径 HashMap + Hutool 反射序列化开销
-                String msgJson = new StringBuilder(80)
-                        .append("{\"orderId\":").append(orderId)
-                        .append(",\"userId\":").append(userId)
-                        .append(",\"voucherId\":").append(voucherId)
-                        .append('}')
-                        .toString();
+                // 1. 组装消息体（纳入 Redis 回滚保护，防止任何异常泄漏 Redis 库存与 pending 凭据）
+                Map<String, Object> msgMap = new HashMap<>(4);
+                msgMap.put("orderId", orderId);
+                msgMap.put("userId", userId);
+                msgMap.put("voucherId", voucherId);
+                String msgJson = JSONUtil.toJsonStr(msgMap);
 
                 // 2. 发送到 RabbitMQ 异步下单持久化分片队列（按 orderId 确定性分片，与恢复重投保持同分片）
                 String traceId = MDC.get(TraceConstant.TRACE_ID_KEY);

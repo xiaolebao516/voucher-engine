@@ -17,7 +17,7 @@ if (KEYS[3] ~= nil and ARGV[2] ~= nil) then
 end
 
 -- 若传入按 orderId 粒度的幂等保护 key 且已执行过回滚，则直接幂等跳过，
--- 避免 HSCAN 重复字段或锁过期重放误退同一用户后续新订单 O2 的库存与去重记录。
+-- 避免 HSCAN 重复字段、并发扫描或锁过期重放误退同一用户后续新订单 O2 的库存与去重记录。
 -- 注意：不以 HDEL==1 作为门槛，因为迟到 ACK 的 PendingOrderTracker 可能已先删除 pending。
 if (KEYS[5] ~= nil and KEYS[5] ~= '' and redis.call('EXISTS', KEYS[5]) == 1) then
     if (mutated and KEYS[4] ~= nil and redis.call('exists', KEYS[4]) == 1) then
