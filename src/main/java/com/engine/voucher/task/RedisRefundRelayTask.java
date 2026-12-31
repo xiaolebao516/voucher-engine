@@ -6,6 +6,7 @@ import com.engine.voucher.config.LuaScripts;
 import com.engine.voucher.config.VoucherMetrics;
 import com.engine.voucher.entity.LocalMessage;
 import com.engine.voucher.mapper.LocalMessageMapper;
+import com.engine.voucher.service.LocalMessageService;
 import com.engine.voucher.service.PendingOrderTracker;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -91,8 +92,14 @@ public class RedisRefundRelayTask {
 
     /** 供定时任务与测试调用：拉取并流水线补偿最多一个批次。 */
     public int relayOneBatch() {
+        return relayOneBatch(LocalDateTime.now());
+    }
+
+    /** 供确定性边界测试指定扫描时间戳调用：统一按整秒口径查询到期任务。 */
+    public int relayOneBatch(LocalDateTime scanTime) {
+        LocalDateTime effectiveNow = LocalMessageService.immediateRetryTime(scanTime);
         List<LocalMessage> batch = localMessageMapper.selectPendingRedisRefunds(
-                LocalDateTime.now(), batchSize);
+                effectiveNow, batchSize);
         if (batch.isEmpty()) {
             return 0;
         }
@@ -109,7 +116,7 @@ public class RedisRefundRelayTask {
                 }
                 valid.add(new ParsedRefund(msg, voucherId, userId, orderId));
             } catch (Exception parseEx) {
-                retry(msg);
+                retry(msg, scanTime);
                 log.warn("[ALERT][REDIS_REFUND_RETRY] 补偿任务载荷非法，msgId={}, orderId={}",
                         msg.getId(), msg.getBizId(), parseEx);
             }
@@ -129,18 +136,18 @@ public class RedisRefundRelayTask {
                     results = executePipelinedEval(valid);
                 } catch (Exception retryEx) {
                     log.warn("[ALERT][REDIS_REFUND_PIPELINE_FALLBACK] 流水线重试失败，回退逐条执行", retryEx);
-                    fallbackSequential(valid);
+                    fallbackSequential(valid, scanTime);
                     return batch.size();
                 }
             } else {
                 log.warn("[ALERT][REDIS_REFUND_PIPELINE_FALLBACK] 流水线执行异常，回退逐条执行", pipeEx);
-                fallbackSequential(valid);
+                fallbackSequential(valid, scanTime);
                 return batch.size();
             }
         }
 
         if (results == null || results.size() != valid.size()) {
-            fallbackSequential(valid);
+            fallbackSequential(valid, scanTime);
             return batch.size();
         }
 
@@ -152,12 +159,12 @@ public class RedisRefundRelayTask {
                 succeededIds.add(item.msg().getId());
             } else if (raw instanceof Long code) {
                 // 库存/成员缺失可能是下架或数据丢失，绝不自动重建、猜测成功。
-                retry(item.msg());
+                retry(item.msg(), scanTime);
                 log.warn("[ALERT][REDIS_REFUND_RECONCILE] 补偿未执行，msgId={}, orderId={}, code={}",
                         item.msg().getId(), item.orderId(), code);
             } else {
                 // 单条结果异常（如管道内个别命令报错）
-                retry(item.msg());
+                retry(item.msg(), scanTime);
                 log.warn("[ALERT][REDIS_REFUND_RETRY] 流水线单条补偿返回异常，msgId={}, orderId={}, raw={}",
                         item.msg().getId(), item.orderId(), raw);
             }
@@ -203,7 +210,7 @@ public class RedisRefundRelayTask {
         return false;
     }
 
-    private void fallbackSequential(List<ParsedRefund> items) {
+    private void fallbackSequential(List<ParsedRefund> items, LocalDateTime scanTime) {
         List<Long> succeededIds = new ArrayList<>();
         for (ParsedRefund item : items) {
             try {
@@ -216,13 +223,13 @@ public class RedisRefundRelayTask {
                 if (Long.valueOf(0L).equals(result) || Long.valueOf(1L).equals(result)) {
                     succeededIds.add(item.msg().getId());
                 } else {
-                    retry(item.msg());
+                    retry(item.msg(), scanTime);
                     log.warn("[ALERT][REDIS_REFUND_RECONCILE] 补偿未执行，msgId={}, orderId={}, code={}",
                             item.msg().getId(), item.orderId(), result);
                 }
             } catch (Exception e) {
                 try {
-                    retry(item.msg());
+                    retry(item.msg(), scanTime);
                 } catch (Exception stateEx) {
                     log.error("[ALERT][REDIS_REFUND_RETRY_STATE] 退避状态写入失败，任务仍待处理，msgId={}",
                             item.msg().getId(), stateEx);
@@ -239,9 +246,9 @@ public class RedisRefundRelayTask {
         }
     }
 
-    private void retry(LocalMessage msg) {
+    private void retry(LocalMessage msg, LocalDateTime now) {
         int count = msg.getRetryCount() == null ? 0 : msg.getRetryCount();
         long delay = Math.min(10L * (1L << Math.min(count, 6)), 600L);
-        localMessageMapper.retryRedisRefund(msg.getId(), count, LocalDateTime.now().plusSeconds(delay));
+        localMessageMapper.retryRedisRefund(msg.getId(), count, LocalMessageService.delayedRetryTime(now, delay));
     }
 }

@@ -90,8 +90,8 @@ class StripedPublisherFaultRecoveryTest {
     }
 
     private void waitQueueDrained(String queueName, int seconds) {
-        long deadline = System.currentTimeMillis() + seconds * 1000L;
-        while (System.currentTimeMillis() < deadline) {
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(seconds);
+        while (System.nanoTime() < deadline) {
             QueueInformation info = rabbitAdmin.getQueueInfo(queueName);
             if (info != null && info.getMessageCount() == 0) {
                 return;
@@ -101,8 +101,8 @@ class StripedPublisherFaultRecoveryTest {
     }
 
     private void waitCondition(int timeoutSec, java.util.function.BooleanSupplier cond) {
-        long deadline = System.currentTimeMillis() + timeoutSec * 1000L;
-        while (System.currentTimeMillis() < deadline) {
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(timeoutSec);
+        while (System.nanoTime() < deadline) {
             if (cond.getAsBoolean()) {
                 return;
             }

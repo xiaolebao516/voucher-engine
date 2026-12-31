@@ -91,6 +91,11 @@ public class OrderTimeoutScanTask {
 
     /** 供定时任务与测试调用：扫描并退库最多一个批次。 */
     public int processOneBatch() {
+        return processOneBatch(LocalDateTime.now());
+    }
+
+    /** 供确定性边界测试指定当前时间戳调用：按整秒截断写入即时 REDIS_REFUND 补偿任务。 */
+    public int processOneBatch(LocalDateTime scanTime) {
         List<VoucherOrder> expired = voucherOrderMapper.selectExpiredOrders(batchSize);
         if (expired.isEmpty()) {
             return 0;
@@ -108,7 +113,7 @@ public class OrderTimeoutScanTask {
             // 按 voucherId 升序 + bucketId 升序聚合退库，防止跨券/跨桶死锁
             TreeMap<Long, Map<Integer, Integer>> refundsByVoucher = new TreeMap<>();
             List<LocalMessage> refundMessages = new ArrayList<>(expired.size());
-            LocalDateTime now = LocalDateTime.now();
+            LocalDateTime now = LocalMessageService.immediateRetryTime(scanTime);
 
             for (VoucherOrder order : expired) {
                 refundsByVoucher
