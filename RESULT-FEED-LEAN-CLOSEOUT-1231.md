@@ -117,3 +117,30 @@ Identical 32 vCPU isolation quota, MySQL double-1 (`sync_binlog=1`, `trx_commit=
      - **Option 2**: Authorize same-host `ccba330` A/B control or WSL2 clock-stability isolation before deciding `main` integration.
      - **Option 3**: Keep `main` at V2.2 (`ff5aedd`) and archive `feat/lean-closeout-1231` without merging.
   3. **Notion Spec Update**: No Notion MCP/CLI/plugin is installed in this environment; ready-to-paste Notion update block (preserving historical records & original resume snapshot) delivered directly in the final report.
+
+---
+
+## Final Closeout Update (`2026-12-31`, Owner Decision Executed)
+
+- **Status**: **`COMPLETED_AND_INTEGRATED_TO_MAIN`** (Owner lifted HTTP 30k 3/3 HOLD under Option 1; Dot offline independent evidence audit confirmed on PR #8 `7604d1c`, 455/455 hashes, bundle `507d1724...`, Maven 90/90×2 / 6/6×3 / 14/14 / 20/20 logs, and 27 non-warmup rounds / 14,158,179 orders — noting Dot's verification is offline evidence review, not an independent live rerun).
+- **No New Benchmarks / No Business Code Changes / No Resume Overwrite**: Strictly obeyed.
+- **Main Integration (Non-Destructive 2-Parent Merge + Honest README Update)**:
+  - Merge Commit on `main`: `19f20ac6c94982770c81a14872d84a80fc573b6a` (`HEAD^1 = ff5aedd2d31f81d969f21cdd1ad0b8ea1dbdb3ce`, `HEAD^2 = 3a3921eba9270cb0548584c9d4f722d7a8c40cbb`)
+  - Final `main` / `origin/main` HEAD: **`3220c94f09a457b2cf1ff0ee77531f047879f514`** (`https://github.com/xiaolebao516/voucher-engine/commit/3220c94f09a457b2cf1ff0ee77531f047879f514`)
+  - Zero-Drift Verification on `main`:
+    - `git diff 9ea5b94..3220c94 -- src pom.xml` -> **empty** (exact reliability business code & tests preserved byte-for-byte)
+    - `git diff 3a3921e..3220c94 -- bench/capacity` -> **empty** (exact teachable benchmark tool, 20/20 tests & Chinese `GUIDE.md` preserved)
+    - `git diff ff5aedd..3220c94 -- experiments` -> **empty** (all historical `experiments/capacity-1229/` & `experiments/p0-verify-20261211/` preserved untouched)
+    - Post-merge sanity on `main`: all 20 relative links in `README.md` verified, `bench/capacity/test_run_capacity_bench_fail_closed.py` **20/20 PASS**, offline `mvn -o -DskipTests package` PASS, zero-side-effect `--dry-run` PASS.
+- **Honest Final Verified Metrics Published in `README.md` (`3220c94`)**:
+  - HTTP 15s: verified 3/3 tier **`26,000 req/s`** (`25,990.29/s`, `http_p99 = 26.51 ms`); boundary probes `28k` **2/3**, `30k` **3/6** (27/27 completed rounds / `14,158,179` orders 100% recon PASS);
+  - Sustained 30s: verified 3/3 tier **`26,000 req/s`** (`window_db_tps = 25,821.97 TPS`, `http_p99 = 28.32 ms`, `db_catchup = 0.933 s`);
+  - Pure MQ Drain (500k): verified 3/3 **`89,745.61 total / 97,028.19 steady (10–90%) TPS`**;
+  - Production default retains `seckill.rate-limit.enabled=true`; Pending rollback guard explicitly documented as 7-day TTL (not permanent idempotency).
+- **Cleanup & Archive Verification**:
+  - Dedicated temporary worktree and branch `feat/lean-closeout-1231` safely removed (`git merge-base --is-ancestor` verified, clean status verified);
+  - Main repository clean on single `main` worktree (`3220c94`), tags restored (`archive/voucher-branches-20261223`), zero stray benchmark Docker containers/volumes or `/tmp` artifacts;
+  - Self-contained verified Git bundle (`507d1724...`), 455-file checksum manifest (`CLOSEOUT-1231-SHA256SUMS.txt`), and all 3 prior historical archives preserved intact.
+- **Remaining Handoff Items**:
+  - **Notion Sync**: No Notion write integration available in this session; ready-to-paste final Notion state block with fixed `main` (`3220c94`) links provided in session reply for Dot to sync.
+  - **PR #8 Closeout**: Draft PR #8 remains OPEN / unmerged for Dot confirmation and closeout.
