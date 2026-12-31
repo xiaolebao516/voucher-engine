@@ -1,0 +1,228 @@
+{
+  "task_id": "VOUCHER-RETRY-CLEANUP-1231",
+  "baseline_git_sha": "3220c94f09a457b2cf1ff0ee77531f047879f514",
+  "candidate_git_sha": "fe515e3e02c85c1a0a4016fb43238b67c2ebc509",
+  "candidate_jar_sha256": "cfbbb3272958e84087af522734a724e41b6d4b419b4eb8e70ebd1529e5896c51",
+  "main_untouched": true,
+  "pr9_original_report_untouched": true,
+  "old_6_volumes_preserved": true,
+  "new_candidate_volumes_preserved": true,
+  "fix_summary": {
+    "files_changed": [
+      "src/main/resources/lua/seckill_pending_clear.lua (new, 13 lines)",
+      "src/main/resources/lua/seckill_pending_backoff.lua (new, 21 lines)",
+      "src/main/java/com/engine/voucher/service/PendingOrderTracker.java (+8/-1 lines)",
+      "src/main/java/com/engine/voucher/task/SeckillPendingRecoveryTask.java (+47/-20 lines)",
+      "src/test/java/com/engine/voucher/PendingRetryCleanupRaceTest.java (new, 6 deterministic tests)"
+    ],
+    "performance_impact": {
+      "http_hot_path": "0 changes, 0 extra RTTs",
+      "confirm_callback_thread": "0 changes (still O(1) lock-free queue offer)",
+      "pending_flusher_background_batch": "Still 1 Redis RTT per 100-item/20ms batch (EVALSHA seckill_pending_clear.lua instead of HDEL). When seckill:pending:retry:{v} does not exist (normal traffic), Lua executes HDEL + one O(1) EXISTS (=0): zero extra HDEL, zero extra AOF bytes, zero StaticScriptSource lock contention.",
+      "recovery_path": "Reduces Redis RTTs: committed clear 2 RTTs -> 1 atomic RTT; retry backoff 3 RTTs (HINCRBY+EXPIRE+HSET) -> 1 atomic RTT."
+    }
+  },
+  "deterministic_before_after_race_tests": {
+    "test_class": "com.engine.voucher.PendingRetryCleanupRaceTest",
+    "baseline_3220c94_result": "6 run, 6 FAIL, 0 errors, 0 skipped (log: 01_baseline_race_repro.log)",
+    "candidate_fe515e3_result": "6 run, 0 FAIL, 0 errors, 0 skipped (log: 02_candidate_race_pass.log)",
+    "cases": [
+      "1. Recovery increment -> Confirm ACK flush clears both pending & retry (baseline FAIL retry=1 -> candidate PASS 0/0)",
+      "2. Reverse interleaving Branch C: Confirm ACK clears during HSCAN/DB check -> backoff does not resurrect pending or leak retry (baseline FAIL pending=1 -> candidate PASS 0/0)",
+      "3. Reverse interleaving Branch D MQ guard: Confirm ACK clears during inspector -> defer does not resurrect pending or leak retry (baseline FAIL pending=1 -> candidate PASS 0/0)",
+      "4. Active retry preservation: Confirm ACK for confirmed member never deletes unrelated unconfirmed active retry in same voucher (baseline FAIL -> candidate PASS)",
+      "5. Redis failure recovery: transient flush failure requeues & clears both pending+retry on retry; lost in-memory queue fallback via recovery DB check clears both (baseline FAIL -> candidate PASS)",
+      "6. Duplicate confirm idempotency + 60-order 2-thread real-Redis concurrent stress -> terminal pending=0 & retry=0 (baseline FAIL -> candidate PASS)"
+    ]
+  },
+  "full_maven_regression": {
+    "isolated_clean_run": {
+      "log": "03_candidate_full_mvn_test_clean.log",
+      "flags": "-B -o -DreuseForks=false -e TZ=Asia/Shanghai -javaagent:byte-buddy-agent-1.14.13.jar",
+      "result": "96 run, 0 FAIL, 0 errors, 0 skipped (BUILD SUCCESS)"
+    },
+    "earlier_env_note": "Initial run without TZ=Asia/Shanghai & reuseForks=false had 6 env failures (UTC 8h offset + cross-context Spring cache consumers); second run reusing same IT Redis hit 7-day seckill:rollback:{fixedOrderId} guard on 4 hardcoded test orderIds; flushing ephemeral IT Redis gave clean 96/96 PASS. All raw logs preserved in archive."
+  },
+  "real_fault_retest_rabbitmq_sigkill": {
+    "verdict": "PASS",
+    "fault_hit_ok": true,
+    "integrity_failures": [],
+    "git_sha": "fe515e3e02c85c1a0a4016fb43238b67c2ebc509",
+    "jar_sha256": "cfbbb3272958e84087af522734a724e41b6d4b419b4eb8e70ebd1529e5896c51",
+    "target_container": "ve-fault1231-b-mq",
+    "container_id": "19171ed2e49673b82955eb5c4a34b726192df0a08adf53d03a88aeff0325da80",
+    "same_container_id_restarted": true,
+    "same_volume_mounts_preserved": true,
+    "volumes_preserved": {
+      "mysql": "ve-fault1231-b-205357-mysql-vol",
+      "redis": "ve-fault1231-b-205357-redis-vol",
+      "mq": "ve-fault1231-b-205357-mq-vol"
+    },
+    "dead_exit_code": 137,
+    "docker_events": {
+      "kill_signal": 9,
+      "kill_timeNano": 1798721680356791935,
+      "die_exitCode": 137,
+      "die_timeNano": 1798721680468190253,
+      "start_timeNano": 1798721689050117211
+    },
+    "warmup": {
+      "dispatched": 10000,
+      "success": 10000
+    },
+    "milestones": {
+      "t0_utc": "2026-12-31T12:54:30.104282Z",
+      "inject_planned_t_s": 10.0,
+      "outage_planned_s": 8.0,
+      "fault_inject_start_t_s": 10.019,
+      "fault_inject_start_utc": "2026-12-31T12:54:40.323223Z",
+      "fault_dead_confirmed_t_s": 10.18,
+      "fault_dead_confirmed_utc": "2026-12-31T12:54:40.484591Z",
+      "restart_cmd_start_t_s": 18.213,
+      "restart_cmd_start_utc": "2026-12-31T12:54:48.913473Z",
+      "middleware_healthy_t_s": 25.271,
+      "middleware_healthy_utc": "2026-12-31T12:54:55.971349Z",
+      "loadgen_finished_t_s": 45.439,
+      "loadgen_finished_utc": "2026-12-31T12:55:16.139502Z",
+      "drain_converged_t_s": 70.01,
+      "drain_converged_utc": "2026-12-31T12:55:40.933196Z",
+      "auto_reconcile_converged_t_s": 70.01,
+      "auto_reconcile_converged_utc": "2026-12-31T12:55:41.554230Z"
+    },
+    "recovery_timing": {
+      "first_fault_err_t_s": 10.234,
+      "last_fault_err_t_s": 24.858,
+      "first_post_restart_http200_t_s": 24.649,
+      "http200_recovery_after_start_s": 6.436,
+      "first_post_restart_80pct_qps_sec_idx": 25,
+      "pre_fault_steady_80pct_secs": 9,
+      "drain_after_loadgen_end_s": 24.571,
+      "full_convergence_after_loadgen_end_s": 24.571
+    },
+    "timeline_highlights": {
+      "peak_redis_pending": [
+        28997,
+        25.271
+      ],
+      "peak_redis_pending_retry": [
+        11197,
+        52.442
+      ],
+      "peak_mq_order_ready": [
+        1600,
+        30.859
+      ],
+      "first_db_90000_t_rel_s": 63.347,
+      "first_all_zero_t_rel_s": 69.162,
+      "strict_harness_drain_converged_t_s": 70.01
+    },
+    "aof_readonly_replay": {
+      "volume": "ve-fault1231-b-205357-redis-vol",
+      "aof_bytes": 15987907,
+      "pending_hset": 29627,
+      "pending_hdel": 32497,
+      "pending_remaining": 0,
+      "retry_hincrby": 18107,
+      "retry_hdel": 20908,
+      "retry_remaining": 0
+    },
+    "loadgen_cats": {
+      "success": 61127,
+      "pending": 28873,
+      "sold_out": 0,
+      "duplicate": 0,
+      "rate_limited": 0,
+      "unavailable": 0,
+      "http_other": 0,
+      "io_error": 0,
+      "timeout": 0,
+      "biz_other": 0
+    },
+    "loadgen_unissued_slots": 0,
+    "loadgen_dispatch_delay_ms": {
+      "p50": 0.0,
+      "p95": 0.04,
+      "p99": 0.09,
+      "p999": 30.04,
+      "max": 52.694
+    },
+    "loadgen_http_resp_ms": {
+      "p50": 0.96,
+      "p95": 49.64,
+      "p99": 309.0,
+      "p999": 460.0,
+      "max": 536.122
+    },
+    "per_request_reconciliation": {
+      "total_events": 90000,
+      "accepted_success": 61127,
+      "accepted_success_in_db_status0_exact_oid": 61127,
+      "accepted_success_in_db_status0_diff_oid": 0,
+      "accepted_success_in_db_status4": 0,
+      "accepted_success_missing_in_db": 0,
+      "accepted_pending": 28873,
+      "accepted_pending_in_db_status0": 28873,
+      "accepted_pending_in_db_status4": 0,
+      "accepted_pending_missing_in_db": 0,
+      "explicit_rejected": 0,
+      "explicit_rejected_by_cat": {},
+      "explicit_rejected_clean_absent": 0,
+      "explicit_rejected_unexpectedly_in_db_active": 0,
+      "explicit_rejected_unexpectedly_in_redis": 0,
+      "uncertain": 0,
+      "uncertain_by_cat": {},
+      "uncertain_in_db_status0": 0,
+      "uncertain_in_db_status4": 0,
+      "uncertain_absent_in_db": 0,
+      "uncertain_absent_in_db_but_in_redis": 0,
+      "unexplained_extra_db_users": 0
+    },
+    "final_invariants": {
+      "db_active_orders": 90000,
+      "db_tombstone_status4_orders": 0,
+      "dup_db_active_user_voucher": 0,
+      "db_stock_sum": 110000,
+      "redis_stock": 110000,
+      "buckets_conserved": true,
+      "redis_users_equal_db_users": true,
+      "users_sorted_sha256": "8b82e117741be67216413b9d36280a60a222505d6d74efe45907e5b534d82783",
+      "redis_pending": 0,
+      "redis_pending_retry": 0,
+      "all_9_queues_clean": true,
+      "dlq_published": 0,
+      "dlq_alert_logs": 0,
+      "pending_local_messages": 0
+    },
+    "durable_redelivered_total": 1600,
+    "durable_redelivered_by_shard": {
+      "order.create.queue": 406,
+      "order.create.queue.1": 403,
+      "order.create.queue.2": 396,
+      "order.create.queue.3": 395
+    },
+    "app_log_signatures": {
+      "[ALERT][RATE_LIMIT_UNAVAILABLE]": 0,
+      "[SECKILL_MQ_PUBLISH_INCOMPLETE]": 28873,
+      "[SECKILL_MQ_NOT_CONFIRMED]": 66,
+      "[PENDING_RECOVERY_REPUBLISH]": 29707,
+      "[PENDING_RECOVERY_CLEARED]": 156,
+      "[PENDING_RECOVERY_USER_COMMITTED]": 0,
+      "[PENDING_RECOVERY_DEFER_COMPENSATION]": 0,
+      "[ALERT][SECKILL_PENDING_COMPENSATED]": 0,
+      "[ALERT][SECKILL_RECONCILE_DRIFT_DETECTED]": 0,
+      "[SECKILL_RECONCILE_REPAIRED]": 0,
+      "[ALERT][MQ_DLQ]": 0,
+      "[ALERT][SECKILL_PENDING_REPUBLISH_ERR]": 1198,
+      "[ALERT][SECKILL_PENDING_RECOVERY_ERROR]": 0
+    },
+    "subdir_sha256sums_sha256": "3b92bcb7c1812a8da7d18b38af3d379864ba62b2674c4fc04d22455519c6070c",
+    "subdir_file_count": 37
+  },
+  "candidate_preservation": {
+    "bundle_file": "voucher-retry-cleanup-1231-fe515e3.bundle",
+    "bundle_sha256": "626064d8a8b7c003ff7549ad84f4a5a959f763c9f2b25cd9118b0dcfaa670724",
+    "patch_file": "fe515e3-retry-cleanup.patch",
+    "patch_sha256": "4aeaf8beec68529422ee533d60ffa8d1e071e2e8a2a04aa033966492ee70f91b",
+    "recover_command": "git fetch <bundle> refs/heads/fix/retry-cleanup-1231:refs/heads/fix/retry-cleanup-1231"
+  }
+}

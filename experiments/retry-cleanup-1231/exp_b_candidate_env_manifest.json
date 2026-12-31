@@ -1,0 +1,51 @@
+{
+  "mysql": {
+    "sync_binlog": 1,
+    "innodb_flush_log_at_trx_commit": 1,
+    "log_bin": 1,
+    "transaction_isolation": "REPEATABLE-READ",
+    "innodb_buffer_pool_size": 1073741824
+  },
+  "redis": {
+    "appendonly": "yes",
+    "appendfsync": "everysec",
+    "maxmemory_policy": "noeviction"
+  },
+  "rabbitmq": {
+    "tracked_queues": [
+      "order.create.queue",
+      "order.create.queue.1",
+      "order.create.queue.2",
+      "order.create.queue.3",
+      "order.retry.5s.queue",
+      "order.retry.30s.queue",
+      "order.dlq.queue",
+      "order.delay.queue",
+      "order.timeout.dlq"
+    ],
+    "all_9_durable_clean": true
+  },
+  "app_config": {
+    "jar_sha256": "cfbbb3272958e84087af522734a724e41b6d4b419b4eb8e70ebd1529e5896c51",
+    "rate_limit_enabled": true,
+    "rate_limit_global_capacity": 10000,
+    "rate_limit_global_rate": 10000,
+    "rate_limit_user_capacity": 5,
+    "rate_limit_user_rate": 2,
+    "timeout_scan_enabled": true,
+    "reconcile_enabled": true,
+    "reconcile_auto_repair": true,
+    "pending_recovery_enabled": true,
+    "refund_relay_enabled": true,
+    "cache_refresh_enabled": true,
+    "defaults_preserved_from_application_yml": true
+  },
+  "volumes": {
+    "mysql": "ve-fault1231-b-205357-mysql-vol",
+    "redis": "ve-fault1231-b-205357-redis-vol",
+    "mq": "ve-fault1231-b-205357-mq-vol"
+  },
+  "experiment": "rabbitmq-stop",
+  "git_sha": "fe515e3e02c85c1a0a4016fb43238b67c2ebc509",
+  "started_utc": "2026-12-31T12:54:22.080395Z"
+}
