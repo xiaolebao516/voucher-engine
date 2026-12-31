@@ -1,11 +1,14 @@
 package com.engine.voucher.service;
 
+import com.engine.voucher.config.LuaScripts;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -39,6 +42,8 @@ public class PendingOrderTracker implements DisposableBean {
     private static final int BATCH_SIZE = 100;
     private static final int MAX_REQUEUE_DEPTH = 50_000;
     private static final long FLUSH_INTERVAL_MS = 20L;
+    private static final DefaultRedisScript<Long> PENDING_CLEAR_SCRIPT =
+            LuaScripts.loadLong("lua/seckill_pending_clear.lua");
 
     private final StringRedisTemplate stringRedisTemplate;
     private final ConcurrentHashMap<Long, VoucherBuffer> buffers = new ConcurrentHashMap<>();
@@ -116,6 +121,7 @@ public class PendingOrderTracker implements DisposableBean {
             return;
         }
         String key = pendingKey(voucherId);
+        String retryKey = pendingRetryKey(voucherId);
         List<String> batch = new ArrayList<>(BATCH_SIZE);
         while (true) {
             batch.clear();
@@ -131,7 +137,8 @@ public class PendingOrderTracker implements DisposableBean {
                 return;
             }
             try {
-                stringRedisTemplate.opsForHash().delete(key, batch.toArray());
+                // 单条原子 Lua 同时清理 pending 与可能存在的 retry 计数（常态 retry key 不存在时仅 O(1) EXISTS，零额外写入）
+                stringRedisTemplate.execute(PENDING_CLEAR_SCRIPT, Arrays.asList(key, retryKey), batch.toArray());
             } catch (Exception e) {
                 log.warn("[PENDING_FLUSH_WARN] 批量清理已确认 pending 凭据失败，交由恢复任务按 DB 状态幂等清理，voucherId={}, batchSize={}",
                         voucherId, batch.size(), e);
