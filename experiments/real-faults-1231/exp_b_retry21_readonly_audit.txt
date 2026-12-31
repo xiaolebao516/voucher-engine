@@ -1,0 +1,204 @@
+=== EXP B READ-ONLY REDIS AOF AUDIT (volume: ve-fault1231-b-191642-redis-vol) ===
+--- appendonlydir listing (read-only mount) ---
+total 17712
+drwx------    2 redis    redis         4096 Dec 31 11:17 .
+drwxr-xr-x    3 redis    redis         4096 Dec 31 11:21 ..
+-rw-------    1 redis    redis      2261275 Dec 31 11:17 appendonly.aof.2.base.rdb
+-rw-------    1 redis    redis     15855927 Dec 31 11:21 appendonly.aof.2.incr.aof
+-rw-------    1 redis    redis           88 Dec 31 11:17 appendonly.aof.manifest
+total_aof_bytes=15855927
+seckill:pending:9300201 -> HSET=28594, HDEL=31524, remaining=0
+seckill:pending:retry:9300201 -> HINCRBY=18098, HDEL=20984, DEL=0, remaining=21
+seckill:pending:retry:9300201 TTL commands count=18098, sample_first=[('PEXPIREAT', '1799320675090'), ('PEXPIREAT', '1799320675098')], sample_last=[('PEXPIREAT', '1799320703747'), ('PEXPIREAT', '1799320703747')]
+
+--- ALL 21 RESIDUAL RETRY ENTRIES CROSS-CHECKED AGAINST MYSQL & LOADGEN EVENTS ---
+  field=2138595518601891840:570010679 retry_cnt=1 db_uid=570010679 db_bucket=15 db_status=0 ev_cat=success ev_http=200 ev_oid=2138595518601891840 ev_send_rel_ms=42716.001 ev_resp_rel_ms=42716.664
+  field=2138595518618669058:520010680 retry_cnt=1 db_uid=520010680 db_bucket=4 db_status=0 ev_cat=success ev_http=200 ev_oid=2138595518618669058 ev_send_rel_ms=42720.001 ev_resp_rel_ms=42720.589
+  field=2138595518635446275:520010681 retry_cnt=1 db_uid=520010681 db_bucket=13 db_status=0 ev_cat=success ev_http=200 ev_oid=2138595518635446275 ev_send_rel_ms=42724.002 ev_resp_rel_ms=42724.663
+  field=2138595518635446276:550010681 retry_cnt=1 db_uid=550010681 db_bucket=8 db_status=0 ev_cat=success ev_http=200 ev_oid=2138595518635446276 ev_send_rel_ms=42724.001 ev_resp_rel_ms=42724.668
+  field=2138595518635446277:540010681 retry_cnt=1 db_uid=540010681 db_bucket=7 db_status=0 ev_cat=success ev_http=200 ev_oid=2138595518635446277 ev_send_rel_ms=42724.001 ev_resp_rel_ms=42724.786
+  field=2138595518652223488:520010682 retry_cnt=1 db_uid=520010682 db_bucket=13 db_status=0 ev_cat=success ev_http=200 ev_oid=2138595518652223488 ev_send_rel_ms=42728.001 ev_resp_rel_ms=42728.595
+  field=2138595518652223492:560010682 retry_cnt=1 db_uid=560010682 db_bucket=7 db_status=0 ev_cat=success ev_http=200 ev_oid=2138595518652223492 ev_send_rel_ms=42728.001 ev_resp_rel_ms=42728.728
+  field=2138595518669000705:540010683 retry_cnt=1 db_uid=540010683 db_bucket=8 db_status=0 ev_cat=success ev_http=200 ev_oid=2138595518669000705 ev_send_rel_ms=42732.001 ev_resp_rel_ms=42732.721
+  field=2138595519071653889:560010707 retry_cnt=1 db_uid=560010707 db_bucket=8 db_status=0 ev_cat=success ev_http=200 ev_oid=2138595519071653889 ev_send_rel_ms=42828.001 ev_resp_rel_ms=42828.624
+  field=2138595519071653893:530010707 retry_cnt=1 db_uid=530010707 db_bucket=4 db_status=0 ev_cat=success ev_http=200 ev_oid=2138595519071653893 ev_send_rel_ms=42828.001 ev_resp_rel_ms=42828.676
+  field=2138595519088431111:520010708 retry_cnt=1 db_uid=520010708 db_bucket=15 db_status=0 ev_cat=success ev_http=200 ev_oid=2138595519088431111 ev_send_rel_ms=42832.001 ev_resp_rel_ms=42832.886
+  field=2138595519507861506:530010733 retry_cnt=1 db_uid=530010733 db_bucket=13 db_status=0 ev_cat=success ev_http=200 ev_oid=2138595519507861506 ev_send_rel_ms=42932.001 ev_resp_rel_ms=42932.817
+  field=2138595519507861510:510010733 retry_cnt=1 db_uid=510010733 db_bucket=7 db_status=0 ev_cat=success ev_http=200 ev_oid=2138595519507861510 ev_send_rel_ms=42932.001 ev_resp_rel_ms=42932.882
+  field=2138595519541415940:550010735 retry_cnt=1 db_uid=550010735 db_bucket=4 db_status=0 ev_cat=success ev_http=200 ev_oid=2138595519541415940 ev_send_rel_ms=42940.000 ev_resp_rel_ms=42940.825
+  field=2138595519541415941:540010735 retry_cnt=1 db_uid=540010735 db_bucket=7 db_status=0 ev_cat=success ev_http=200 ev_oid=2138595519541415941 ev_send_rel_ms=42940.001 ev_resp_rel_ms=42940.849
+  field=2138595519541415942:520010735 retry_cnt=1 db_uid=520010735 db_bucket=7 db_status=0 ev_cat=success ev_http=200 ev_oid=2138595519541415942 ev_send_rel_ms=42940.001 ev_resp_rel_ms=42940.799
+  field=2138595520011177987:530010763 retry_cnt=1 db_uid=530010763 db_bucket=15 db_status=0 ev_cat=success ev_http=200 ev_oid=2138595520011177987 ev_send_rel_ms=43052.001 ev_resp_rel_ms=43052.739
+  field=2138595520011177988:520010763 retry_cnt=1 db_uid=520010763 db_bucket=15 db_status=0 ev_cat=success ev_http=200 ev_oid=2138595520011177988 ev_send_rel_ms=43052.001 ev_resp_rel_ms=43052.964
+  field=2138595520011177991:570010763 retry_cnt=1 db_uid=570010763 db_bucket=13 db_status=0 ev_cat=success ev_http=200 ev_oid=2138595520011177991 ev_send_rel_ms=43052.001 ev_resp_rel_ms=43052.948
+  field=2138595520531271684:560010794 retry_cnt=1 db_uid=560010794 db_bucket=13 db_status=0 ev_cat=success ev_http=200 ev_oid=2138595520531271684 ev_send_rel_ms=43176.002 ev_resp_rel_ms=43176.914
+  field=2138595520531271686:510010794 retry_cnt=1 db_uid=510010794 db_bucket=13 db_status=0 ev_cat=success ev_http=200 ev_oid=2138595520531271686 ev_send_rel_ms=43176.002 ev_resp_rel_ms=43177.030
+
+RESIDUAL_COUNT=21
+ALL_RESIDUAL_COMMITTED_IN_MYSQL_STATUS0=True
+EVENT_CATEGORY_BREAKDOWN={"success": 21}
+RETRY_COUNT_HISTOGRAM={"1": 21}
+
+=== TIMELINE MILESTONES SUMMARY ===
+EXP_A_TIMELINE={
+  "rows_count": 63,
+  "peak_pending": [
+    6300,
+    20.018
+  ],
+  "peak_retry": [
+    0,
+    null
+  ],
+  "peak_mq_ready": [
+    0,
+    null
+  ],
+  "peak_mq_unacked": [
+    1931,
+    11.685
+  ],
+  "max_retry_minus_pending": [
+    0,
+    null
+  ],
+  "post_restart_first_redis_ok": {
+    "t_rel_s": 18.373,
+    "utc": "2026-12-31T11:15:15.104594Z",
+    "db_status0": 20168,
+    "db_status4": 0,
+    "redis_stock": -1,
+    "redis_pending": 26,
+    "redis_pending_retry": 0,
+    "mq_order_ready": 0,
+    "mq_order_unacked": 0,
+    "mq_order_consumers": 32
+  },
+  "first_db_full": {
+    "t_rel_s": 45.166,
+    "utc": "2026-12-31T11:15:42.923608Z",
+    "db_status0": 89600,
+    "db_status4": 0,
+    "redis_stock": 110400,
+    "redis_pending": 0,
+    "redis_pending_retry": 0,
+    "mq_order_ready": 0,
+    "mq_order_unacked": 531,
+    "mq_order_consumers": 32
+  },
+  "first_pending_zero_and_mq_zero": {
+    "t_rel_s": 51.927,
+    "utc": "2026-12-31T11:15:49.642257Z",
+    "db_status0": 89600,
+    "db_status4": 0,
+    "redis_stock": 110400,
+    "redis_pending": 0,
+    "redis_pending_retry": 0,
+    "mq_order_ready": 0,
+    "mq_order_unacked": 0,
+    "mq_order_consumers": 32
+  },
+  "last_row": {
+    "t_rel_s": 51.927,
+    "utc": "2026-12-31T11:15:49.642257Z",
+    "db_status0": 89600,
+    "db_status4": 0,
+    "redis_stock": 110400,
+    "redis_pending": 0,
+    "redis_pending_retry": 0,
+    "mq_order_ready": 0,
+    "mq_order_unacked": 0,
+    "mq_order_consumers": 32
+  }
+}
+EXP_B_TIMELINE={
+  "rows_count": 344,
+  "peak_pending": [
+    27985,
+    26.576
+  ],
+  "peak_retry": [
+    6901,
+    53.306
+  ],
+  "peak_mq_ready": [
+    2328,
+    26.576
+  ],
+  "peak_mq_unacked": [
+    1651,
+    42.235
+  ],
+  "max_retry_minus_pending": [
+    21,
+    66.513
+  ],
+  "post_restart_first_redis_ok": {
+    "t_rel_s": 18.422,
+    "utc": "2026-12-31T11:17:34.231602Z",
+    "db_status0": 20190,
+    "db_status4": 0,
+    "redis_stock": 162664,
+    "redis_pending": 17305,
+    "redis_pending_retry": 370,
+    "mq_order_ready": -1,
+    "mq_order_unacked": -1,
+    "mq_order_consumers": -1
+  },
+  "first_db_full": {
+    "t_rel_s": 66.513,
+    "utc": "2026-12-31T11:18:24.200961Z",
+    "db_status0": 90000,
+    "db_status4": 0,
+    "redis_stock": 110000,
+    "redis_pending": 4989,
+    "redis_pending_retry": 5010,
+    "mq_order_ready": 0,
+    "mq_order_unacked": 0,
+    "mq_order_consumers": 32
+  },
+  "first_pending_zero_and_mq_zero": {
+    "t_rel_s": 72.936,
+    "utc": "2026-12-31T11:18:30.964068Z",
+    "db_status0": 90000,
+    "db_status4": 0,
+    "redis_stock": 110000,
+    "redis_pending": 0,
+    "redis_pending_retry": 21,
+    "mq_order_ready": 0,
+    "mq_order_unacked": 0,
+    "mq_order_consumers": 32
+  },
+  "last_row": {
+    "t_rel_s": 286.127,
+    "utc": "2026-12-31T11:21:50.046653Z",
+    "db_status0": 90000,
+    "db_status4": 0,
+    "redis_stock": 110000,
+    "redis_pending": 0,
+    "redis_pending_retry": 21,
+    "mq_order_ready": 0,
+    "mq_order_unacked": 0,
+    "mq_order_consumers": 32
+  }
+}
+
+=== FORENSIC ROOT-CAUSE PROOF (4-HIT AOF SEQUENCE + WSL2 WALL-CLOCK STEP) ===
+Sample residual field: 2138595518601891840:570010679 (HTTP 200 success, send_rel_ms=42716.001, resp_rel_ms=42716.664, MySQL status=0)
+Exact byte-order AOF commands observed in read-only mount of ve-fault1231-b-191642-redis-vol/appendonly.aof.2.incr.aof:
+  1) hit@4846704: HSET seckill:pending:9300201 2138595518601891840:570010679 1798715862405
+     - Written during a WSL2 CLOCK_REALTIME backward step (-15.541s observed in timeline.jsonl between t_rel=42.235s [11:17:57.918Z] and t_rel=43.065s [11:17:43.207Z], and -15.618s in app.log lines 2536060->2536061).
+     - SeckillPendingRecoveryTask computed cutoffEpochMs = System.currentTimeMillis() - 3000 BEFORE the backward step (~11:17:54.981Z), so the freshly-written post-step ts (1798715862405 = 11:17:42.405Z) appeared older than cutoffEpochMs (~12.6s old) even though only ~26ms had elapsed monotonically.
+  2) hit@4891750: HINCRBY seckill:pending:retry:9300201 2138595518601891840:570010679 1
+                  PEXPIREAT seckill:pending:retry:9300201 1799320662431  (+7 days exact TTL)
+     - Executed by SeckillPendingRecoveryTask.java:274-276 after republishOrder() (app.log line 2536185 at 19:17:42.431).
+  3) hit@4891912: HSET seckill:pending:9300201 2138595518601891840:570010679 1798715865429  (backoff +3000ms)
+     - Executed by SeckillPendingRecoveryTask.java:278.
+  4) hit@4921695: HDEL seckill:pending:9300201 ... 2138595518601891840:570010679 ...
+     - Executed by PendingOrderTracker.flushVoucher() (PendingOrderTracker.java:132) upon receiving RabbitMQ ConfirmCallback(ack=true) for the original HTTP 200 publish.
+     - PendingOrderTracker.flushVoucher() deletes ONLY seckill:pending:{voucherId} and does NOT delete seckill:pending:retry:{voucherId}.
+     - Because seckill:pending:9300201 no longer contains the member, SeckillPendingRecoveryTask never scans it again, leaving retry_cnt=1 in seckill:pending:retry:9300201 until the 7-day key TTL expires.
+     - Downstream duplicate delivery from republishOrder() was idempotently skipped by OrderCreateConsumer (app.log line 2537876: "事务提交后复核发现 orderId=2138595518601891840 已在库中（并发重投），幂等跳过 Redis 补偿").
+Production significance:
+  - Business correctness impact: ZERO (all 21 orders committed status=0 in MySQL, Redis/DB user sets and stock conserved 100%, primary seckill:pending=0, 9/9 MQ queues=0, DLQ=0).
+  - Code-level hygiene finding (not modified in this experiment): Even without a wall-clock jump, if any RabbitMQ ConfirmCallback ACK or PendingOrderTracker flush is delayed beyond grace-ms (3000ms) and executes after SeckillPendingRecoveryTask line 278, the same asymmetric HDEL leaves a stale retry-counter entry (bounded by 7-day TTL).
