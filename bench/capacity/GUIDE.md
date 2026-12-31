@@ -44,9 +44,9 @@ python3 bench/capacity/run_capacity_bench.py --mode http --rates 30000 --out-dir
 > `--dry-run` 只做参数校验、文件/Docker 预检与打印执行计划，**不启动任何容器、不写入任何文件**。
 
 ### 三种模式的一键入口
-- **模式 A：HTTP 成功受理极限（默认 15s）**
+- **模式 A：HTTP 成功受理极限（默认 15s；`26,000` 为当前实测稳定 3/3 档，`30,000` 为边界探测档）**
 ```bash
-python3 bench/capacity/run_capacity_bench.py --mode http --rates 30000,30000,30000 --duration 15 --out-dir /tmp/bench_http_30k
+python3 bench/capacity/run_capacity_bench.py --mode http --rates 26000,26000,26000 --duration 15 --out-dir /tmp/bench_http_26k
 ```
 - **模式 B：正常开环持续落库极限（默认 30s）**
 ```bash
@@ -71,6 +71,7 @@ python3 bench/capacity/run_capacity_bench.py --mode drain --drain-backlog 500000
 | `--rates` | `30000` | 计划发压速率（req/s），逗号分隔多轮或梯度（仅 `http`/`sustained`） |
 | `--duration` | `0`（自动） | 单轮时长秒数；默认 `http=15s`，`sustained=30s` |
 | `--drain-backlog` / `--drain-repeats` | `500000` / `3` | `drain` 模式预装消息条数与重复轮次 |
+| `--warmup-rate` / `--warmup-sec` | `10000` / `6` | 独立预热券 JIT/连接池预热（6 万次请求，避免首轮冷启动尖峰） |
 | `--loadgen-groups` × `--loadgen-sockets-per-group` | `16 × 128` | 开环并发通道总数（默认 2,048 条 Keep-Alive 连接） |
 | `--rate-limit-enabled` | `false` | 主链路容量口径默认关闭限流（不改生产 `application.yml` 默认 `true`） |
 | `--order-queue-shards` / `--consumer-concurrency` / `--consumer-batch-size` | `4` / `8` / `500` | Lean-MQ-MyBatis 标准 4 分片与消费批量参数 |
@@ -129,6 +130,35 @@ sha256sum /tmp/bench_sust_26k/*_redis_users_sorted.tsv /tmp/bench_sust_26k/*_db_
 python3 -c "import json; s=json.load(open('/tmp/bench_sust_26k/summary.json')); print('all_passed=', s['all_passed'], [(r['tag'], r['passed'], r['fail_reasons']) for r in s['runs']])"
 ```
 
-## 7. 真实运行输出示例
+## 7. 真实运行输出示例（基于可靠收尾版 `9ea5b94` / 工具 `aec33c4` 实测）
 
-*(将在本轮最终业务 SHA 9 轮复验完成后填入真实控制台输出片段与对应校验结果。)*
+### 示例一：模式 B（持续落库 26k × 30s × 3，3/3 PASS）
+```text
+[1/7] 启动隔离网络与 MySQL 8.0（双 1）/ Redis 7（AOF）/ RabbitMQ 3.13 ...
+[2/7] 启动 Voucher Engine 被测应用并核验全部 9 条持久化队列 ...
+[3/7] 执行 JIT 预热（10000 req/s × 6s）...
+      预热通过: acc_qps=9997.5, db_tps=9805.54
+[4/7] 开始正式压测（模式=sustained）...
+[轮次结果] sustained_1_r26000 -> PASS | acc_qps=25993.13 disp_p99=0.15ms http_p99=28.19ms | db_win=25827.52 catchup=0.649s all_quiet=7.746s | recon=True
+[轮次结果] sustained_2_r26000 -> PASS | acc_qps=25991.37 disp_p99=0.14ms http_p99=26.13ms | db_win=25843.25 catchup=0.849s all_quiet=6.143s | recon=True
+[轮次结果] sustained_3_r26000 -> PASS | acc_qps=25999.47 disp_p99=0.15ms http_p99=30.63ms | db_win=25795.14 catchup=1.301s all_quiet=5.684s | recon=True
+[7/7] 原始证据已落盘: .../sust_26k_3x（共 46 文件，校验清单 SHA256SUMS.txt），总体结论=PASS
+```
+对应实测自查核验（`sustained_1_r26000`，780,000 单双向与用户集合哈希逐字节相等）：
+```text
+SHA256SUMS.txt: 46/46 OK
+http_pairs_sorted == db_pairs_sorted : 2069c01497654739eea69c54060a4ba56ca3f2f47106e4faa7100b677a7d2981
+redis_users_sorted == db_users_sorted: 3440431fb4953ffa3e9c1cab6dad10f87492d7e1f68e987903960928b3b86e5a
+```
+
+### 示例二：模式 C（纯 MQ 排空 50 万 × 3，3/3 PASS）
+```text
+[轮次结果] pure_drain_r1_n500000 -> PASS | N=500000 total=5.5427s total_tps=90208.74 steady_10_90_tps=95813.57 | recon=True
+[轮次结果] pure_drain_r2_n500000 -> PASS | N=500000 total=5.2004s total_tps=96146.45 steady_10_90_tps=103374.22 | recon=True
+[轮次结果] pure_drain_r3_n500000 -> PASS | N=500000 total=6.0327s total_tps=82881.63 steady_10_90_tps=91896.79 | recon=True
+```
+
+### 示例三：如何看懂 FAIL 输出（真实 fail-closed 拦截记录）
+- **延迟超门禁（对账仍通过但必须判 FAIL）**：`[轮次结果] http-burst_3_r30000 -> FAIL (HTTP 响应 P99=53.92ms > 50.0ms) | ... | recon=True`
+- **发压器调度失真（即使 HTTP P99 < 50ms 也判 FAIL）**：`[轮次结果] http-burst_3_r30000 -> FAIL (发压器调度延迟 P99=78.24ms > 20.0ms) | ... | http_p99=45.2ms | recon=True`
+- **MQ 观测未清零（预热阶段即直接中止，绝不带病发压）**：当 WSL2 时钟回拨导致 RabbitMQ Management API `unacked` 冻结非 0 时，脚本立即抛出 `RuntimeError: 预热对账失败，中止正式压测` 并退出非 0。
