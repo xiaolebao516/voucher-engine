@@ -1328,8 +1328,8 @@ def build_arg_parser():
     parser.add_argument("--drain-backlog", type=int, default=500000, help="pure-drain 模式预装积压消息条数（默认 500000）")
     parser.add_argument("--drain-preload-rate", type=int, default=20000, help="pure-drain 模式预装发压速率（默认 20000 req/s）")
     parser.add_argument("--drain-repeats", type=int, default=3, help="pure-drain 重复轮次（默认 3）")
-    parser.add_argument("--warmup-rate", type=int, default=6000, help="JIT 预热速率（默认 6000 req/s）")
-    parser.add_argument("--warmup-sec", type=int, default=4, help="JIT 预热时长（默认 4s）")
+    parser.add_argument("--warmup-rate", type=int, default=10000, help="JIT 预热速率（默认 10000 req/s，与 ccba330 严测对齐）")
+    parser.add_argument("--warmup-sec", type=int, default=6, help="JIT 预热时长（默认 6s，充分完成 C2/Tomcat 预热）")
 
     # 应用与可靠性参数（Lean-MQ-MyBatis 标准默认：4 分片 + c8×b500 + hikari=16 + 1G BP）
     parser.add_argument("--buckets", type=int, default=16, help="MySQL 库存分桶数（默认 16）")
